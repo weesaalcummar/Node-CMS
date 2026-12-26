@@ -37,7 +37,14 @@ export async function startServer(options = {}) {
     const socketPath = process.env.SOCKET_PATH?.trim();
     const host = process.env.HOST || '0.0.0.0';
     const port = Number(process.env.PORT || 3000);
-    if (socketPath) {
+    if (options.supervised) {
+        if (ctx.configStore.isInstalled() && (!ctx.dbManager.isConnected() || !(await ctx.dbManager.get().ping()).ok)) {
+            await app.close();
+            throw new Error('Database unavailable during release startup');
+        }
+        await app.ready();
+    }
+    else if (socketPath) {
         if (fs.existsSync(socketPath)) {
             fs.unlinkSync(socketPath);
         }

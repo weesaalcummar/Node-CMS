@@ -230,6 +230,12 @@ export class GitReleaseService {
             const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: tempCloneDir });
             const commitSha = shaOut.trim();
             const shortSha = commitSha.slice(0, 8);
+            const staged = this.opts.releaseManager.listRegistry().find(r => r.productionCommitSha === commitSha && r.status === 'staged' && r.validationStatus === 'valid' &&
+                this.opts.releaseManager.releaseExists(r.releaseId));
+            if (staged) {
+                this.saveState({ pendingReleaseId: staged.releaseId, downloadProgress: 100, downloadStage: 'staged' });
+                return staged;
+            }
             this.saveState({ downloadProgress: 30, downloadStage: 'validating_metadata' });
             const pkgPath = path.join(tempCloneDir, 'package.json');
             const lockPath = path.join(tempCloneDir, 'package-lock.json');

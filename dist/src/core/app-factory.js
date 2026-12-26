@@ -284,7 +284,7 @@ export async function createCmsApp(options = {}) {
             !urlPath.startsWith('/media/public/') &&
             !urlPath.startsWith('/updates/jobs/')) {
             const state = ctx.maintenance.getState();
-            return reply.code(503).view('errors/maintenance.njk', {
+            return reply.header('Retry-After', '10').header('Cache-Control', 'no-store').code(503).view('errors/maintenance.njk', {
                 title: 'Maintenance in Progress',
                 reason: state?.reason || 'Applying BasketHunt Enterprise CMS update.',
                 startedAt: state?.startedAt,

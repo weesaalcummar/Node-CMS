@@ -11,6 +11,7 @@
  * a server-wide restart or PM2 during ordinary CMS updates.
  */
 
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -150,7 +151,20 @@ function resolveDefaultEntry() {
   return null;
 }
 
+// Retain the public listener across Fastify instance changes, including Unix sockets.
+const page = fs.readFileSync(path.join(ROOT_DIR, 'dist/views/errors/maintenance.njk'));
 let activeServer = null;
+let inflight = 0;
+const listener = http.createServer((req, res) => {
+  if (restartInProgress || !activeServer) {
+    res.writeHead(503, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store', 'Retry-After':'10'});
+    res.end(page);
+    return;
+  }
+  inflight++;
+  res.once('close', () => { inflight--; });
+  activeServer.app.server.emit('request', req, res);
+});
 let restartInProgress = false;
 let shutdownRequested = false;
 
@@ -196,12 +210,13 @@ async function startRelease(attemptRollback = true) {
       throw new Error('Release server module does not export startServer()');
     }
     activeServer = await mod.startServer({
-      rootDir: ROOT_DIR,
+      supervised: true,
+      appRoot: ROOT_DIR,
       releaseDir: target.releaseDir,
       sharedRoot: SHARED_ROOT,
       releasesRoot: RELEASES_ROOT,
       pointerFile: POINTER_FILE,
-      requestReload: () => triggerReload('in-app'),
+      requestReload: () => fs.existsSync(RESTART_MARKER) && triggerReload('in-app'),
     });
     logBootstrap('info', 'Release started and healthy', { version: activeVersion });
   } catch (err) {
@@ -211,14 +226,17 @@ async function startRelease(attemptRollback = true) {
     });
 
     if (attemptRollback && pointer && isSafeVersionDir(pointer.previousVersion)) {
-      const prev = resolveReleaseEntry(pointer.previousVersion);
+      // On the first upgrade the previous build is the root installation.
+      const rootVersion = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version;
+      const prev = resolveReleaseEntry(pointer.previousVersion) ||
+        (pointer.previousVersion === rootVersion ? resolveDefaultEntry() : null);
       if (prev) {
         logBootstrap('warn', 'Initiating automatic startup rollback to previous release', {
           from: pointer.activeVersion,
           to: pointer.previousVersion,
         });
         writePointerAtomic({
-          ...pointer,
+          activatedAt: new Date().toISOString(),
           activeVersion: pointer.previousVersion,
           previousVersion: pointer.activeVersion,
           rolledBackAt: new Date().toISOString(),
@@ -253,6 +271,8 @@ async function triggerReload(reason) {
   restartInProgress = true;
   logBootstrap('info', 'Reloading CMS application', { reason });
   try {
+    const deadline = Date.now() + 15000;
+    while (inflight && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
     await stopActiveServer();
     if (fs.existsSync(RESTART_MARKER)) {
       fs.unlinkSync(RESTART_MARKER);
@@ -278,6 +298,7 @@ async function gracefulShutdown(signal) {
   if (shutdownRequested) return;
   shutdownRequested = true;
   clearInterval(pollTimer);
+  listener.close();
   logBootstrap('info', 'Shutting down gracefully', { signal });
   await stopActiveServer();
   process.exit(0);
@@ -291,7 +312,15 @@ process.on('SIGHUP', () => {
   });
 });
 
-startRelease(true).catch((err) => {
+startRelease(true).then(() => {
+  const socket = process.env.SOCKET_PATH?.trim();
+  if (socket) {
+    if (fs.existsSync(socket)) fs.unlinkSync(socket);
+    listener.listen(socket);
+  } else {
+    listener.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0');
+  }
+}).catch((err) => {
   logBootstrap('error', 'Unhandled bootstrap failure', { error: err.message });
   process.exit(1);
 });

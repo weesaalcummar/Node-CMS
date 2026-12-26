@@ -1,15 +1,38 @@
-{% extends "layouts/base.njk" %}
-{% from "components/icons.njk" import icon %}
-{% block body %}
-<main class="bh-auth-page">
-  <div class="bh-auth-card" style="text-align:center;">
-    <div style="color:var(--accent); margin-bottom:12px;">{{ icon('refresh') }}</div>
-    <h1 class="bh-page-title" style="margin-bottom:10px;">Scheduled Update in Progress</h1>
-    <p style="color:var(--text-secondary); margin:0 0 14px;">{{ reason }}</p>
-    {% if startedAt %}
-    <p class="bh-hint mono">Started {{ startedAt | datefmt }}</p>
-    {% endif %}
-    <p class="bh-hint" style="margin-top:16px;">This page will become available automatically once health checks finish.</p>
-  </div>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Server maintenance · BasketHunt</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 10%,#fff0db,transparent 60%),#f8f7f4;color:#212633;display:grid;place-items:center;min-height:100svh;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92vw,520px);padding:clamp(26px,6vw,56px);background:white;border-radius:26px;box-shadow:0 20px 65px #47240712;border:1px solid #ede5db;text-align:center}
+strong{font-size:18px;letter-spacing:-.6px}strong span{color:#c74d00}
+svg{display:block;margin:32px auto 24px;width:112px}
+h1{font-size:clamp(26px,5vw,34px);letter-spacing:-1.3px;line-height:1.13;margin:0}
+p{color:#545968;margin:18px auto 28px;max-width:335px}
+a{display:inline-block;background:#242838;color:white;padding:11px 24px;border-radius:10px;font-weight:600;text-decoration:none}
+small{display:block;color:#636979;margin-top:20px}
+circle{animation:pulse 1.8s ease-in-out infinite alternate}
+@keyframes pulse{to{opacity:.25}}@media(prefers-reduced-motion:reduce){circle{animation:none}}
+</style>
+</head>
+<body><main>
+<strong>Basket<span>Hunt</span></strong>
+<svg viewBox="0 0 120 104" fill="none" aria-hidden="true">
+<rect x="6" y="2" width="108" height="100" rx="35" fill="#fff2e5"/>
+<g stroke="#de610c" stroke-width="3.5"><rect x="30" y="26" width="60" height="22" rx="6"/><rect x="30" y="56" width="60" height="22" rx="6"/><path d="M40 37h17M40 67h17"/></g>
+<g fill="#db5900"><circle cx="78" cy="37" r="4"/><circle cx="78" cy="67" r="4"/></g>
+</svg>
+<h1>Server maintenance<br>in progress</h1>
+<p>We’re updating the site. Please give us a few minutes. This page will refresh when the site is ready.</p>
+<a href="">Try again</a><small>Checking availability every 10 seconds</small>
 </main>
-{% endblock %}
+<script>
+setInterval(async () => {
+  try {
+    const response = await fetch(location.href, {method:'HEAD', cache:'no-store'});
+    if (response.status < 500) location.replace(location.href);
+  } catch {}
+}, 10000);
+</script></body></html>

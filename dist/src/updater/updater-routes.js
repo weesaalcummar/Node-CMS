@@ -1,3 +1,4 @@
+import { activationQueue } from './activation-queue.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -14,6 +15,7 @@ import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 import { requirePermission } from '../enterprise/rbac-service.js';
 export function registerUpdaterRoutes(app, ctx) {
     registerUpdateSecurityRoutes(app, ctx);
+    const queue = activationQueue(app, ctx);
     app.get('/updates', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
@@ -61,6 +63,7 @@ export function registerUpdaterRoutes(app, ctx) {
             trustedKeys: trustedKeys.map((k) => ({ source: k.source, keyId: k.keyId, name: k.name })),
             trustSummary,
             gitState,
+            activation: queue.read(),
             gitBuild,
             releaseRegistry,
             deployLogs,
@@ -354,6 +357,8 @@ export function registerUpdaterRoutes(app, ctx) {
         if (!(await requirePermission(req, reply, ctx, 'platform:update:execute')))
             return;
         const session = req.cmsSession;
+        if (session.role !== 'super_admin')
+            return reply.code(403).send('Super Admin required.');
         requireValidCsrf(req, session.csrfToken);
         const body = (req.body || {});
         const confirmed = body.confirm_activate === 'yes' || body.confirm_activate === 'on' || body.confirm_activate === 'true';
@@ -367,15 +372,22 @@ export function registerUpdaterRoutes(app, ctx) {
             return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
         }
         try {
-            const res = await ctx.gitReleaseService.activateRelease({
-                releaseId: body.release_id ? String(body.release_id).trim() : undefined,
-                actor: session.email,
-                approveRiskyMigrations: body.approve_risky_migrations === 'yes',
+            const cancel = body.action === 'cancel';
+            const time = String(body.at ?? '').trim();
+            if (body.action && !['now', 'schedule', 'cancel'].includes(body.action))
+                throw new Error('Invalid update action.');
+            if (body.action === 'schedule' && !time)
+                throw new Error('Choose a date and time.');
+            const release = String(body.release_id || '').trim();
+            const plan = queue.submit(release, session.adminId, session.email, body.action === 'schedule' ? time : '', body.approve_risky_migrations === 'yes', cancel);
+            await ctx.audit.log({
+                eventType: cancel ? 'release.cancelled' : 'release.queued', actorEmail: session.email,
+                ipAddress: getClientIp(req), summary: plan ? 'Queued ' + release + ' for ' + plan.at : 'Cancelled ' + release,
             });
             if (String(req.headers.accept || '').includes('application/json')) {
-                return reply.send({ ok: true, ...res });
+                return reply.code(202).send({ ok: true, plan });
             }
-            return reply.redirect('/updates?status=git_activated');
+            return reply.redirect('/updates');
         }
         catch (err) {
             const msg = err instanceof Error ? err.message : 'Release activation failed.';
