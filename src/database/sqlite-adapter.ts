@@ -1,0 +1,399 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import {
+  type DatabaseAdapter,
+  type DbCompatibilityInfo,
+  type DbConfig,
+  type QueryResult,
+  type TableLookupOptions,
+  validateSafeIdentifier,
+  validateTablePrefix,
+} from './types.js';
+
+type SqliteStatement = {
+  all: (...params: unknown[]) => Record<string, unknown>[];
+  run: (...params: unknown[]) => { changes: number; lastInsertRowid: number | bigint };
+};
+
+type SqliteDatabase = {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => SqliteStatement;
+  close: () => void;
+};
+
+const require = createRequire(import.meta.url);
+
+function openSqlite(filePath: string): { db: SqliteDatabase; version: string } {
+  if (filePath !== ':memory:') {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o750 });
+  }
+  // Load Node.js built-in node:sqlite (available in Node 22.5+)
+  const mod = require('node:sqlite') as { DatabaseSync: new (p: string) => SqliteDatabase };
+  const db = new mod.DatabaseSync(filePath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA cache_size = -16384;');
+  db.exec('PRAGMA temp_store = MEMORY;');
+  if (filePath !== ':memory:') {
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Ignore if not currently in WAL mode
+    }
+    db.exec('PRAGMA journal_mode = DELETE;');
+    db.exec('PRAGMA synchronous = FULL;');
+  }
+  const row = db.prepare('SELECT sqlite_version() AS ver').all()[0];
+  return { db, version: String(row?.ver || 'unknown') };
+}
+
+function normalizeParam(val: unknown): unknown {
+  if (val === undefined) return null;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (val instanceof Date) return val.toISOString();
+  return val;
+}
+
+export class SqliteAdapter implements DatabaseAdapter {
+  public readonly driver = 'sqlite' as const;
+  public readonly prefix: string;
+  private readonly db: SqliteDatabase;
+  private readonly version: string;
+  private readonly filePath: string;
+  private inTransaction = false;
+
+  constructor(config: DbConfig) {
+    this.prefix = validateTablePrefix(config.prefix || 'bh_');
+    this.filePath = config.sqlitePath || ':memory:';
+    const opened = openSqlite(this.filePath);
+    this.db = opened.db;
+    this.version = opened.version;
+  }
+
+  public table(name: string): string {
+    return validateSafeIdentifier(`${this.prefix}${name}`);
+  }
+
+  private resolveTableName(tableName: string, options?: TableLookupOptions): string {
+    return options?.prefixed ? validateSafeIdentifier(tableName) : this.table(tableName);
+  }
+
+  public async query<T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<QueryResult<T>> {
+    const stmt = this.db.prepare(sql);
+    const normParams = params.map(normalizeParam);
+    const trimmed = sql.trim().toUpperCase();
+    if (
+      trimmed.startsWith('SELECT') ||
+      trimmed.startsWith('PRAGMA') ||
+      trimmed.startsWith('WITH') ||
+      trimmed.startsWith('EXPLAIN')
+    ) {
+      const rows = stmt.all(...normParams) as T[];
+      return { rows, affectedRows: 0, insertId: null };
+    }
+    const res = stmt.run(...normParams);
+    return {
+      rows: [],
+      affectedRows: Number(res.changes ?? 0),
+      insertId: res.lastInsertRowid !== undefined ? Number(res.lastInsertRowid) : null,
+    };
+  }
+
+  public async executeDdl(sql: string): Promise<void> {
+    this.db.exec(sql);
+  }
+
+  public async ping(): Promise<{ ok: boolean; latencyMs: number; version: string }> {
+    const start = Date.now();
+    try {
+      const row = this.db.prepare('SELECT 1 AS ok').all()[0];
+      const ok = Number(row?.ok || 0) === 1;
+      return {
+        ok,
+        latencyMs: Date.now() - start,
+        version: `SQLite ${this.version}`,
+      };
+    } catch {
+      return {
+        ok: false,
+        latencyMs: Date.now() - start,
+        version: `SQLite ${this.version} (disconnected)`,
+      };
+    }
+  }
+
+  public async listTables(): Promise<string[]> {
+    const res = await this.query<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    );
+    return res.rows.map((r) => String(r.name));
+  }
+
+  public async dumpTableRows(tableName: string): Promise<Record<string, unknown>[]> {
+    const safe = validateSafeIdentifier(tableName);
+    const res = await this.query<Record<string, unknown>>(`SELECT * FROM "${safe}"`);
+    return res.rows;
+  }
+
+  public async getTableColumns(tableName: string): Promise<string[]> {
+    const safe = validateSafeIdentifier(tableName);
+    const res = await this.query<{ name: string }>(`PRAGMA table_info("${safe}")`);
+    return res.rows.map((r) => String(r.name));
+  }
+
+  public async tableExists(tableName: string, options?: TableLookupOptions): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const res = await this.query<{ found: number }>(
+      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+      [fullTable]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async columnExists(
+    tableName: string,
+    columnName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeCol = validateSafeIdentifier(columnName).toLowerCase();
+    if (!(await this.tableExists(fullTable, { prefixed: true }))) {
+      return false;
+    }
+    const res = await this.query<{ name: string }>(`PRAGMA table_info("${fullTable}")`);
+    return res.rows.some((r) => String(r.name || '').toLowerCase() === safeCol);
+  }
+
+  public async indexExists(
+    tableName: string,
+    indexName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeIdx = validateSafeIdentifier(indexName).toLowerCase();
+    if (!(await this.tableExists(fullTable, { prefixed: true }))) {
+      return false;
+    }
+    const res = await this.query<{ name: string }>(`PRAGMA index_list("${fullTable}")`);
+    return res.rows.some((r) => String(r.name || '').toLowerCase() === safeIdx);
+  }
+
+  public async foreignKeyExists(
+    tableName: string,
+    fkName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeFk = validateSafeIdentifier(fkName);
+    const res = await this.query<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+      [fullTable]
+    );
+    const ddl = String(res.rows[0]?.sql || '');
+    if (!ddl) return false;
+    const namedPattern = new RegExp(`CONSTRAINT\\s+["\`[]?${safeFk}["\`\\]]?\\s+FOREIGN\\s+KEY\\b`, 'i');
+    if (namedPattern.test(ddl)) return true;
+    return false;
+  }
+
+  public async constraintExists(
+    tableName: string,
+    constraintName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeName = validateSafeIdentifier(constraintName);
+    const res = await this.query<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+      [fullTable]
+    );
+    const ddl = String(res.rows[0]?.sql || '');
+    if (!ddl) return false;
+    const namedPattern = new RegExp(`CONSTRAINT\\s+["\`[]?${safeName}["\`\\]]?\\b`, 'i');
+    if (namedPattern.test(ddl)) return true;
+    return this.indexExists(fullTable, safeName, { prefixed: true });
+  }
+
+  public async exportSchemaDdl(tableName: string): Promise<string> {
+    const safe = validateSafeIdentifier(tableName);
+    const tblRes = await this.query<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name = ?",
+      [safe]
+    );
+    const tableSql = String(tblRes.rows[0]?.sql || '').trim();
+    if (!tableSql) return '';
+
+    const objRes = await this.query<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY CASE type WHEN 'index' THEN 0 ELSE 1 END, name ASC",
+      [safe]
+    );
+    const statements = [tableSql, ...objRes.rows.map((r) => String(r.sql || '').trim()).filter(Boolean)].map((stmt) =>
+      stmt.endsWith(';') ? stmt : `${stmt};`
+    );
+    return statements.join('\n');
+  }
+
+  public async listIndexes(tableName?: string): Promise<Array<{ name: string; tableName: string; sql: string }>> {
+    if (tableName) {
+      const safe = validateSafeIdentifier(tableName);
+      const res = await this.query<{ name: string; tbl_name: string; sql: string }>(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name ASC",
+        [safe]
+      );
+      return res.rows.map((r) => ({
+        name: String(r.name),
+        tableName: String(r.tbl_name),
+        sql: String(r.sql || ''),
+      }));
+    }
+    const res = await this.query<{ name: string; tbl_name: string; sql: string }>(
+      "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY tbl_name ASC, name ASC"
+    );
+    return res.rows.map((r) => ({
+      name: String(r.name),
+      tableName: String(r.tbl_name),
+      sql: String(r.sql || ''),
+    }));
+  }
+
+  public async listViews(): Promise<Array<{ name: string; sql: string }>> {
+    const res = await this.query<{ name: string; sql: string }>(
+      "SELECT name, sql FROM sqlite_master WHERE type='view' AND sql IS NOT NULL ORDER BY name ASC"
+    );
+    return res.rows.map((r) => ({
+      name: String(r.name),
+      sql: String(r.sql || ''),
+    }));
+  }
+
+  public async checkCompatibility(
+    requiredPrefix: string,
+    knownCmsTables: string[]
+  ): Promise<DbCompatibilityInfo> {
+    const cleanPrefix = validateTablePrefix(requiredPrefix);
+    const existingTables = await this.listTables();
+    const expected = new Set(knownCmsTables.map((t) => `${cleanPrefix}${t}`));
+    const hasConflicts = existingTables.some((t) => expected.has(t));
+    const warnings: string[] = [];
+
+    const migTable = validateSafeIdentifier(`${cleanPrefix}schema_migrations`);
+    const instTable = validateSafeIdentifier(`${cleanPrefix}installations`);
+    let appliedMigrations: string[] = [];
+    let failedMigrations: Array<{ id: string; error: string | null }> = [];
+    let existingCompletedInstall = false;
+
+    if (await this.tableExists(migTable, { prefixed: true })) {
+      try {
+        const migRows = await this.query<{ id: string; status: string; error_message: string | null }>(
+          `SELECT id, status, error_message FROM "${migTable}" ORDER BY id ASC`
+        );
+        appliedMigrations = migRows.rows.filter((r) => r.status === 'applied').map((r) => r.id);
+        failedMigrations = migRows.rows
+          .filter((r) => r.status === 'failed')
+          .map((r) => ({ id: r.id, error: r.error_message || null }));
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (await this.tableExists(instTable, { prefixed: true })) {
+      try {
+        const instRows = await this.query<{ status: string }>(
+          `SELECT status FROM "${instTable}" WHERE status = 'installed' LIMIT 1`
+        );
+        existingCompletedInstall = instRows.rows.length > 0;
+      } catch {
+        existingCompletedInstall = false;
+      }
+    }
+
+    const partialInstallDetected =
+      !existingCompletedInstall && (hasConflicts || appliedMigrations.length > 0 || failedMigrations.length > 0);
+    if (partialInstallDetected) {
+      warnings.push('Incomplete CMS schema tables detected; installer can resume safely.');
+    }
+
+    const probeName = validateSafeIdentifier(
+      `_bh_probe_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`
+    );
+    let canCreateTable = false;
+    let canAlterTable = false;
+    let canInsert = false;
+    let canDropTable = false;
+    try {
+      await this.executeDdl(`CREATE TABLE "${probeName}" (id INTEGER PRIMARY KEY, val TEXT)`);
+      canCreateTable = true;
+      await this.executeDdl(`ALTER TABLE "${probeName}" ADD COLUMN probe_extra TEXT`);
+      await this.executeDdl(`CREATE INDEX "idx_probe_val_${probeName}" ON "${probeName}"(val)`);
+      canAlterTable = await this.columnExists(probeName, 'probe_extra', { prefixed: true });
+      await this.query(`INSERT INTO "${probeName}" (id, val, probe_extra) VALUES (?, ?, ?)`, [1, 'ok', 'verified']);
+      canInsert = true;
+      await this.executeDdl(`DROP TABLE "${probeName}"`);
+      canDropTable = true;
+    } catch {
+      try {
+        await this.executeDdl(`DROP TABLE IF EXISTS "${probeName}"`);
+      } catch {
+        // Ignore
+      }
+    }
+
+    return {
+      driver: 'sqlite',
+      engine: 'SQLite',
+      version: this.version,
+      serverInfo: `Embedded SQLite ${this.version} (${this.filePath === ':memory:' ? 'in-memory' : path.basename(this.filePath)})`,
+      minVersionMet: true,
+      utf8mb4Supported: true,
+      collationSupported: true,
+      innoDbSupported: true,
+      preparedStatementsOk: true,
+      existingTables,
+      hasConflicts,
+      partialInstallDetected,
+      existingCompletedInstall,
+      appliedMigrations,
+      failedMigrations,
+      canCreateTable,
+      canAlterTable,
+      canInsert,
+      canDropTable,
+      warnings,
+    };
+  }
+
+  public async beginTransaction(): Promise<void> {
+    if (this.inTransaction) return;
+    this.db.exec('BEGIN IMMEDIATE;');
+    this.inTransaction = true;
+  }
+
+  public async commit(): Promise<void> {
+    if (!this.inTransaction) return;
+    this.db.exec('COMMIT;');
+    this.inTransaction = false;
+  }
+
+  public async rollback(): Promise<void> {
+    if (!this.inTransaction) return;
+    this.db.exec('ROLLBACK;');
+    this.inTransaction = false;
+  }
+
+  public async close(): Promise<void> {
+    if (this.inTransaction) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore
+      }
+      this.inTransaction = false;
+    }
+    this.db.close();
+  }
+}

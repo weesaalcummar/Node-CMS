@@ -1,0 +1,305 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import type { FastifyInstance } from 'fastify';
+import type { AppContext } from '../core/app-context.js';
+import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from '../core/constants.js';
+import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
+import { verifyPassword } from '../auth/password.js';
+import { formatBytes } from '../utilities/format.js';
+import { loadTrustedPublicKeys } from '../updater/crypto.js';
+import { registerUpdateSecurityRoutes } from './update-security-routes.js';
+import { resolveConfinedPath } from '../utilities/fs-safe.js';
+import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
+import { requirePermission } from '../enterprise/rbac-service.js';
+
+export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
+  registerUpdateSecurityRoutes(app, ctx);
+
+  app.get('/updates', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    const cfg = ctx.configStore.get()!;
+
+    const [history, backups, latestJob, enterprise] = await Promise.all([
+      ctx.updateEngine.getHistory(30),
+      ctx.backupService.listBackups(20),
+      ctx.updateEngine.getLatestJob(),
+      buildEnterpriseViewData(req, ctx),
+    ]);
+    const stagedPackages = ctx.updateEngine.listStagedPackages();
+    const trustedKeys = loadTrustedPublicKeys(ctx.paths.appRoot, [], ctx.paths.configDir);
+    const trustSummary = ctx.updateTrustStore.getStatusSummary();
+    const activePointer = ctx.releaseManager.getPointer();
+    const latestLogs = latestJob ? await ctx.updateEngine.getJobLogs(latestJob.job_id) : [];
+
+    const query = req.query as { status?: string; error?: string };
+    return reply.view('updates/index.njk', {
+      title: `Update Center · ${PRODUCT_NAME}`,
+      activeNav: 'updates',
+      session,
+      ...enterprise,
+      csrfToken: session.csrfToken,
+      siteName: cfg.siteName,
+      cmsVersion: cfg.version,
+      timezone: cfg.timezone,
+      activePointer,
+      availableReleases: ctx.releaseManager.listAvailableReleases(),
+      stagedPackages: stagedPackages.map((p) => ({
+        ...p,
+        sizeFormatted: formatBytes(p.sizeBytes),
+      })),
+      trustedKeys: trustedKeys.map((k) => ({ source: k.source, keyId: k.keyId, name: k.name })),
+      trustSummary,
+      history,
+      backups: backups.map((b) => ({
+        ...b,
+        sizeFormatted: formatBytes(Number(b.size_bytes)),
+      })),
+      latestJob,
+      latestLogs,
+      isLocked: ctx.updateEngine.isUpdateLocked(),
+      maintenance: ctx.maintenance.getState(),
+      maxUploadLabel: formatBytes(MAX_UPLOAD_SIZE_BYTES),
+      notice:
+        query.status === 'backup_created'
+          ? 'Verified backup created successfully.'
+          : query.status === 'staged_removed'
+            ? 'Staged update package removed.'
+            : query.status === 'rollback_done'
+              ? 'Rollback completed and health checks passed.'
+              : null,
+      error: query.error || null,
+    });
+  });
+
+  // Streaming ZIP upload & cryptographic validation
+  app.post('/updates/upload', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+
+    // Verify CSRF token from header (multipart fields are streamed after header check)
+    const headerCsrf = req.headers['x-csrf-token'];
+    const queryCsrf = (req.query as { _csrf?: string })._csrf;
+    const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : queryCsrf;
+    if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
+      return reply.code(403).view('updates/partials/package-error.njk', {
+        error: 'Invalid or missing security token (CSRF). Please refresh and try again.',
+      });
+    }
+
+    const tempUploadPath = resolveConfinedPath(
+      ctx.paths.tempDir,
+      `upload_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.zip`
+    );
+
+    try {
+      const part = await req.file({ limits: { fileSize: MAX_UPLOAD_SIZE_BYTES, files: 1 } });
+      if (!part) {
+        return reply.code(400).view('updates/partials/package-error.njk', {
+          error: 'Please select a BasketHunt CMS update .zip package to upload.',
+        });
+      }
+      const origName = path.basename(part.filename || 'update.zip');
+      if (!origName.toLowerCase().endsWith('.zip')) {
+        part.file.resume();
+        return reply.code(400).view('updates/partials/package-error.njk', {
+          error: 'Only .zip update packages are accepted.',
+        });
+      }
+
+      fs.mkdirSync(ctx.paths.tempDir, { recursive: true, mode: 0o750 });
+      await pipeline(part.file, fs.createWriteStream(tempUploadPath, { mode: 0o600 }));
+
+      if (part.file.truncated) {
+        throw new Error(`Uploaded file exceeds maximum allowed size of ${formatBytes(MAX_UPLOAD_SIZE_BYTES)}.`);
+      }
+
+      const staged = await ctx.updateEngine.inspectAndStagePackage(tempUploadPath, origName);
+      await ctx.audit.log({
+        eventType: 'update.package_staged',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Uploaded and verified package ${origName} (v${staged.manifest.version})`,
+        metadata: {
+          stagedId: staged.stagedId,
+          version: staged.manifest.version,
+          keySource: staged.signature.keySource,
+          compatible: staged.compatibility.compatible,
+        },
+      });
+
+      return reply.view('updates/partials/staged-package.njk', {
+        pkg: { ...staged, sizeFormatted: formatBytes(staged.sizeBytes) },
+        csrfToken: session.csrfToken,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Package verification failed.';
+      ctx.logger.warn('updater', 'Rejected uploaded update package', { error: msg });
+      await ctx.audit.log({
+        eventType: 'update.package_rejected',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Rejected invalid update package: ${msg}`.slice(0, 250),
+      });
+      return reply.code(400).view('updates/partials/package-error.njk', {
+        error: msg,
+      });
+    } finally {
+      try {
+        if (fs.existsSync(tempUploadPath)) fs.unlinkSync(tempUploadPath);
+      } catch {
+        // Non-fatal
+      }
+    }
+  });
+
+  // Remove a staged package
+  app.post('/updates/staged/:stagedId/remove', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const { stagedId } = req.params as { stagedId: string };
+    try {
+      ctx.updateEngine.clearStagedPackage(stagedId);
+      return reply.redirect('/updates?status=staged_removed');
+    } catch (err) {
+      return reply.redirect('/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Failed to remove package.'));
+    }
+  });
+
+  // Start update installation (requires password reauthentication + explicit confirmation)
+  app.post('/updates/install', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const stagedId = String(body.staged_id || '').trim();
+    const confirmPassword = String(body.confirm_password || '');
+    const confirmed = body.confirm_install === 'yes' || body.confirm_install === 'on' || body.confirm_install === 'true';
+
+    if (!confirmed) {
+      return reply.code(400).view('updates/partials/package-error.njk', {
+        error: 'Please check the confirmation box before starting installation.',
+      });
+    }
+
+    // Require fresh password reauthentication for sensitive update execution
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(confirmPassword, adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      await ctx.audit.log({
+        eventType: 'update.reauth_failed',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: 'Failed password reauthentication for CMS update installation',
+      });
+      return reply.code(403).view('updates/partials/package-error.njk', {
+        error: 'Password verification failed. Re-enter your current Super Admin password to install updates.',
+      });
+    }
+    await ctx.sessions.markReauthVerified(session.idHash);
+
+    try {
+      const jobId = await ctx.updateEngine.startUpdateJob(stagedId, session.email);
+      const job = await ctx.updateEngine.getJob(jobId);
+      const logs = await ctx.updateEngine.getJobLogs(jobId);
+      return reply.view('updates/partials/job-progress.njk', {
+        job,
+        logs,
+        cmsVersion: ctx.configStore.getCurrentVersion(),
+      });
+    } catch (err) {
+      return reply.code(400).view('updates/partials/package-error.njk', {
+        error: err instanceof Error ? err.message : 'Unable to start update job.',
+      });
+    }
+  });
+
+  // Live HTMX progress polling endpoint (survives refreshes and restarts)
+  app.get('/updates/jobs/:jobId/status', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const { jobId } = req.params as { jobId: string };
+    const job = await ctx.updateEngine.getJob(jobId);
+    if (!job) {
+      return reply.code(404).send('<div class="bh-alert bh-alert-error">Update job not found.</div>');
+    }
+    const logs = await ctx.updateEngine.getJobLogs(jobId);
+    return reply.view('updates/partials/job-progress.njk', {
+      job,
+      logs,
+      cmsVersion: ctx.configStore.getCurrentVersion(),
+    });
+  });
+
+  // Manual backup creation
+  app.post('/updates/backups/create', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    try {
+      const backup = await ctx.backupService.createBackup({
+        version: ctx.configStore.getCurrentVersion(),
+        triggerType: 'manual',
+        createdBy: session.email,
+      });
+      await ctx.audit.log({
+        eventType: 'backup.created',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Created manual backup ${backup.backup_id} (v${backup.version})`,
+      });
+      return reply.redirect('/updates?status=backup_created');
+    } catch (err) {
+      return reply.redirect(
+        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
+      );
+    }
+  });
+
+  // Controlled rollback (requires password reauthentication)
+  app.post('/updates/rollback', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const backupId = String(body.backup_id || '').trim();
+    const confirmPassword = String(body.confirm_password || '');
+
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(confirmPassword, adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+    }
+
+    try {
+      await ctx.updateEngine.rollbackToBackup(backupId, session.email);
+      return reply.redirect('/updates?status=rollback_done');
+    } catch (err) {
+      return reply.redirect(
+        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
+      );
+    }
+  });
+}

@@ -1,0 +1,203 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}System Health &amp; Super Governance{% endblock %}
+{% block content %}
+
+<!-- 4 Equal-Width Ultra-Wide KPI Cards (Matches Reference Screenshot 5.19.42 / 5.20.39) -->
+<div class="bh-kpi-grid">
+  <div class="bh-kpi-card">
+    <div class="bh-kpi-icon bh-kpi-icon-violet">{{ icon('cpu') }}</div>
+    <div class="bh-kpi-body">
+      <div class="bh-kpi-label">CMS Core Version</div>
+      <div class="bh-kpi-value mono">v{{ cmsVersion }}</div>
+    </div>
+  </div>
+  <div class="bh-kpi-card">
+    <div class="bh-kpi-icon bh-kpi-icon-sky">{{ icon('server') }}</div>
+    <div class="bh-kpi-body">
+      <div class="bh-kpi-label">Node Runtime &amp; DB</div>
+      <div class="bh-kpi-value">{{ systemHealth.nodeVersion }} · {% if dbHealth.driver == 'MariaDB / MySQL' %}MySQL{% else %}SQLite{% endif %}</div>
+    </div>
+  </div>
+  <div class="bh-kpi-card">
+    <div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('puzzle') }}</div>
+    <div class="bh-kpi-body">
+      <div class="bh-kpi-label">Active Plugins / Modules</div>
+      <div class="bh-kpi-value tabular">{{ enterpriseStats.activePlugins }} <span style="font-size:13px; color:var(--text-muted); font-weight:600;">/ {{ enterpriseStats.moduleCount }} mod</span></div>
+    </div>
+  </div>
+  <div class="bh-kpi-card">
+    <div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('archive') }}</div>
+    <div class="bh-kpi-body">
+      <div class="bh-kpi-label">Migration Backups</div>
+      <div class="bh-kpi-value tabular">{{ enterpriseStats.migrationArchives + updateStatus.backupCount }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- 2-Column Ultra-Wide Operational Split (62% / 38%) -->
+<div class="bh-dashboard-split">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('database') }}</span>
+        <h2 class="bh-panel-title">Server Health &amp; Runtime</h2>
+      </div>
+      {% if dbHealth.ok and readinessSummary.readiness == 'healthy' %}
+      <span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span>Production Ready</span></span>
+      {% else %}
+      <span class="bh-state bh-state-err">{{ icon('x-circle') }}<span>Unavailable ({{ dbHealth.status }})</span></span>
+      {% endif %}
+    </div>
+    <div class="bh-panel-body">
+      <div class="bh-kv-list">
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Application Liveness</span>
+          <span class="bh-kv-val">
+            <span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span class="mono">{{ readinessSummary.liveness if readinessSummary else 'alive' }}</span></span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Database Connectivity</span>
+          <span class="bh-kv-val">
+            <span class="bh-state {% if dbHealth.ok %}bh-state-ok{% else %}bh-state-err{% endif %}">
+              {% if dbHealth.ok %}{{ icon('check-circle') }}{% else %}{{ icon('x-circle') }}{% endif %}
+              <span class="mono">{{ dbHealth.status or ('connected' if dbHealth.ok else 'disconnected') }} · {{ dbHealth.driver }} ({{ dbHealth.prefix }}*) · {{ dbHealth.latencyMs }} ms</span>
+            </span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Production Readiness</span>
+          <span class="bh-kv-val">
+            <span class="bh-state {% if readinessSummary and readinessSummary.readiness == 'healthy' %}bh-state-ok{% else %}bh-state-err{% endif %}">
+              {% if readinessSummary and readinessSummary.readiness == 'healthy' %}{{ icon('check-circle') }}{% else %}{{ icon('x-circle') }}{% endif %}
+              <span class="mono">{{ readinessSummary.readiness if readinessSummary else ('healthy' if dbHealth.ok else 'unavailable') }}</span>
+            </span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Operating Mode</span>
+          <span class="bh-kv-val">
+            <span class="bh-state {% if operatingMode == 'multi_tenant' %}bh-state-ok{% else %}bh-state-muted{% endif %}">
+              {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
+            </span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Memory Allocation</span>
+          <span class="bh-kv-val tabular">{{ systemHealth.memoryHeap }} heap / {{ systemHealth.memoryRss }} RSS</span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Max Upload Size</span>
+          <span class="bh-kv-val tabular">{{ systemHealth.maxUploadLabel }}</span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Disk Storage Free</span>
+          <span class="bh-kv-val tabular">{{ systemHealth.diskFree }} free of {{ systemHealth.diskTotal }}</span>
+        </div>
+        <div class="bh-kv-row bh-kv-row-block">
+          <div class="bh-disk-head">
+            <span class="bh-kv-key">Disk Space Usage</span>
+            <span class="bh-disk-pct tabular">{{ systemHealth.diskUsedPct }}%</span>
+          </div>
+          <div class="bh-disk-track">
+            <div class="bh-disk-fill" style="width: {{ systemHealth.diskUsedPct }}%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bh-split-btns">
+        <a href="/updates" class="bh-btn bh-btn-soft">
+          {{ icon('update') }}
+          <span>Update Center</span>
+        </a>
+        <a href="/modules" class="bh-btn bh-btn-soft">
+          {{ icon('cpu') }}
+          <span>Module Center (9)</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="bh-panel bh-panel-backup">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('cloud-upload') }}</span>
+        <h2 class="bh-panel-title">Standalone Migration Ready</h2>
+      </div>
+      <span class="bh-pill bh-pill-orange">One-Click</span>
+    </div>
+    <div class="bh-panel-body bh-panel-backup-body">
+      <p class="bh-backup-copy">
+        Your CMS collects complete database tables, tenant records, active themes, plugins, and encrypted configuration into a verified ZIP archive ready to move to any compatible server.
+      </p>
+
+      <form method="post" action="/migrations/create" class="bh-backup-form">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="consistency_mode" value="offline" />
+        <select name="mode" class="bh-select" aria-label="Migration archive mode">
+          <option value="full">full_backup</option>
+          <option value="selective">selective_tenant</option>
+        </select>
+        <button type="submit" class="bh-btn bh-btn-primary">
+          {{ icon('archive') }}
+          <span>Prepare Migration Package</span>
+        </button>
+      </form>
+
+      <div class="bh-backup-foot">
+        <div>
+          <span class="bh-kv-key">Active Theme:</span>
+          <strong style="margin-left:6px;">{{ activeBranding.theme_slug }}</strong>
+        </div>
+        <a href="/themes" class="bh-link-orange">
+          <span>Change Theme</span>
+          {{ icon('arrow-right') }}
+        </a>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Full-Width Recent System & Governance Audit Trail -->
+<section class="bh-panel" style="margin-top:20px;">
+  <div class="bh-panel-header">
+    <div class="bh-panel-title-wrap">
+      <span class="bh-panel-icon bh-text-orange">{{ icon('clock') }}</span>
+      <h2 class="bh-panel-title">Recent System &amp; Governance Audit Trail</h2>
+    </div>
+    <a href="/audit" class="bh-btn bh-btn-secondary bh-btn-sm">
+      <span>View All Logs</span>
+      {{ icon('arrow-right') }}
+    </a>
+  </div>
+  {% if auditLogs and auditLogs.length > 0 %}
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead>
+        <tr>
+          <th style="width:200px;">Event Action</th>
+          <th>Description</th>
+          <th style="width:220px;">User / Actor</th>
+          <th style="width:140px;">IP Address</th>
+          <th style="width:175px;" class="num">Timestamp</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in auditLogs %}
+        <tr>
+          <td><span class="bh-event-tag">{{ ev.event_type }}</span></td>
+          <td style="color:var(--text-primary); font-weight:500;">{{ ev.summary }}</td>
+          <td style="color:var(--text-secondary);">{{ ev.actor_email or 'system' }}</td>
+          <td class="mono" style="color:var(--text-muted);">{{ ev.ip_address or '—' }}</td>
+          <td class="num mono" style="color:var(--text-muted); white-space:nowrap;">{{ ev.created_at | datefmt(timezone) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="bh-empty">No governance or system audit events have been recorded yet.</div>
+  {% endif %}
+</section>
+{% endblock %}

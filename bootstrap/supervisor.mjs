@@ -1,0 +1,297 @@
+/**
+ * BasketHunt Enterprise CMS - Stable Release Supervisor & Recovery Bootstrap
+ *
+ * Remains stable outside replaceable release directories. Supports two modes:
+ * 1. Release-managed layout: reads current-release.json and loads releases/<version>/dist/src/server.js
+ *    with automatic rollback to previousVersion if startup crashes repeatedly.
+ * 2. Single-directory production layout: loads dist/src/server.js directly when releases/ is empty.
+ *
+ * Supports graceful application-specific reload via a watched restart marker file
+ * (shared/update-state/restart.request) so OpenLiteSpeed / standard hosts do not need
+ * a server-wide restart or PM2 during ordinary CMS updates.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+const SHARED_ROOT = process.env.BH_SHARED_ROOT
+  ? path.resolve(process.env.BH_SHARED_ROOT)
+  : fs.existsSync(path.join(ROOT_DIR, 'shared'))
+    ? path.join(ROOT_DIR, 'shared')
+    : path.join(ROOT_DIR, 'private');
+
+const RELEASES_ROOT = process.env.BH_RELEASES_ROOT
+  ? path.resolve(process.env.BH_RELEASES_ROOT)
+  : path.join(ROOT_DIR, 'releases');
+
+const POINTER_FILE = path.join(ROOT_DIR, 'current-release.json');
+const RESTART_MARKER = path.join(SHARED_ROOT, 'update-state', 'restart.request');
+const BOOT_LOG_FILE = path.join(SHARED_ROOT, 'logs', 'bootstrap.log');
+
+function sanitizeBootstrapText(input) {
+  let out = String(input || '');
+  out = out.replace(/(password|passwd|secret|token|cookie|authorization)\s*[:=]\s*(['"]?)[^'"\s,;]+(\2)/gi, '$1=[REDACTED]');
+  out = out.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
+  return out;
+}
+
+function ensureRuntimeDirs() {
+  const dirs = [
+    path.join(ROOT_DIR, 'log'),
+    RELEASES_ROOT,
+    SHARED_ROOT,
+    path.join(SHARED_ROOT, 'config'),
+    path.join(SHARED_ROOT, 'storage'),
+    path.join(SHARED_ROOT, 'logs'),
+    path.join(SHARED_ROOT, 'cache'),
+    path.join(SHARED_ROOT, 'tmp'),
+    path.join(SHARED_ROOT, 'temporary'),
+    path.join(SHARED_ROOT, 'backups'),
+    path.join(SHARED_ROOT, 'updates'),
+    path.join(SHARED_ROOT, 'migrations'),
+    path.join(SHARED_ROOT, 'update-state'),
+  ];
+  for (const dir of dirs) {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+    } catch {
+      // Non-fatal if host pre-created read-only parent mount
+    }
+  }
+  const stderrPath = path.join(ROOT_DIR, 'log', 'stderr.log');
+  try {
+    if (!fs.existsSync(stderrPath)) {
+      const fd = fs.openSync(stderrPath, 'a', 0o640);
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function logBootstrap(level, message, meta = {}) {
+  const safeMeta = {};
+  for (const [k, v] of Object.entries(meta)) {
+    safeMeta[k] = typeof v === 'string' ? sanitizeBootstrapText(v) : v;
+  }
+  const entry = JSON.stringify({
+    ts: new Date().toISOString(),
+    scope: 'bootstrap',
+    level,
+    message: sanitizeBootstrapText(message),
+    ...safeMeta,
+  });
+  if (level === 'error') {
+    console.error(entry);
+  } else {
+    console.log(entry);
+  }
+  try {
+    fs.mkdirSync(path.dirname(BOOT_LOG_FILE), { recursive: true, mode: 0o750 });
+    fs.appendFileSync(BOOT_LOG_FILE, entry + '\n', { mode: 0o640 });
+  } catch {
+    // Do not crash bootstrap on log write error
+  }
+}
+
+ensureRuntimeDirs();
+
+function readPointer() {
+  if (!fs.existsSync(POINTER_FILE)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(POINTER_FILE, 'utf8'));
+    if (typeof raw?.activeVersion === 'string') return raw;
+    return null;
+  } catch (err) {
+    logBootstrap('error', 'Failed to parse current-release.json', { error: err.message });
+    return null;
+  }
+}
+
+function writePointerAtomic(data) {
+  const tmp = `${POINTER_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o640 });
+  fs.renameSync(tmp, POINTER_FILE);
+}
+
+function isSafeVersionDir(version) {
+  return typeof version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version);
+}
+
+function resolveReleaseEntry(version) {
+  if (!isSafeVersionDir(version)) return null;
+  const releaseDir = path.resolve(RELEASES_ROOT, version);
+  if (!releaseDir.startsWith(RELEASES_ROOT + path.sep)) return null;
+  const candidates = [
+    path.join(releaseDir, 'dist', 'src', 'server.js'),
+    path.join(releaseDir, 'src', 'server.js'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return { releaseDir, entryFile: candidate };
+    }
+  }
+  return null;
+}
+
+function resolveDefaultEntry() {
+  const candidates = [
+    { releaseDir: ROOT_DIR, entryFile: path.join(ROOT_DIR, 'dist', 'src', 'server.js') },
+    { releaseDir: ROOT_DIR, entryFile: path.join(ROOT_DIR, 'src', 'server.js') },
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c.entryFile)) return c;
+  }
+  return null;
+}
+
+let activeServer = null;
+let restartInProgress = false;
+let shutdownRequested = false;
+
+async function startRelease(attemptRollback = true) {
+  const pointer = readPointer();
+  let target = null;
+  let activeVersion = null;
+
+  if (pointer && isSafeVersionDir(pointer.activeVersion)) {
+    target = resolveReleaseEntry(pointer.activeVersion);
+    activeVersion = pointer.activeVersion;
+    if (!target) {
+      logBootstrap('error', 'Active release directory missing', { activeVersion });
+    }
+  }
+
+  if (!target) {
+    target = resolveDefaultEntry();
+    activeVersion = pointer?.activeVersion || 'root';
+  }
+
+  if (!target) {
+    logBootstrap('error', 'No runnable server entry found. Build the project with npm run build.');
+    process.exit(1);
+  }
+
+  process.env.BH_APP_ROOT = ROOT_DIR;
+  process.env.BH_SHARED_ROOT = SHARED_ROOT;
+  process.env.BH_RELEASES_ROOT = RELEASES_ROOT;
+  process.env.BH_RELEASE_DIR = target.releaseDir;
+  process.env.BH_POINTER_FILE = POINTER_FILE;
+
+  logBootstrap('info', 'Starting BasketHunt Enterprise CMS release', {
+    version: activeVersion,
+    entryFile: target.entryFile,
+  });
+
+  try {
+    // Bust ESM module cache on reload using query string version token
+    const url = `${pathToFileURL(target.entryFile).href}?boot=${Date.now()}`;
+    const mod = await import(url);
+    if (typeof mod.startServer !== 'function') {
+      throw new Error('Release server module does not export startServer()');
+    }
+    activeServer = await mod.startServer({
+      rootDir: ROOT_DIR,
+      releaseDir: target.releaseDir,
+      sharedRoot: SHARED_ROOT,
+      releasesRoot: RELEASES_ROOT,
+      pointerFile: POINTER_FILE,
+      requestReload: () => triggerReload('in-app'),
+    });
+    logBootstrap('info', 'Release started and healthy', { version: activeVersion });
+  } catch (err) {
+    logBootstrap('error', 'Release failed to start', {
+      version: activeVersion,
+      error: err instanceof Error ? err.message : String(err),
+    });
+
+    if (attemptRollback && pointer && isSafeVersionDir(pointer.previousVersion)) {
+      const prev = resolveReleaseEntry(pointer.previousVersion);
+      if (prev) {
+        logBootstrap('warn', 'Initiating automatic startup rollback to previous release', {
+          from: pointer.activeVersion,
+          to: pointer.previousVersion,
+        });
+        writePointerAtomic({
+          ...pointer,
+          activeVersion: pointer.previousVersion,
+          previousVersion: pointer.activeVersion,
+          rolledBackAt: new Date().toISOString(),
+          rollbackReason: `Startup failure in ${pointer.activeVersion}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        await startRelease(false);
+        return;
+      }
+    }
+
+    process.exit(1);
+  }
+}
+
+async function stopActiveServer() {
+  if (!activeServer) return;
+  try {
+    if (typeof activeServer.close === 'function') {
+      await activeServer.close();
+    }
+  } catch (err) {
+    logBootstrap('warn', 'Error closing active server during reload/shutdown', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    activeServer = null;
+  }
+}
+
+async function triggerReload(reason) {
+  if (restartInProgress || shutdownRequested) return;
+  restartInProgress = true;
+  logBootstrap('info', 'Reloading CMS application', { reason });
+  try {
+    await stopActiveServer();
+    if (fs.existsSync(RESTART_MARKER)) {
+      fs.unlinkSync(RESTART_MARKER);
+    }
+    await startRelease(true);
+  } finally {
+    restartInProgress = false;
+  }
+}
+
+// Poll for restart marker (portable across filesystems & OpenLiteSpeed hosts)
+const pollTimer = setInterval(() => {
+  if (shutdownRequested || restartInProgress) return;
+  if (fs.existsSync(RESTART_MARKER)) {
+    triggerReload('restart-marker').catch((err) => {
+      logBootstrap('error', 'Reload failed', { error: err.message });
+    });
+  }
+}, 1000);
+pollTimer.unref();
+
+async function gracefulShutdown(signal) {
+  if (shutdownRequested) return;
+  shutdownRequested = true;
+  clearInterval(pollTimer);
+  logBootstrap('info', 'Shutting down gracefully', { signal });
+  await stopActiveServer();
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGHUP', () => {
+  triggerReload('SIGHUP').catch((err) => {
+    logBootstrap('error', 'SIGHUP reload failed', { error: err.message });
+  });
+});
+
+startRelease(true).catch((err) => {
+  logBootstrap('error', 'Unhandled bootstrap failure', { error: err.message });
+  process.exit(1);
+});

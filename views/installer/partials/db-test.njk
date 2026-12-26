@@ -1,0 +1,59 @@
+{% from "components/icons.njk" import icon %}
+{% if ok %}
+  {% set preflightBlocked = (not info.minVersionMet) or (not info.innoDbSupported) or (not info.utf8mb4Supported) or (not info.preparedStatementsOk) or (not info.canCreateTable) or (not info.canAlterTable) or (not info.canInsert) or (not info.canDropTable) %}
+<div class="bh-alert {{ 'bh-alert-error' if preflightBlocked else 'bh-alert-ok' }}" role="status" style="margin-bottom:0;">
+  {{ icon('x-circle' if preflightBlocked else 'check-circle') }}
+  <div>
+    <strong>{{ 'Database connection established with failed preflight checks' if preflightBlocked else 'Database connection successful' }}</strong><br />
+    <span>{{ info.serverInfo }}</span>
+    <div style="margin-top:6px; font-size:0.875rem; opacity:0.95;">
+      Engine: {{ info.engine }} ·
+      InnoDB: {{ 'OK' if info.innoDbSupported else 'Missing' }} ·
+      UTF8MB4: {{ 'OK' if info.utf8mb4Supported else 'Missing' }} ·
+      Prepared Statements: {{ 'OK' if info.preparedStatementsOk else 'Failed' }} ·
+      DDL (CREATE/ALTER/INDEX/DROP): {{ 'OK' if (info.canCreateTable and info.canAlterTable and info.canInsert and info.canDropTable) else 'Restricted' }}
+    </div>
+    {% if info.existingCompletedInstall %}
+    <div style="margin-top:8px; color:var(--warning); font-weight:600;">
+      An existing completed BasketHunt installation was found with this prefix. Choose a different prefix, use an empty database, or authorize re-linking in Step 3.
+    </div>
+    {% elif info.partialInstallDetected %}
+    <div style="margin-top:8px; color:var(--warning); font-weight:600;">
+      Incomplete installation detected ({{ info.appliedMigrations.length }} applied{% if info.failedMigrations.length %}, {{ info.failedMigrations.length }} failed{% endif %}). Proceeding will safely resume without deleting existing data.
+    </div>
+    {% elif info.hasConflicts %}
+    <div style="margin-top:8px; color:var(--warning); font-weight:600;">
+      Existing tables with this prefix were found. Choose a different prefix or an empty database to avoid conflicts.
+    </div>
+    {% endif %}
+    {% if info.warnings and info.warnings.length %}
+    <ul style="margin:6px 0 0 18px; padding:0; font-size:0.85rem;">
+      {% for w in info.warnings %}
+      <li>{{ w }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="bh-alert bh-alert-error" role="alert" style="margin-bottom:0;">
+  {{ icon('x-circle') }}
+  <div>
+    <strong>Connection failed</strong><br />
+    <span>{{ error }}</span>
+    {% if diagnostic %}
+    <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(0,0,0,0.1); font-size:0.85rem;">
+      <div>
+        <strong>Operation:</strong> {{ diagnostic.failedOperation }}
+        {% if diagnostic.failedMigrationId %} · <strong>Migration:</strong> <span class="mono">{{ diagnostic.failedMigrationId }}</span>{% endif %}
+        · <strong>Engine:</strong> {{ diagnostic.dbEngine }}{% if diagnostic.dbVersion %} ({{ diagnostic.dbVersion }}){% endif %}
+        {% if diagnostic.dbErrorCode %} · <strong>Code:</strong> <span class="mono">{{ diagnostic.dbErrorCode }}</span>{% endif %}
+      </div>
+      {% if diagnostic.remediation %}
+      <div style="margin-top:4px;"><strong>Next step:</strong> {{ diagnostic.remediation }}</div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

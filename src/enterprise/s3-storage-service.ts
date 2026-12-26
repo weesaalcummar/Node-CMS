@@ -1,0 +1,727 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AppContext } from '../core/app-context.js';
+import { sha256File } from '../updater/crypto.js';
+
+export type StorageProviderType = 'local' | 'cloudflare_r2' | 'amazon_s3' | 's3_compatible';
+
+export interface StorageProviderConfig {
+  providerType: StorageProviderType;
+  providerLabel: string;
+  bucket: string;
+  region: string;
+  accountId: string;
+  endpoint: string;
+  forcePathStyle: boolean;
+  prefix: string;
+  accessKeySecretId: string | null;
+  secretKeySecretId: string | null;
+  lastVerifiedAt: string | null;
+}
+
+export interface StoragePublicState {
+  activeProvider: StorageProviderType;
+  centralStatus: string;
+  hasAccessKey: boolean;
+  hasSecretKey: boolean;
+  config: StorageProviderConfig;
+}
+
+function isBlockedInternalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::' ||
+    h === '::1' ||
+    h === 'metadata.google.internal' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const m4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (m4) {
+    const a = Number(m4[1]);
+    const b = Number(m4[2]);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
+}
+
+export function validateStorageEndpoint(rawEndpoint: string): URL {
+  let u: URL;
+  try {
+    u = new URL(rawEndpoint.trim());
+  } catch {
+    throw new Error('Provide a valid S3 / Cloudflare R2 endpoint URL.');
+  }
+  const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  if (process.env.BH_ALLOW_LOCAL_S3_TEST === 'true' && isLoopback) {
+    return u;
+  }
+  if (u.protocol !== 'https:') {
+    throw new Error('Cloud storage endpoints must use https://.');
+  }
+  if (isBlockedInternalHost(u.hostname)) {
+    throw new Error('Cloud storage endpoint cannot target internal or metadata networks.');
+  }
+  return u;
+}
+
+function defaultStorageConfig(): StorageProviderConfig {
+  return {
+    providerType: 'local',
+    providerLabel: 'Local Disk Storage',
+    bucket: '',
+    region: 'auto',
+    accountId: '',
+    endpoint: '',
+    forcePathStyle: true,
+    prefix: '',
+    accessKeySecretId: null,
+    secretKeySecretId: null,
+    lastVerifiedAt: null,
+  };
+}
+
+function normalizeStorageConfig(raw: string | null | undefined): StorageProviderConfig {
+  const base = defaultStorageConfig();
+  if (!raw) return base;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StorageProviderConfig>;
+    return {
+      ...base,
+      ...parsed,
+      forcePathStyle: parsed.forcePathStyle !== false,
+    };
+  } catch {
+    return base;
+  }
+}
+
+export async function getStorageState(ctx: AppContext): Promise<StoragePublicState> {
+  const db = ctx.dbManager.get();
+  const res = await db.query<{
+    active_provider: string;
+    central_status: string;
+    central_config_json: string | null;
+  }>(
+    `SELECT active_provider, central_status, central_config_json
+       FROM ${db.table('detachable_modules')}
+      WHERE module_key = 'storage'
+      LIMIT 1`
+  );
+  const row = res.rows[0];
+  const cfg = normalizeStorageConfig(row?.central_config_json);
+  const activeProvider: StorageProviderType =
+    row?.active_provider === 'central' && cfg.providerType !== 'local' ? cfg.providerType : 'local';
+  return {
+    activeProvider,
+    centralStatus: row?.central_status || 'not_configured',
+    hasAccessKey: Boolean(cfg.accessKeySecretId),
+    hasSecretKey: Boolean(cfg.secretKeySecretId),
+    config: cfg,
+  };
+}
+
+function awsEncodeRfc3986(str: string): string {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
+}
+
+function buildObjectUrlAndPath(cfg: StorageProviderConfig, objectKey?: string): {
+  url: URL;
+  canonicalUri: string;
+} {
+  const baseUrl = validateStorageEndpoint(cfg.endpoint);
+  const bucket = cfg.bucket.trim();
+  const keyClean = (objectKey || '').replace(/^\/+/, '');
+
+  let fullPath: string;
+  if (cfg.forcePathStyle) {
+    fullPath = keyClean ? `/${bucket}/${keyClean}` : `/${bucket}`;
+  } else {
+    baseUrl.hostname = `${bucket}.${baseUrl.hostname}`;
+    fullPath = keyClean ? `/${keyClean}` : '/';
+  }
+  const encodedPath = fullPath
+    .split('/')
+    .map((seg) => awsEncodeRfc3986(seg))
+    .join('/');
+  baseUrl.pathname = encodedPath || '/';
+  return { url: baseUrl, canonicalUri: baseUrl.pathname };
+}
+
+async function signedS3Fetch(params: {
+  cfg: StorageProviderConfig;
+  accessKeyId: string;
+  secretAccessKey: string;
+  method: 'GET' | 'PUT' | 'HEAD' | 'DELETE';
+  objectKey?: string;
+  queryParams?: Record<string, string>;
+  body?: Buffer;
+  contentType?: string;
+}): Promise<{ ok: boolean; status: number; headers: Headers; body: Buffer; errorText?: string }> {
+  const { url, canonicalUri } = buildObjectUrlAndPath(params.cfg, params.objectKey);
+  const queryEntries = Object.entries(params.queryParams || {}).sort(([a], [b]) => a.localeCompare(b));
+  for (const [k, v] of queryEntries) {
+    url.searchParams.set(k, v);
+  }
+  const canonicalQuery = queryEntries
+    .map(([k, v]) => `${awsEncodeRfc3986(k)}=${awsEncodeRfc3986(v)}`)
+    .join('&');
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const region = (params.cfg.region || 'auto').trim() || 'auto';
+  const payloadHash = crypto
+    .createHash('sha256')
+    .update(params.body || Buffer.alloc(0))
+    .digest('hex');
+
+  const headerMap: Record<string, string> = {
+    host: url.host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  if (params.contentType) {
+    headerMap['content-type'] = params.contentType;
+  }
+
+  const sortedHeaderKeys = Object.keys(headerMap).sort();
+  const canonicalHeaders = sortedHeaderKeys.map((k) => `${k}:${headerMap[k]!.trim()}\n`).join('');
+  const signedHeaders = sortedHeaderKeys.join(';');
+
+  const canonicalRequest = [
+    params.method,
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const scope = `${dateStamp}/${region}/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    scope,
+    crypto.createHash('sha256').update(canonicalRequest, 'utf8').digest('hex'),
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${params.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, 's3');
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto.createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+
+  const authorization = `AWS4-HMAC-SHA256 Credential=${params.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const fetchHeaders: Record<string, string> = {
+      'x-amz-content-sha256': payloadHash,
+      'x-amz-date': amzDate,
+      Authorization: authorization,
+    };
+    if (params.contentType) {
+      fetchHeaders['Content-Type'] = params.contentType;
+    }
+
+    const res = await fetch(url.toString(), {
+      method: params.method,
+      headers: fetchHeaders,
+      body: params.body ? new Uint8Array(params.body) : undefined,
+      signal: controller.signal,
+    });
+    const arr = Buffer.from(await res.arrayBuffer());
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      body: arr,
+      errorText: res.ok ? undefined : arr.toString('utf8').slice(0, 400),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveStorageCredentials(ctx: AppContext, cfg: StorageProviderConfig): Promise<{
+  accessKeyId: string;
+  secretAccessKey: string;
+}> {
+  if (!cfg.accessKeySecretId || !cfg.secretKeySecretId) {
+    throw new Error('Cloud storage Access Key ID and Secret Access Key are not configured in Secrets Vault.');
+  }
+  const [accessKeyId, secretAccessKey] = await Promise.all([
+    ctx.vault.getPlaintextForService(cfg.accessKeySecretId),
+    ctx.vault.getPlaintextForService(cfg.secretKeySecretId),
+  ]);
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error('Stored cloud storage credentials are missing or revoked in Secrets Vault.');
+  }
+  return { accessKeyId, secretAccessKey };
+}
+
+export async function saveStorageConfiguration(
+  ctx: AppContext,
+  input: {
+    providerType: string;
+    bucket: string;
+    region?: string;
+    accountId?: string;
+    endpoint?: string;
+    prefix?: string;
+    forcePathStyle?: boolean;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+  },
+  actorEmail: string
+): Promise<StorageProviderConfig> {
+  const existing = await getStorageState(ctx);
+  const providerType: StorageProviderType =
+    input.providerType === 'cloudflare_r2' || input.providerType === 'amazon_s3' || input.providerType === 's3_compatible'
+      ? input.providerType
+      : 'cloudflare_r2';
+
+  const bucket = String(input.bucket || '').trim();
+  if (!bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) {
+    throw new Error('Enter a valid S3 / R2 bucket name (3–63 lowercase characters, numbers, hyphens, or dots).');
+  }
+
+  const accountId = String(input.accountId || '').trim();
+  let region = String(input.region || '').trim();
+  let endpoint = String(input.endpoint || '').trim();
+
+  if (providerType === 'cloudflare_r2') {
+    if (!endpoint && !accountId) {
+      throw new Error('Cloudflare R2 requires either an Account ID or an explicit R2 S3 API endpoint.');
+    }
+    if (!endpoint) {
+      endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
+    }
+    region = region || 'auto';
+  } else if (providerType === 'amazon_s3') {
+    region = region || 'us-east-1';
+    if (!endpoint) {
+      endpoint = `https://s3.${region}.amazonaws.com`;
+    }
+  } else {
+    if (!endpoint) {
+      throw new Error('Custom S3-compatible providers require an explicit HTTPS endpoint URL.');
+    }
+    region = region || 'us-east-1';
+  }
+
+  const safeEndpoint = validateStorageEndpoint(endpoint).toString().replace(/\/+$/, '');
+  const providerLabel =
+    providerType === 'cloudflare_r2'
+      ? 'Cloudflare R2'
+      : providerType === 'amazon_s3'
+        ? 'Amazon S3'
+        : 'S3-Compatible Object Storage';
+
+  let accessKeySecretId = existing.config.accessKeySecretId;
+  let secretKeySecretId = existing.config.secretKeySecretId;
+
+  const newAccessKey = String(input.accessKeyId || '').trim();
+  const newSecretKey = String(input.secretAccessKey || '').trim();
+
+  if (newAccessKey) {
+    accessKeySecretId = await ctx.vault.store({
+      name: 'storage_provider_access_key',
+      value: newAccessKey,
+      scope: 'module:storage',
+      providerTag: providerType,
+      actorEmail,
+    });
+  }
+  if (newSecretKey) {
+    secretKeySecretId = await ctx.vault.store({
+      name: 'storage_provider_secret_key',
+      value: newSecretKey,
+      scope: 'module:storage',
+      providerTag: providerType,
+      actorEmail,
+    });
+  }
+
+  if (!accessKeySecretId || !secretKeySecretId) {
+    throw new Error('Access Key ID and Secret Access Key are required.');
+  }
+
+  const nextConfig: StorageProviderConfig = {
+    providerType,
+    providerLabel,
+    bucket,
+    region,
+    accountId,
+    endpoint: safeEndpoint,
+    forcePathStyle: input.forcePathStyle !== false,
+    prefix: String(input.prefix || '').trim().replace(/^\/+|\/+$/g, ''),
+    accessKeySecretId,
+    secretKeySecretId,
+    lastVerifiedAt: null,
+  };
+
+  const db = ctx.dbManager.get();
+  const now = new Date().toISOString();
+  await db.query(
+    `UPDATE ${db.table('detachable_modules')}
+        SET central_provider = ?,
+            central_status = 'testing',
+            central_config_json = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE module_key = 'storage'`,
+    [
+      `${providerLabel} (${bucket})`,
+      JSON.stringify(nextConfig),
+      'Credentials encrypted in Secrets Vault. Run Live Bucket Test to verify read/write/delete.',
+      now,
+    ]
+  );
+  await db.query(
+    `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('storage', 'configure_cloud', 'testing', ?, ?, ?)`,
+    [actorEmail, `Configured ${providerLabel} bucket "${bucket}" (${region}) with Vault-encrypted credentials.`, now]
+  );
+  await ctx.audit.log({
+    eventType: 'module.storage.configure_cloud',
+    actorEmail,
+    summary: `Configured ${providerLabel} storage bucket ${bucket}`,
+    metadata: { providerType, bucket, region, endpoint: safeEndpoint },
+  });
+
+  return nextConfig;
+}
+
+function buildTenantObjectKey(cfg: StorageProviderConfig, tenantId: string, storedRef: string): string {
+  const cleanRef = storedRef.replace(/^\/+/, '');
+  const tenantPart = cleanRef.startsWith(`${tenantId}/`) ? `tenants/${cleanRef}` : `tenants/${tenantId}/${cleanRef}`;
+  return cfg.prefix ? `${cfg.prefix}/${tenantPart}` : tenantPart;
+}
+
+export async function testStorageConnection(ctx: AppContext, actorEmail: string): Promise<{
+  providerLabel: string;
+  bucket: string;
+}> {
+  const state = await getStorageState(ctx);
+  const cfg = state.config;
+  if (!cfg.bucket || !cfg.endpoint || cfg.providerType === 'local') {
+    throw new Error('Save Cloudflare R2 or Amazon S3 configuration first.');
+  }
+  const { accessKeyId, secretAccessKey } = await resolveStorageCredentials(ctx, cfg);
+
+  // 1. Verify ListObjectsV2 against bucket
+  const listRes = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'GET',
+    queryParams: { 'list-type': '2', 'max-keys': '1' },
+  });
+  if (!listRes.ok) {
+    throw new Error(`Bucket listing failed (HTTP ${listRes.status}): ${listRes.errorText || 'Check bucket, endpoint, and credentials.'}`);
+  }
+
+  // 2. Verify PutObject + GetObject + DeleteObject round-trip
+  const probeKey = `${cfg.prefix ? `${cfg.prefix}/` : ''}_bh_probe/check_${Date.now()}.txt`;
+  const probePayload = Buffer.from(`baskethunt-probe-${Date.now()}`, 'utf8');
+  const putRes = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'PUT',
+    objectKey: probeKey,
+    body: probePayload,
+    contentType: 'text/plain',
+  });
+  if (!putRes.ok) {
+    throw new Error(`Test object write failed (HTTP ${putRes.status}): ${putRes.errorText || ''}`);
+  }
+  const getRes = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'GET',
+    objectKey: probeKey,
+  });
+  if (!getRes.ok || getRes.body.toString('utf8') !== probePayload.toString('utf8')) {
+    throw new Error(`Test object readback verification failed (HTTP ${getRes.status}).`);
+  }
+  await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'DELETE',
+    objectKey: probeKey,
+  });
+
+  const now = new Date().toISOString();
+  const nextConfig: StorageProviderConfig = { ...cfg, lastVerifiedAt: now };
+  const db = ctx.dbManager.get();
+  await db.query(
+    `UPDATE ${db.table('detachable_modules')}
+        SET central_status = 'verified',
+            central_config_json = ?,
+            last_test_at = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE module_key = 'storage'`,
+    [
+      JSON.stringify(nextConfig),
+      now,
+      `${cfg.providerLabel} bucket "${cfg.bucket}" read/write/delete probe passed.`,
+      now,
+    ]
+  );
+  await db.query(
+    `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('storage', 'test_cloud', 'verified', ?, ?, ?)`,
+    [actorEmail, `Verified ${cfg.providerLabel} bucket "${cfg.bucket}" (List/Put/Get/Delete passed).`, now]
+  );
+  await ctx.audit.log({
+    eventType: 'module.storage.test_cloud',
+    actorEmail,
+    summary: `Verified ${cfg.providerLabel} bucket ${cfg.bucket}`,
+  });
+
+  return { providerLabel: cfg.providerLabel, bucket: cfg.bucket };
+}
+
+export async function activateCloudStorage(ctx: AppContext, actorEmail: string): Promise<void> {
+  const state = await getStorageState(ctx);
+  if (state.centralStatus !== 'verified' || !state.config.lastVerifiedAt) {
+    throw new Error('Run and pass the Live Bucket Read/Write/Delete test before activating cloud storage.');
+  }
+  const db = ctx.dbManager.get();
+  const now = new Date().toISOString();
+  await db.query(
+    `UPDATE ${db.table('detachable_modules')}
+        SET active_provider = 'central',
+            health_status = 'central_connected',
+            central_status = 'verified',
+            removal_unlocked = 1,
+            blockers_json = '[]',
+            last_verified_at = COALESCE(last_verified_at, ?),
+            updated_at = ?
+      WHERE module_key = 'storage'`,
+    [now, now]
+  );
+  await db.query(
+    `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('storage', 'activate_cloud', 'verified', ?, ?, ?)`,
+    [actorEmail, `Switched active storage writes/reads to ${state.config.providerLabel} (${state.config.bucket}). Local originals preserved.`, now]
+  );
+  await ctx.audit.log({
+    eventType: 'module.storage.activate_cloud',
+    actorEmail,
+    summary: `Activated ${state.config.providerLabel} cloud storage (${state.config.bucket})`,
+  });
+}
+
+export async function resetToLocalStorage(ctx: AppContext, actorEmail: string): Promise<void> {
+  const db = ctx.dbManager.get();
+  const now = new Date().toISOString();
+  await db.query(
+    `UPDATE ${db.table('detachable_modules')}
+        SET active_provider = 'local',
+            local_status = 'local_active',
+            health_status = 'local_active',
+            removal_unlocked = 0,
+            updated_at = ?
+      WHERE module_key = 'storage'`,
+    [now]
+  );
+  await db.query(
+    `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('storage', 'reset_local', 'local_active', ?, 'Switched new uploads back to Local Storage.', ?)`,
+    [actorEmail, now]
+  );
+}
+
+export async function uploadObjectToCloud(params: {
+  ctx: AppContext;
+  tenantId: string;
+  storedRef: string;
+  data: Buffer;
+  contentType: string;
+}): Promise<{ bucket: string; objectKey: string; etag: string | null }> {
+  const state = await getStorageState(params.ctx);
+  const cfg = state.config;
+  const { accessKeyId, secretAccessKey } = await resolveStorageCredentials(params.ctx, cfg);
+  const objectKey = buildTenantObjectKey(cfg, params.tenantId, params.storedRef);
+
+  const res = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'PUT',
+    objectKey,
+    body: params.data,
+    contentType: params.contentType || 'application/octet-stream',
+  });
+  if (!res.ok) {
+    throw new Error(`Cloud object upload failed (HTTP ${res.status}): ${res.errorText || ''}`);
+  }
+  const etag = res.headers.get('etag')?.replace(/"/g, '') || null;
+  return { bucket: cfg.bucket, objectKey, etag };
+}
+
+export async function downloadObjectFromCloud(params: {
+  ctx: AppContext;
+  tenantId: string;
+  storageRef: string;
+  provider: string;
+}): Promise<{ body: Buffer; contentType: string | null } | null> {
+  const state = await getStorageState(params.ctx);
+  const cfg = state.config;
+  if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
+    return null;
+  }
+  const { accessKeyId, secretAccessKey } = await resolveStorageCredentials(params.ctx, cfg);
+  const objectKey =
+    params.storageRef.startsWith('tenants/') || (cfg.prefix && params.storageRef.startsWith(`${cfg.prefix}/`))
+      ? params.storageRef
+      : buildTenantObjectKey(cfg, params.tenantId, params.storageRef);
+
+  const res = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'GET',
+    objectKey,
+  });
+  if (!res.ok) return null;
+  return {
+    body: res.body,
+    contentType: res.headers.get('content-type'),
+  };
+}
+
+export async function deleteObjectFromCloud(params: {
+  ctx: AppContext;
+  tenantId: string;
+  storageRef: string;
+  provider: string;
+}): Promise<boolean> {
+  const state = await getStorageState(params.ctx);
+  const cfg = state.config;
+  if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
+    return false;
+  }
+  const { accessKeyId, secretAccessKey } = await resolveStorageCredentials(params.ctx, cfg);
+  const objectKey =
+    params.storageRef.startsWith('tenants/') || (cfg.prefix && params.storageRef.startsWith(`${cfg.prefix}/`))
+      ? params.storageRef
+      : buildTenantObjectKey(cfg, params.tenantId, params.storageRef);
+
+  const res = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'DELETE',
+    objectKey,
+  });
+  return res.ok || res.status === 404 || res.status === 204;
+}
+
+export async function migrateLocalTenantFilesToCloud(
+  ctx: AppContext,
+  tenantId: string,
+  actorEmail: string
+): Promise<{ total: number; migrated: number; skipped: number; failed: number }> {
+  const state = await getStorageState(ctx);
+  const cfg = state.config;
+  if (state.centralStatus !== 'verified' || cfg.providerType === 'local') {
+    throw new Error('Verify Cloudflare R2 or Amazon S3 connection before migrating local files.');
+  }
+
+  const db = ctx.dbManager.get();
+  const filesRes = await db.query<{
+    file_id: string;
+    tenant_id: string;
+    storage_ref: string;
+    provider: string;
+    mime_type: string;
+    checksum_sha256: string;
+  }>(
+    `SELECT file_id, tenant_id, storage_ref, provider, mime_type, checksum_sha256
+       FROM ${db.table('storage_files')}
+      WHERE tenant_id = ? AND provider = 'local'
+      ORDER BY id ASC`,
+    [tenantId]
+  );
+
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const row of filesRes.rows) {
+    const localPath = path.resolve(mediaRoot, row.storage_ref);
+    if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) {
+      skipped++;
+      continue;
+    }
+    try {
+      const buf = fs.readFileSync(localPath);
+      const localChecksum = await sha256File(localPath);
+      if (row.checksum_sha256 && localChecksum !== row.checksum_sha256) {
+        failed++;
+        continue;
+      }
+      const up = await uploadObjectToCloud({
+        ctx,
+        tenantId: row.tenant_id,
+        storedRef: row.storage_ref,
+        data: buf,
+        contentType: row.mime_type,
+      });
+      // Preserve local original file on disk (PDF Sec 8.2), update DB provider + cloud ref metadata
+      await db.query(
+        `UPDATE ${db.table('storage_files')}
+            SET provider = ?, bucket = ?, etag = ?
+          WHERE file_id = ? AND tenant_id = ?`,
+        [cfg.providerType, up.bucket, up.etag, row.file_id, row.tenant_id]
+      );
+      migrated++;
+    } catch {
+      failed++;
+    }
+  }
+
+  const now = new Date().toISOString();
+  await db.query(
+    `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('storage', 'migrate_local', ?, ?, ?, ?)`,
+    [
+      failed === 0 ? 'verified' : 'degraded',
+      actorEmail,
+      `Migrated ${migrated}/${filesRes.rows.length} objects to ${cfg.providerLabel} (skipped: ${skipped}, failed: ${failed}; local originals preserved).`,
+      now,
+    ]
+  );
+  await ctx.audit.log({
+    eventType: 'module.storage.migrate_local',
+    tenantId,
+    actorEmail,
+    summary: `Migrated ${migrated} local files to ${cfg.providerLabel}`,
+    metadata: { total: filesRes.rows.length, migrated, skipped, failed },
+  });
+
+  return { total: filesRes.rows.length, migrated, skipped, failed };
+}

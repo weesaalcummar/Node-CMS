@@ -1,0 +1,444 @@
+import crypto from 'node:crypto';
+import mysql from 'mysql2/promise';
+import {
+  type DatabaseAdapter,
+  type DbCompatibilityInfo,
+  type DbConfig,
+  type QueryResult,
+  type TableLookupOptions,
+  validateSafeIdentifier,
+  validateTablePrefix,
+} from './types.js';
+import { parseDbServerVersion } from './schema-helpers.js';
+
+function normalizeMariaParam(val: unknown): unknown {
+  if (val === undefined) return null;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'bigint') {
+    const asNum = Number(val);
+    return Number.isSafeInteger(asNum) ? asNum : val.toString();
+  }
+  return val;
+}
+
+export class MariaDbAdapter implements DatabaseAdapter {
+  public readonly driver = 'mariadb' as const;
+  public readonly prefix: string;
+  private readonly pool: mysql.Pool;
+  private readonly config: DbConfig;
+  private txConnection: mysql.PoolConnection | null = null;
+
+  constructor(config: DbConfig) {
+    this.config = config;
+    this.prefix = validateTablePrefix(config.prefix || 'bh_');
+
+    const ssl = config.tls
+      ? { rejectUnauthorized: config.tlsRejectUnauthorized !== false }
+      : undefined;
+
+    this.pool = mysql.createPool({
+      host: config.host || '127.0.0.1',
+      port: config.port || 3306,
+      database: config.database,
+      user: config.user,
+      password: config.password,
+      charset: 'utf8mb4',
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 50,
+      connectTimeout: 8000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
+      multipleStatements: false,
+      timezone: 'Z',
+      ...(ssl ? { ssl } : {}),
+    });
+  }
+
+  public table(name: string): string {
+    return validateSafeIdentifier(`${this.prefix}${name}`);
+  }
+
+  private resolveTableName(tableName: string, options?: TableLookupOptions): string {
+    return options?.prefixed ? validateSafeIdentifier(tableName) : this.table(tableName);
+  }
+
+  public async query<T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<QueryResult<T>> {
+    const executor = this.txConnection ?? this.pool;
+    const normParams = params.map(normalizeMariaParam);
+    const [result] = await executor.execute(sql, normParams as never[]);
+    if (Array.isArray(result)) {
+      return {
+        rows: result as T[],
+        affectedRows: 0,
+        insertId: null,
+      };
+    }
+    const header = result as mysql.ResultSetHeader;
+    return {
+      rows: [],
+      affectedRows: header.affectedRows ?? 0,
+      insertId: header.insertId ?? null,
+    };
+  }
+
+  public async executeDdl(sql: string): Promise<void> {
+    const executor = this.txConnection ?? this.pool;
+    await executor.query(sql);
+  }
+
+  public async ping(): Promise<{ ok: boolean; latencyMs: number; version: string }> {
+    const start = Date.now();
+    const res = await this.query<{ ver: string }>('SELECT VERSION() AS ver');
+    return {
+      ok: true,
+      latencyMs: Date.now() - start,
+      version: String(res.rows[0]?.ver || 'unknown'),
+    };
+  }
+
+  public async listTables(): Promise<string[]> {
+    const res = await this.query<Record<string, unknown>>(
+      "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
+    );
+    return res.rows.map((r) => String(r.name));
+  }
+
+  public async dumpTableRows(tableName: string): Promise<Record<string, unknown>[]> {
+    const safe = validateSafeIdentifier(tableName);
+    const res = await this.query<Record<string, unknown>>(`SELECT * FROM \`${safe}\``);
+    return res.rows;
+  }
+
+  public async getTableColumns(tableName: string): Promise<string[]> {
+    const safe = validateSafeIdentifier(tableName);
+    const res = await this.query<{ col: string }>(
+      'SELECT COLUMN_NAME AS col FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION',
+      [safe]
+    );
+    return res.rows.map((r) => String(r.col));
+  }
+
+  public async tableExists(tableName: string, options?: TableLookupOptions): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const res = await this.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+        LIMIT 1`,
+      [fullTable]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async columnExists(
+    tableName: string,
+    columnName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeCol = validateSafeIdentifier(columnName);
+    const res = await this.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND COLUMN_NAME = ?
+        LIMIT 1`,
+      [fullTable, safeCol]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async indexExists(
+    tableName: string,
+    indexName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeIdx = validateSafeIdentifier(indexName);
+    const res = await this.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND INDEX_NAME = ?
+        LIMIT 1`,
+      [fullTable, safeIdx]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async foreignKeyExists(
+    tableName: string,
+    fkName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeFk = validateSafeIdentifier(fkName);
+    const res = await this.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM information_schema.TABLE_CONSTRAINTS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND CONSTRAINT_NAME = ?
+          AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+        LIMIT 1`,
+      [fullTable, safeFk]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async constraintExists(
+    tableName: string,
+    constraintName: string,
+    options?: TableLookupOptions
+  ): Promise<boolean> {
+    const fullTable = this.resolveTableName(tableName, options);
+    const safeName = validateSafeIdentifier(constraintName);
+    const res = await this.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM information_schema.TABLE_CONSTRAINTS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND CONSTRAINT_NAME = ?
+        LIMIT 1`,
+      [fullTable, safeName]
+    );
+    return res.rows.length > 0;
+  }
+
+  public async exportSchemaDdl(tableName: string): Promise<string> {
+    const safe = validateSafeIdentifier(tableName);
+    const [rows] = await this.pool.query<mysql.RowDataPacket[]>(`SHOW CREATE TABLE \`${safe}\``);
+    const row = rows[0] as Record<string, unknown> | undefined;
+    return String(row?.['Create Table'] || '');
+  }
+
+  public async listIndexes(tableName?: string): Promise<Array<{ name: string; tableName: string; sql: string }>> {
+    const params: unknown[] = [];
+    let sql = `SELECT DISTINCT INDEX_NAME AS name, TABLE_NAME AS tbl
+                 FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME <> 'PRIMARY'`;
+    if (tableName) {
+      sql += ` AND TABLE_NAME = ?`;
+      params.push(validateSafeIdentifier(tableName));
+    }
+    sql += ` ORDER BY TABLE_NAME ASC, INDEX_NAME ASC`;
+    const res = await this.query<{ name: string; tbl: string }>(sql, params);
+    return res.rows.map((r) => ({
+      name: String(r.name),
+      tableName: String(r.tbl),
+      sql: '',
+    }));
+  }
+
+  public async listViews(): Promise<Array<{ name: string; sql: string }>> {
+    const res = await this.query<{ name: string }>(
+      "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'VIEW' ORDER BY TABLE_NAME"
+    );
+    const out: Array<{ name: string; sql: string }> = [];
+    for (const r of res.rows) {
+      const safe = validateSafeIdentifier(String(r.name));
+      const [rows] = await this.pool.query<mysql.RowDataPacket[]>(`SHOW CREATE VIEW \`${safe}\``);
+      const row = rows[0] as Record<string, unknown> | undefined;
+      const ddl = String(row?.['Create View'] || '');
+      if (ddl) out.push({ name: safe, sql: ddl });
+    }
+    return out;
+  }
+
+  public async checkCompatibility(
+    requiredPrefix: string,
+    knownCmsTables: string[]
+  ): Promise<DbCompatibilityInfo> {
+    const cleanPrefix = validateTablePrefix(requiredPrefix);
+    const ping = await this.ping();
+    const parsedVer = parseDbServerVersion(ping.version);
+    const warnings: string[] = [];
+
+    if (!parsedVer.recommendedMet) {
+      warnings.push(
+        `${parsedVer.engine} ${ping.version} detected; MariaDB 10.6+ or MySQL 8.0+ is recommended for enterprise deployments.`
+      );
+    }
+
+    const engineRows = await this.query<{ support: string }>(
+      `SELECT SUPPORT AS support FROM information_schema.ENGINES WHERE ENGINE = ? LIMIT 1`,
+      ['InnoDB']
+    );
+    const innoSupport = String(engineRows.rows[0]?.support || '').toUpperCase();
+    const innoDbSupported = innoSupport === 'YES' || innoSupport === 'DEFAULT';
+
+    const charsetRows = await this.query<{ cs: string }>(
+      `SELECT CHARACTER_SET_NAME AS cs FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = ? LIMIT 1`,
+      ['utf8mb4']
+    );
+    const utf8mb4Supported = charsetRows.rows.length > 0;
+
+    const collationRows = await this.query<{ col: string }>(
+      `SELECT COLLATION_NAME AS col FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ? LIMIT 1`,
+      ['utf8mb4_unicode_ci']
+    );
+    const collationSupported = collationRows.rows.length > 0;
+    if (utf8mb4Supported && !collationSupported) {
+      warnings.push('Collation utf8mb4_unicode_ci was not listed in information_schema.COLLATIONS.');
+    }
+
+    let preparedStatementsOk = false;
+    try {
+      const psRes = await this.query<{ probe_val: string; probe_num: number }>(
+        'SELECT ? AS probe_val, ? AS probe_num',
+        ['bh_ok', 42]
+      );
+      preparedStatementsOk =
+        psRes.rows[0]?.probe_val === 'bh_ok' && Number(psRes.rows[0]?.probe_num) === 42;
+    } catch {
+      preparedStatementsOk = false;
+    }
+
+    const existingTables = await this.listTables();
+    const expectedPrefixed = new Set(knownCmsTables.map((t) => `${cleanPrefix}${t}`));
+    const hasConflicts = existingTables.some((t) => expectedPrefixed.has(t));
+
+    // Inspect partial/failed vs completed CMS installation state under requiredPrefix
+    const migTable = validateSafeIdentifier(`${cleanPrefix}schema_migrations`);
+    const instTable = validateSafeIdentifier(`${cleanPrefix}installations`);
+    let appliedMigrations: string[] = [];
+    let failedMigrations: Array<{ id: string; error: string | null }> = [];
+    let existingCompletedInstall = false;
+
+    if (await this.tableExists(migTable, { prefixed: true })) {
+      try {
+        const migRows = await this.query<{ id: string; status: string; error_message: string | null }>(
+          `SELECT id, status, error_message FROM \`${migTable}\` ORDER BY id ASC`
+        );
+        appliedMigrations = migRows.rows.filter((r) => r.status === 'applied').map((r) => r.id);
+        failedMigrations = migRows.rows
+          .filter((r) => r.status === 'failed')
+          .map((r) => ({ id: r.id, error: r.error_message || null }));
+      } catch {
+        // Ignore if table schema differs
+      }
+    }
+
+    if (await this.tableExists(instTable, { prefixed: true })) {
+      try {
+        const instRows = await this.query<{ status: string }>(
+          `SELECT status FROM \`${instTable}\` WHERE status = 'installed' LIMIT 1`
+        );
+        existingCompletedInstall = instRows.rows.length > 0;
+      } catch {
+        existingCompletedInstall = false;
+      }
+    }
+
+    const partialInstallDetected =
+      !existingCompletedInstall && (hasConflicts || appliedMigrations.length > 0 || failedMigrations.length > 0);
+    if (partialInstallDetected) {
+      warnings.push(
+        failedMigrations.length > 0
+          ? `Incomplete installation detected (${failedMigrations.map((f) => f.id).join(', ')} failed previously). Retrying installation will safely resume without deleting existing data.`
+          : 'Partial BasketHunt schema tables detected without a completed installation record. Installer can resume safely.'
+      );
+    }
+
+    // Probe CREATE / ALTER / ADD INDEX / INSERT / DROP permissions on a short-lived temp table
+    const probeName = validateSafeIdentifier(
+      `_bh_probe_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`
+    );
+    let canCreateTable = false;
+    let canAlterTable = false;
+    let canInsert = false;
+    let canDropTable = false;
+    try {
+      await this.executeDdl(
+        `CREATE TABLE \`${probeName}\` (id INT PRIMARY KEY, val VARCHAR(16)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+      );
+      canCreateTable = true;
+      await this.executeDdl(
+        `ALTER TABLE \`${probeName}\` ADD COLUMN probe_extra VARCHAR(32) NULL, ADD INDEX idx_probe_val (val)`
+      );
+      const colOk = await this.columnExists(probeName, 'probe_extra', { prefixed: true });
+      const idxOk = await this.indexExists(probeName, 'idx_probe_val', { prefixed: true });
+      canAlterTable = colOk && idxOk;
+      await this.query(`INSERT INTO \`${probeName}\` (id, val, probe_extra) VALUES (?, ?, ?)`, [
+        1,
+        'ok',
+        'verified',
+      ]);
+      canInsert = true;
+      await this.executeDdl(`DROP TABLE \`${probeName}\``);
+      canDropTable = true;
+    } catch {
+      try {
+        await this.executeDdl(`DROP TABLE IF EXISTS \`${probeName}\``);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+
+    return {
+      driver: 'mariadb',
+      engine: parsedVer.engine,
+      version: ping.version,
+      serverInfo: `${parsedVer.engine} ${ping.version} (${this.config.host}:${this.config.port})`,
+      minVersionMet: parsedVer.minVersionMet,
+      utf8mb4Supported,
+      collationSupported,
+      innoDbSupported,
+      preparedStatementsOk,
+      existingTables,
+      hasConflicts,
+      partialInstallDetected,
+      existingCompletedInstall,
+      appliedMigrations,
+      failedMigrations,
+      canCreateTable,
+      canAlterTable,
+      canInsert,
+      canDropTable,
+      warnings,
+    };
+  }
+
+  public async beginTransaction(): Promise<void> {
+    if (this.txConnection) return;
+    const conn = await this.pool.getConnection();
+    await conn.beginTransaction();
+    this.txConnection = conn;
+  }
+
+  public async commit(): Promise<void> {
+    if (!this.txConnection) return;
+    try {
+      await this.txConnection.commit();
+    } finally {
+      this.txConnection.release();
+      this.txConnection = null;
+    }
+  }
+
+  public async rollback(): Promise<void> {
+    if (!this.txConnection) return;
+    try {
+      await this.txConnection.rollback();
+    } finally {
+      this.txConnection.release();
+      this.txConnection = null;
+    }
+  }
+
+  public async close(): Promise<void> {
+    if (this.txConnection) {
+      this.txConnection.release();
+      this.txConnection = null;
+    }
+    await this.pool.end();
+  }
+}

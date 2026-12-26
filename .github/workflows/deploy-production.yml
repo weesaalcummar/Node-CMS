@@ -1,0 +1,85 @@
+name: Build and Publish Production Branch
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: publish-production-branch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  validate-build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Clean dependency installation
+        run: npm ci
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Compile production build
+        run: npm run build
+
+      - name: Generate isolated production package
+        run: npm run prod:prepare -- --out /tmp/bh-prod-stage
+
+      - name: Validate production dependency installation and smoke test
+        run: |
+          STAGE_TEST=$(mktemp -d)
+          cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
+          cd "$STAGE_TEST"
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
+          PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
+          PID=$!
+          sleep 2
+          curl -sf http://127.0.0.1:39888/livez | grep -q '"live":true'
+          curl -sf -o /dev/null http://127.0.0.1:39888/install
+          kill "$PID"
+          wait "$PID" || true
+          rm -rf "$STAGE_TEST"
+
+      - name: Publish validated build to production branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin production >/dev/null 2>&1; then
+            git fetch origin production
+            git checkout -B production origin/production
+          else
+            git checkout --orphan production
+          fi
+
+          git rm -rf --ignore-unmatch . >/dev/null 2>&1 || true
+          cp -R /tmp/bh-prod-stage/. .
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No changes to publish to production."
+            exit 0
+          fi
+
+          VERSION=$(cat VERSION)
+          git commit -m "chore(production): publish v${VERSION} from ${GITHUB_SHA} [skip ci]"
+          git push origin production

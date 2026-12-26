@@ -1,0 +1,101 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Operating Mode{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Operating Mode</h1>
+    <p class="bh-page-subtitle">Controlled, validated transition between Single-Tenant and Multi-Tenant operation.</p>
+  </div>
+  <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
+    Active: {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
+  </span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="bh-dashboard-split">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
+        <h2 class="bh-panel-title">Transition Readiness Checks</h2>
+      </div>
+      <span class="bh-pill {% if allChecksPass %}bh-pill-ok{% else %}bh-pill-amber{% endif %}">
+        {{ 'Ready' if allChecksPass else 'Blockers Found' }}
+      </span>
+    </div>
+    <div class="bh-panel-body">
+      <div class="bh-kv-list">
+        {% for c in readinessChecks %}
+        <div class="bh-kv-row">
+          <div>
+            <div style="font-weight:600; color:var(--text-primary);">{{ c.label }}</div>
+            <div class="bh-hint">{{ c.detail }}</div>
+          </div>
+          <span class="bh-pill {% if c.ok %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ 'Pass' if c.ok else 'Blocked' }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('layers') }}</span>
+        <h2 class="bh-panel-title">Controlled Mode Transition</h2>
+      </div>
+    </div>
+    <div class="bh-panel-body">
+      {% if operatingMode == 'single_tenant' %}
+      <p class="bh-backup-copy" style="margin-bottom:16px;">
+        In <strong>Single-Tenant Mode</strong>, Central Tenant Management connection is intentionally unavailable. Transition to <strong>Multi-Tenant Mode</strong> to provision multiple isolated organizations and unlock Central Tenant Management (Module 2).
+      </p>
+      <form method="post" action="/operating-mode/transition">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="target_mode" value="multi_tenant" />
+        <button type="submit" class="bh-btn bh-btn-primary" {% if not allChecksPass %}disabled{% endif %}>
+          {{ icon('layers') }}<span>Validate &amp; Enable Multi-Tenant Mode</span>
+        </button>
+      </form>
+      {% else %}
+      <p class="bh-backup-copy" style="margin-bottom:16px;">
+        <strong>Multi-Tenant Mode</strong> is active. Multiple isolated organizations can be created, and Module 2 Central Tenant Management connection is unlocked.
+      </p>
+      <form method="post" action="/operating-mode/transition" class="bh-actions-row">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="target_mode" value="single_tenant" />
+        <button type="submit" class="bh-btn bh-btn-secondary">Return to Single-Tenant Mode</button>
+        <a href="/modules/tenants" class="bh-btn bh-btn-primary">Configure Module 2 →</a>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="bh-panel" style="margin-top:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Mode Transition Audit History</h2></div>
+  {% if transitionHistory and transitionHistory.length %}
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead><tr><th>From</th><th>To</th><th>Status</th><th>Actor</th><th class="num">Timestamp</th></tr></thead>
+      <tbody>
+        {% for h in transitionHistory %}
+        <tr>
+          <td class="mono">{{ h.from_mode }}</td>
+          <td class="mono">{{ h.to_mode }}</td>
+          <td><span class="bh-pill {% if h.status == 'applied' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ h.status }}</span></td>
+          <td>{{ h.actor_email }}</td>
+          <td class="num mono">{{ h.created_at | datefmt(timezone) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="bh-empty">No operating mode transitions have been executed yet.</div>
+  {% endif %}
+</section>
+{% endblock %}

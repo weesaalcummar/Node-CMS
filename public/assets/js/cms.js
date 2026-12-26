@@ -1,0 +1,664 @@
+// BasketHunt Enterprise CMS - Local UI Interaction Layer (Alpine.js + HTMX)
+(function () {
+  function applyStoredTheme() {
+    if (document.documentElement.classList.contains('bh-light-only')) {
+      document.documentElement.classList.remove('dark');
+      return;
+    }
+    try {
+      var saved = localStorage.getItem('bh_theme');
+      if (saved === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else if (saved === 'light') {
+        document.documentElement.classList.remove('dark');
+      }
+    } catch (e) {
+      // Ignore storage errors inside restricted contexts
+    }
+  }
+  applyStoredTheme();
+
+  window.bhToggleTheme = function () {
+    if (document.documentElement.classList.contains('bh-light-only')) return;
+    var root = document.documentElement;
+    var isDark = root.classList.toggle('dark');
+    try {
+      localStorage.setItem('bh_theme', isDark ? 'dark' : 'light');
+    } catch (e) {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent('bh-theme-change', { detail: { dark: isDark } }));
+  };
+
+  // Attach CSRF header globally on all HTMX requests
+  document.addEventListener('htmx:configRequest', function (evt) {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && meta.content) {
+      evt.detail.headers['x-csrf-token'] = meta.content;
+    }
+  });
+
+  // Skeleton-Based Preloader Controller
+  var skelTimer = null;
+  function showSkeleton() {
+    if (!document.getElementById('bh-page-skeleton')) return;
+    document.documentElement.classList.add('bh-skel-active');
+    if (skelTimer) clearTimeout(skelTimer);
+    skelTimer = setTimeout(hideSkeleton, 1800);
+  }
+  function hideSkeleton() {
+    if (skelTimer) {
+      clearTimeout(skelTimer);
+      skelTimer = null;
+    }
+    document.documentElement.classList.remove('bh-skel-active');
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(hideSkeleton, 140);
+  });
+  window.addEventListener('pageshow', hideSkeleton);
+  document.addEventListener('htmx:beforeRequest', showSkeleton);
+  document.addEventListener('htmx:afterRequest', hideSkeleton);
+  document.addEventListener('htmx:afterSettle', hideSkeleton);
+  document.addEventListener('htmx:responseError', hideSkeleton);
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var href = a.getAttribute('href') || '';
+    var target = a.getAttribute('target') || '';
+    if (!href || href.charAt(0) === '#' || target === '_blank' || a.hasAttribute('download')) return;
+    if (href.indexOf('/') === 0) {
+      showSkeleton();
+    }
+  });
+
+  document.addEventListener('alpine:init', function () {
+    if (!window.Alpine) return;
+
+    window.Alpine.data('cmsShell', function () {
+      var initialGroup = 'core';
+      try {
+        var path = window.location.pathname || '/';
+        if (path.startsWith('/tenants') || path.startsWith('/public')) initialGroup = 'tenants';
+        else if (path.startsWith('/themes') || path.startsWith('/design')) initialGroup = 'design';
+        else if (path.startsWith('/security') || path.startsWith('/modules/identity') || path.startsWith('/modules/ip-security') || path.startsWith('/profile')) initialGroup = 'identity';
+        else if (path.startsWith('/modules/search') || path.startsWith('/modules/analytics') || path.startsWith('/modules/quota') || path.startsWith('/audit')) initialGroup = 'telemetry';
+        else if (path.startsWith('/media') || path.startsWith('/modules/storage') || path.startsWith('/modules/media') || path.startsWith('/modules/communication') || path.startsWith('/modules/tenants')) initialGroup = 'services';
+        else if (path.startsWith('/developer') || path.startsWith('/operations') || path.startsWith('/settings')) initialGroup = 'ops';
+        else if (path.startsWith('/tenant')) initialGroup = 'tenant';
+      } catch (e) {}
+
+      var initialCollapsed = false;
+      try {
+        initialCollapsed = localStorage.getItem('bh_sidebar_collapsed') === '1';
+      } catch (e) {}
+
+      return {
+        sidebarOpen: false,
+        sidebarCollapsed: initialCollapsed,
+        openGroup: initialGroup,
+        orgMenuOpen: false,
+        panelMenuOpen: false,
+        appsMenuOpen: false,
+        quickMenuOpen: false,
+        accountDrawerOpen: false,
+        appSearch: '',
+        dark: document.documentElement.classList.contains('dark'),
+        init: function () {
+          var self = this;
+          self.$watch('sidebarCollapsed', function (val) {
+            try {
+              localStorage.setItem('bh_sidebar_collapsed', val ? '1' : '0');
+            } catch (e) {}
+          });
+          window.addEventListener('bh-theme-change', function (e) {
+            self.dark = Boolean(e.detail && e.detail.dark);
+          });
+          window.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+              self.orgMenuOpen = false;
+              self.panelMenuOpen = false;
+              self.appsMenuOpen = false;
+              self.quickMenuOpen = false;
+              self.accountDrawerOpen = false;
+            }
+          });
+        },
+        toggleGroup: function (name) {
+          this.openGroup = this.openGroup === name ? '' : name;
+        },
+        toggleTheme: function () {
+          window.bhToggleTheme();
+        }
+      };
+    });
+
+    window.Alpine.data('bhDropzone', function () {
+      function formatSize(bytes) {
+        if (!bytes) return '';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+      }
+      return {
+        dragover: false,
+        fileName: '',
+        fileSize: '',
+        previewUrl: '',
+        pick: function () {
+          if (this.$refs.fileInput) this.$refs.fileInput.click();
+        },
+        setFile: function (file) {
+          if (!file) {
+            this.fileName = '';
+            this.fileSize = '';
+            this.previewUrl = '';
+            return;
+          }
+          this.fileName = file.name || 'selected-file';
+          this.fileSize = formatSize(file.size || 0);
+          if (file.type && file.type.indexOf('image/') === 0 && typeof FileReader !== 'undefined') {
+            var self = this;
+            var reader = new FileReader();
+            reader.onload = function (ev) {
+              self.previewUrl = ev.target && ev.target.result ? String(ev.target.result) : '';
+            };
+            reader.readAsDataURL(file);
+          } else {
+            this.previewUrl = '';
+          }
+        },
+        onChange: function (e) {
+          var files = e.target && e.target.files;
+          this.setFile(files && files[0] ? files[0] : null);
+        },
+        onDrop: function (e) {
+          this.dragover = false;
+          var dt = e.dataTransfer;
+          if (!dt || !dt.files || !dt.files[0]) return;
+          if (this.$refs.fileInput) {
+            try {
+              this.$refs.fileInput.files = dt.files;
+            } catch (err) {
+              // Fallback for strict browsers
+            }
+          }
+          this.setFile(dt.files[0]);
+        },
+        clearFile: function () {
+          if (this.$refs.fileInput) this.$refs.fileInput.value = '';
+          this.setFile(null);
+        }
+      };
+    });
+
+    window.Alpine.data('installerWizard', function (initialHasFailures, allowSqlitePreview) {
+      var initialDriver = allowSqlitePreview ? 'sqlite' : 'mariadb';
+      window.__bhInstallerDriver = initialDriver;
+      return {
+        step: 1,
+        stepLabels: ['Requirements', 'Database', 'CMS', 'Organization', 'Admin', 'Update Key', 'Review', 'Complete'],
+        hasFailures: Boolean(initialHasFailures),
+        stepError: '',
+        dbDriver: initialDriver,
+        dbHost: '127.0.0.1',
+        dbPort: 3306,
+        dbName: 'baskethunt_cms',
+        dbUser: '',
+        dbPassword: '',
+        dbPrefix: 'bh_',
+        dbTls: false,
+        siteName: 'BasketHunt Enterprise CMS',
+        siteUrl: '',
+        timezone: 'UTC',
+        language: 'en',
+        orgName: '',
+        orgSlug: '',
+        orgSlugEdited: false,
+        orgEmail: '',
+        orgCountry: 'United States',
+        orgTimezone: 'UTC',
+        orgLogoRef: '',
+        orgPhone: '',
+        orgWebsiteUrl: '',
+        orgDescription: '',
+        orgAddress: '',
+        orgLanguage: 'en',
+        orgCurrency: 'USD',
+        operatingMode: 'single_tenant',
+        adminName: '',
+        adminEmail: '',
+        adminPassword: '',
+        adminPasswordConfirm: '',
+        updateKeySkip: true,
+        updateKeyName: '',
+        updatePublicKey: '',
+        updateKeyValidated: null,
+        updateKeyValidationError: '',
+        updateKeyConfirmed: false,
+        validatingInstallKey: false,
+        installing: false,
+        installError: '',
+        installDiagnostic: null,
+        existingConflictDetected: false,
+        allowExistingOverwrite: false,
+        init: function () {
+          var self = this;
+          var el = self.$el;
+          if (el && el.dataset && el.dataset.suggestedUrl) {
+            self.siteUrl = el.dataset.suggestedUrl;
+          }
+          self.$watch('dbDriver', function (val) {
+            window.__bhInstallerDriver = val;
+            self.existingConflictDetected = false;
+            self.allowExistingOverwrite = false;
+            var box = document.getElementById('db-test-result');
+            if (box) box.innerHTML = '';
+          });
+          self.$watch('dbPrefix', function () {
+            self.existingConflictDetected = false;
+            self.allowExistingOverwrite = false;
+          });
+          self.$watch('timezone', function (val) {
+            self.orgTimezone = val;
+          });
+          self.$watch('language', function (val) {
+            self.orgLanguage = val;
+          });
+        },
+        onOrgNameInput: function () {
+          if (this.orgSlugEdited) return;
+          this.orgSlug = String(this.orgName || '')
+            .toLowerCase()
+            .trim()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 64);
+        },
+        goStep: function (n) {
+          this.stepError = '';
+          this.installError = '';
+          this.installDiagnostic = null;
+          this.existingConflictDetected = false;
+          this.allowExistingOverwrite = false;
+          this.step = n;
+        },
+        validateAndNext: function (currentStep, nextStep) {
+          this.stepError = '';
+          if (currentStep === 2 && this.dbDriver === 'mariadb') {
+            if (!this.dbHost.trim() || !this.dbName.trim() || !this.dbUser.trim()) {
+              this.stepError = 'Database host, database name, and username are required for MariaDB/MySQL.';
+              return;
+            }
+          }
+          if (currentStep === 3) {
+            if (!this.siteName.trim() || !this.siteUrl.trim()) {
+              this.stepError = 'Website name and URL are required.';
+              return;
+            }
+          }
+          if (currentStep === 4) {
+            if (!this.orgName.trim() || this.orgName.trim().length < 2) {
+              this.stepError = 'Organization name must be at least 2 characters.';
+              return;
+            }
+            if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(this.orgSlug.trim())) {
+              this.stepError = 'Organization slug must be 2-64 lowercase letters, numbers, or hyphens.';
+              return;
+            }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.orgEmail.trim())) {
+              this.stepError = 'Please enter a valid organization contact email address.';
+              return;
+            }
+            if (!this.orgCountry.trim()) {
+              this.stepError = 'Country is required.';
+              return;
+            }
+          }
+          if (currentStep === 5) {
+            if (!this.adminName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.adminEmail.trim())) {
+              this.stepError = 'Please enter a valid Super Administrator name and email address.';
+              return;
+            }
+            if (this.adminPassword.length < 10) {
+              this.stepError = 'Password must be at least 10 characters.';
+              return;
+            }
+            if (this.adminPassword !== this.adminPasswordConfirm) {
+              this.stepError = 'Passwords do not match.';
+              return;
+            }
+          }
+          if (currentStep === 6 && !this.updateKeySkip) {
+            if (!this.updatePublicKey.trim()) {
+              this.stepError = 'Paste or upload an Ed25519 public key, or check "Skip for now".';
+              return;
+            }
+            if (!this.updateKeyValidated || !this.updateKeyConfirmed) {
+              this.stepError = 'Please validate the Ed25519 public key and confirm its SHA-256 fingerprint before continuing.';
+              return;
+            }
+          }
+          this.goStep(nextStep);
+        },
+        loadInstallKeyFile: function (e) {
+          var self = this;
+          var file = e.target.files && e.target.files[0];
+          if (!file) return;
+          var reader = new FileReader();
+          reader.onload = function (ev) {
+            self.updatePublicKey = String((ev.target && ev.target.result) || '').trim();
+            self.updateKeyValidated = null;
+            self.updateKeyValidationError = '';
+            self.updateKeyConfirmed = false;
+          };
+          reader.readAsText(file);
+        },
+        validateInstallKey: function (csrf) {
+          var self = this;
+          self.validatingInstallKey = true;
+          self.updateKeyValidated = null;
+          self.updateKeyValidationError = '';
+          fetch('/install/validate-update-key', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-csrf-token': csrf,
+              'Accept': 'application/json'
+            },
+            body: JSON.stringify({ _csrf: csrf, public_key: self.updatePublicKey })
+          })
+            .then(function (r) {
+              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+            })
+            .then(function (res) {
+              self.validatingInstallKey = false;
+              if (!res.ok || !res.d.ok) {
+                self.updateKeyValidationError = (res.d && res.d.error) || 'Public key validation failed.';
+                return;
+              }
+              self.updateKeyValidated = res.d;
+            })
+            .catch(function () {
+              self.validatingInstallKey = false;
+              self.updateKeyValidationError = 'Network error validating public key.';
+            });
+        },
+        submitInstall: function () {
+          var self = this;
+          self.installError = '';
+          self.installDiagnostic = null;
+
+          self.installing = true;
+          var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+          var csrf = csrfMeta ? csrfMeta.content : '';
+
+          fetch('/install/execute', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-csrf-token': csrf,
+              'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+              db_driver: self.dbDriver || 'mariadb',
+              db_host: self.dbHost,
+              db_port: Number(self.dbPort),
+              db_name: self.dbName,
+              db_user: self.dbUser,
+              db_password: self.dbPassword,
+              db_prefix: self.dbPrefix,
+              db_tls: self.dbTls,
+              allowExistingOverwrite: Boolean(self.allowExistingOverwrite),
+              site_name: self.siteName,
+              site_url: self.siteUrl,
+              timezone: self.timezone,
+              language: self.language,
+              org_name: self.orgName,
+              org_slug: self.orgSlug,
+              org_email: self.orgEmail,
+              org_country: self.orgCountry,
+              org_timezone: self.orgTimezone,
+              org_logo_ref: self.orgLogoRef,
+              org_phone: self.orgPhone,
+              org_website_url: self.orgWebsiteUrl,
+              org_description: self.orgDescription,
+              org_address: self.orgAddress,
+              org_language: self.orgLanguage,
+              org_currency: self.orgCurrency,
+              operating_mode: self.operatingMode,
+              admin_name: self.adminName,
+              admin_email: self.adminEmail,
+              admin_password: self.adminPassword,
+              admin_password_confirm: self.adminPasswordConfirm,
+              update_key_skip: self.updateKeySkip,
+              update_key_name: self.updateKeyName,
+              update_public_key: self.updateKeySkip ? '' : self.updatePublicKey,
+              update_key_confirm: self.updateKeyConfirmed
+            })
+          })
+            .then(function (r) {
+              return r.json().then(function (data) {
+                return { ok: r.ok, status: r.status, data: data };
+              });
+            })
+            .then(function (res) {
+              self.installing = false;
+              if (!res.ok || !res.data.ok) {
+                self.installError = (res.data && res.data.error) || 'Installation failed.';
+                self.installDiagnostic = (res.data && res.data.diagnostic) || null;
+                self.existingConflictDetected = Boolean(
+                  res.status === 409 ||
+                  (self.installDiagnostic && self.installDiagnostic.dbErrorCode === 'CONFLICT')
+                );
+                return;
+              }
+              self.step = 8;
+            })
+            .catch(function (err) {
+              self.installing = false;
+              self.installError = err && err.message ? err.message : 'Network error during installation.';
+              self.installDiagnostic = null;
+            });
+        }
+      };
+    });
+
+    window.Alpine.data('updateCenter', function () {
+      return {
+        activeTab: 'install',
+        dragover: false,
+        selectedFile: '',
+        uploading: false,
+        howUpdatesWorkOpen: false,
+        rollbackModalOpen: false,
+        rollbackBackupId: '',
+        rollbackVersion: '',
+        onFileChange: function (e) {
+          var files = e.target.files;
+          this.selectedFile = files && files[0] ? files[0].name : '';
+        },
+        onDrop: function (e) {
+          this.dragover = false;
+          var dt = e.dataTransfer;
+          if (!dt || !dt.files || !dt.files[0]) return;
+          var input = this.$refs.zipInput;
+          if (input) {
+            input.files = dt.files;
+            this.selectedFile = dt.files[0].name;
+          }
+        },
+        openRollback: function (backupId, version) {
+          this.rollbackBackupId = backupId;
+          this.rollbackVersion = version;
+          this.rollbackModalOpen = true;
+        },
+        closeRollback: function () {
+          this.rollbackModalOpen = false;
+          this.rollbackBackupId = '';
+          this.rollbackVersion = '';
+        }
+      };
+    });
+
+    window.Alpine.data('updateSecurityManager', function () {
+      return {
+        keyName: '',
+        keyDescription: '',
+        publicKey: '',
+        confirmTrust: false,
+        validating: false,
+        validated: null,
+        validationError: '',
+        viewModalOpen: false,
+        viewKeyName: '',
+        viewKeyPem: '',
+        rotateModalOpen: false,
+        rotateKeyId: '',
+        rotateKeyName: '',
+        revokeModalOpen: false,
+        revokeKeyId: '',
+        revokeKeyName: '',
+        revokeIsLast: false,
+        loadKeyFile: function (e) {
+          var self = this;
+          var file = e.target.files && e.target.files[0];
+          if (!file) return;
+          var reader = new FileReader();
+          reader.onload = function (ev) {
+            self.publicKey = String((ev.target && ev.target.result) || '').trim();
+            self.validated = null;
+            self.validationError = '';
+            if (!self.keyName) {
+              self.keyName = file.name.replace(/\.(pem|pub)$/i, '');
+            }
+          };
+          reader.readAsText(file);
+        },
+        validateKey: function (csrf) {
+          var self = this;
+          self.validating = true;
+          self.validated = null;
+          self.validationError = '';
+          fetch('/settings/update-security/validate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-csrf-token': csrf,
+              'Accept': 'application/json'
+            },
+            body: JSON.stringify({ _csrf: csrf, public_key: self.publicKey })
+          })
+            .then(function (r) {
+              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+            })
+            .then(function (res) {
+              self.validating = false;
+              if (!res.ok || !res.d.ok) {
+                self.validationError = (res.d && res.d.error) || 'Key validation failed.';
+                return;
+              }
+              self.validated = res.d;
+            })
+            .catch(function () {
+              self.validating = false;
+              self.validationError = 'Network error while validating key.';
+            });
+        },
+        onSubmitAdd: function (e) {
+          if (!this.publicKey.trim()) {
+            e.preventDefault();
+            this.validationError = 'Please paste or upload an Ed25519 public key.';
+            return false;
+          }
+          return true;
+        },
+        resetAddForm: function () {
+          this.keyName = '';
+          this.keyDescription = '';
+          this.publicKey = '';
+          this.confirmTrust = false;
+          this.validated = null;
+          this.validationError = '';
+        },
+        openViewPem: function (name, pem) {
+          this.viewKeyName = name;
+          this.viewKeyPem = pem;
+          this.viewModalOpen = true;
+        },
+        openRotate: function (keyId, name) {
+          this.rotateKeyId = keyId;
+          this.rotateKeyName = name;
+          this.rotateModalOpen = true;
+        },
+        openRevoke: function (keyId, name, isLast) {
+          this.revokeKeyId = keyId;
+          this.revokeKeyName = name;
+          this.revokeIsLast = Boolean(isLast);
+          this.revokeModalOpen = true;
+        },
+        copyText: function (text) {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {});
+          }
+        }
+      };
+    });
+
+    window.Alpine.data('bhMediaPicker', function (mediaBasePath, redirectTo) {
+      return {
+        open: false,
+        slot: 'header_logo',
+        slotLabel: 'Header Logo',
+        loading: false,
+        error: '',
+        search: '',
+        items: [],
+        openFor: function (slot, slotLabel) {
+          this.slot = slot;
+          this.slotLabel = slotLabel || slot;
+          this.open = true;
+          this.error = '';
+          this.loadItems();
+        },
+        close: function () {
+          this.open = false;
+        },
+        loadItems: function () {
+          var self = this;
+          self.loading = true;
+          self.error = '';
+          fetch('/media/picker', { headers: { Accept: 'application/json' } })
+            .then(function (r) {
+              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+            })
+            .then(function (res) {
+              self.loading = false;
+              if (!res.ok || !res.d.ok) {
+                self.error = (res.d && res.d.error) || 'Failed to load Media Library items.';
+                return;
+              }
+              self.items = res.d.items || [];
+            })
+            .catch(function () {
+              self.loading = false;
+              self.error = 'Network error loading Media Library.';
+            });
+        },
+        filteredItems: function () {
+          var q = (this.search || '').trim().toLowerCase();
+          if (!q) return this.items;
+          return this.items.filter(function (i) {
+            return (i.title || '').toLowerCase().indexOf(q) !== -1 || (i.original_name || '').toLowerCase().indexOf(q) !== -1;
+          });
+        },
+        actionFor: function (fileId) {
+          return (mediaBasePath || '/media') + '/' + encodeURIComponent(fileId) + '/use-branding';
+        },
+        redirectTo: redirectTo || '/design'
+      };
+    });
+  });
+})();

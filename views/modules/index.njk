@@ -1,0 +1,45 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Module Center · Detachable Services{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Module Center</h1>
+    <p class="bh-page-subtitle">Nine detachable local-to-central modules behind stable CMS service contracts. Only BasketHunt Super Admin connects Central providers.</p>
+  </div>
+  <span class="bh-pill bh-pill-blue">{{ totalModules }} Modules · Local-First</span>
+</div>
+
+<div class="bh-protection-banner">
+  {{ icon('shield-check') }}
+  <div>
+    <strong>Safe Local-to-Central Lifecycle:</strong> Every module runs locally on day one. Removal controls remain <strong>Removal Locked</strong> until the module's Central replacement is connected, functionally verified, and data is reconciled. Communication Center stays locked until all 4 channels migrate ({{ centralChannels }}/4 migrated).
+  </div>
+</div>
+
+<div class="bh-grid-3">
+  {% for m in modules %}
+  <article class="bh-module-card">
+    <div class="bh-module-card-top">
+      <div>
+        <div class="bh-module-num">Module {{ m.module_number }} · v{{ m.contract_version }}</div>
+        <h2 class="bh-module-title">{{ m.name }}</h2>
+      </div>
+      <span class="bh-pill {% if m.healthMeta.tone == 'green' %}bh-pill-ok{% elif m.healthMeta.tone == 'blue' %}bh-pill-blue{% elif m.healthMeta.tone == 'amber' %}bh-pill-amber{% elif m.healthMeta.tone == 'red' %}bh-pill-err{% else %}bh-pill-slate{% endif %}">
+        {{ m.healthMeta.label }}
+      </span>
+    </div>
+    <p class="bh-module-desc">{{ m.description }}</p>
+    <div class="bh-module-meta">
+      <span>Provider: <strong>{{ 'Central' if m.active_provider == 'central' else 'Local' }}</strong></span>
+      <span class="bh-pill {% if m.removalUnlocked %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
+        {{ icon('lock') if not m.removalUnlocked }} {{ 'Removal Ready' if m.removalUnlocked else 'Removal Locked' }}
+      </span>
+    </div>
+    <div class="bh-actions-row">
+      <a href="/modules/{{ m.module_key }}" class="bh-btn bh-btn-primary bh-btn-sm" style="width:100%;">Manage Module →</a>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

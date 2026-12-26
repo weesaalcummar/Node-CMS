@@ -1,0 +1,115 @@
+{% from "components/icons.njk" import icon %}
+<section class="bh-panel" style="margin-bottom:20px;">
+  <div class="bh-panel-header">
+    <div>
+      <h2 class="bh-panel-title">Staged Package: {{ pkg.originalFileName }}</h2>
+      <div class="bh-panel-meta mono">
+        v{{ pkg.manifest.version }} · {{ pkg.sizeFormatted }} · {{ pkg.fileCount }} entries · Key {{ pkg.signature.keyId }} ({{ pkg.signature.keySource }})
+      </div>
+    </div>
+    <form method="post" action="/updates/staged/{{ pkg.stagedId }}/remove">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Remove</button>
+    </form>
+  </div>
+
+  <div class="bh-panel-body">
+    <div class="bh-grid-2" style="margin-bottom:16px;">
+      <div class="bh-kv-list">
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Digital Signature</span>
+          <span class="bh-kv-val"><span class="bh-state bh-state-ok">{{ icon('check-circle') }} Verified (Ed25519)</span></span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">File Checksums</span>
+          <span class="bh-kv-val"><span class="bh-state bh-state-ok">{{ icon('check-circle') }} Verified (SHA-256)</span></span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Package Type</span>
+          <span class="bh-kv-val mono">{{ pkg.manifest.packageType }}</span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Database Migrations</span>
+          <span class="bh-kv-val tabular">{{ pkg.migrationFiles.length }} file(s)</span>
+        </div>
+      </div>
+
+      <div class="bh-kv-list">
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Compatibility</span>
+          <span class="bh-kv-val">
+            {% if pkg.compatibility.compatible %}
+            <span class="bh-state bh-state-ok">{{ icon('check-circle') }} Compatible</span>
+            {% else %}
+            <span class="bh-state bh-state-err">{{ icon('x-circle') }} Blocked</span>
+            {% endif %}
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Source Range</span>
+          <span class="bh-kv-val mono">{{ pkg.manifest.minimumVersion }} – {{ pkg.manifest.maximumVersion }}</span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Minimum Node.js</span>
+          <span class="bh-kv-val mono">{{ pkg.manifest.minimumNodeVersion }}</span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Release Date</span>
+          <span class="bh-kv-val tabular">{{ pkg.manifest.releaseDate }}</span>
+        </div>
+      </div>
+    </div>
+
+    {% if not pkg.compatibility.compatible %}
+    <div class="bh-alert bh-alert-error" role="alert">
+      {{ icon('x-circle') }}
+      <div>
+        <strong>Installation blocked due to compatibility issues</strong>
+        <ul style="margin:6px 0 0; padding-left:18px;">
+          {% for r in pkg.compatibility.reasons %}<li>{{ r }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if pkg.compatibility.warnings and pkg.compatibility.warnings.length > 0 %}
+    <div class="bh-alert bh-alert-warn">
+      {{ icon('warn') }}
+      <div>
+        {% for w in pkg.compatibility.warnings %}<div>{{ w }}</div>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div style="margin-bottom:16px;">
+      <div class="bh-label" style="margin-bottom:6px;">Release Notes</div>
+      <div class="bh-notes">{{ pkg.releaseNotes }}</div>
+    </div>
+
+    {% if pkg.compatibility.compatible %}
+    <form hx-post="/updates/install"
+          hx-target="#update-stage-area"
+          hx-swap="innerHTML"
+          style="border-top:1px solid var(--border-hairline); padding-top:16px; display:flex; flex-direction:column; gap:14px;">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <input type="hidden" name="staged_id" value="{{ pkg.stagedId }}" />
+
+      <label class="bh-checkbox-row">
+        <input type="checkbox" name="confirm_install" value="yes" required />
+        <span>I confirm that I want to back up this installation and upgrade BasketHunt Enterprise CMS to <strong>v{{ pkg.manifest.version }}</strong>.</span>
+      </label>
+
+      <div class="bh-actions-row" style="justify-content:space-between;">
+        <div class="bh-field" style="min-width:260px;">
+          <label class="bh-label" for="confirm_pwd_{{ pkg.stagedId }}">Confirm Super Admin Password</label>
+          <input class="bh-input" id="confirm_pwd_{{ pkg.stagedId }}" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        <button type="submit" class="bh-btn bh-btn-primary" style="align-self:flex-end;">
+          {{ icon('update') }}
+          <span>Install Update v{{ pkg.manifest.version }}</span>
+        </button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</section>
