@@ -91,15 +91,18 @@ jobs:
           npm run release:build
 
       - name: Build signed update ZIP (when BH_RELEASE_SIGNING_KEY secret is set)
-        if: ${{ secrets.BH_RELEASE_SIGNING_KEY != '' }}
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
-          printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
-          chmod 600 /tmp/ci-release.priv.pem
-          VERSION=$(node -p "require('./package.json').version")
-          npm run update:build -- --version "$VERSION" --min 1.0.0 --max 1.9.9 --release-dir ./dist --migrations-dir ./dist/migrations --key /tmp/ci-release.priv.pem --out "./artifacts/production/baskethunt-cms-${VERSION}-update-${{ github.run_number }}.zip"
-          rm -f /tmp/ci-release.priv.pem
+          if [ -n "$BH_RELEASE_SIGNING_KEY" ]; then
+            printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
+            chmod 600 /tmp/ci-release.priv.pem
+            VERSION=$(node -p "require('./package.json').version")
+            npm run update:build -- --version "$VERSION" --min 1.0.0 --max 1.9.9 --release-dir ./dist --migrations-dir ./dist/migrations --key /tmp/ci-release.priv.pem --out "./artifacts/production/baskethunt-cms-${VERSION}-update-${{ github.run_number }}.zip"
+            rm -f /tmp/ci-release.priv.pem
+          else
+            echo "BH_RELEASE_SIGNING_KEY secret not set; skipping signed update ZIP build."
+          fi
 
       - name: Run automated test suite
         run: npm test
