@@ -18,6 +18,28 @@ export class ReleaseManager {
     getPreviousVersion() {
         return this.getPointer()?.previousVersion || null;
     }
+    getRegistryPath() {
+        return path.join(this.paths.updateStateDir, 'releases-registry.json');
+    }
+    listRegistry() {
+        const raw = readJsonIfExists(this.getRegistryPath());
+        return Array.isArray(raw?.releases) ? raw.releases : [];
+    }
+    getRegistryEntry(releaseId) {
+        return this.listRegistry().find((r) => r.releaseId === releaseId) || null;
+    }
+    upsertRegistryEntry(entry) {
+        fs.mkdirSync(this.paths.updateStateDir, { recursive: true, mode: 0o750 });
+        const releases = this.listRegistry();
+        const idx = releases.findIndex((r) => r.releaseId === entry.releaseId);
+        if (idx >= 0) {
+            releases[idx] = entry;
+        }
+        else {
+            releases.unshift(entry);
+        }
+        atomicWriteJson(this.getRegistryPath(), { version: 1, releases: releases.slice(0, 100) }, 0o640);
+    }
     listAvailableReleases() {
         if (!fs.existsSync(this.paths.releasesRoot))
             return [];
@@ -35,7 +57,7 @@ export class ReleaseManager {
             return false;
         return fs.existsSync(dir);
     }
-    switchReleaseAtomic(nextVersion, actor, rollbackReason) {
+    switchReleaseAtomic(nextVersion, actor, rollbackReason, meta) {
         const current = this.getPointer();
         const prev = current?.activeVersion && current.activeVersion !== nextVersion
             ? current.activeVersion
@@ -46,8 +68,26 @@ export class ReleaseManager {
             activatedAt: new Date().toISOString(),
             ...(actor ? { updatedBy: actor } : {}),
             ...(rollbackReason ? { rolledBackAt: new Date().toISOString(), rollbackReason } : {}),
+            ...(meta?.productionCommitSha ? { productionCommitSha: meta.productionCommitSha } : {}),
+            ...(meta?.sourceCommitSha ? { sourceCommitSha: meta.sourceCommitSha } : {}),
         };
         atomicWriteJson(this.paths.pointerFile, pointer, 0o640);
+        // Update registry statuses
+        const releases = this.listRegistry();
+        if (releases.length > 0) {
+            const now = pointer.activatedAt;
+            for (const r of releases) {
+                if (r.releaseId === nextVersion) {
+                    r.status = 'active';
+                    r.activatedAt = now;
+                    r.activatedBy = actor || 'system';
+                }
+                else if (r.status === 'active') {
+                    r.status = rollbackReason ? 'rolled_back' : 'previous';
+                }
+            }
+            atomicWriteJson(this.getRegistryPath(), { version: 1, releases }, 0o640);
+        }
         return pointer;
     }
     requestApplicationReload(reason) {

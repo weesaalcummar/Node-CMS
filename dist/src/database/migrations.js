@@ -123,12 +123,34 @@ export class MigrationEngine {
         const res = await this.db.query(`SELECT id, description, checksum, status, executed_at, execution_ms, error_message FROM ${quotedTbl} ORDER BY executed_at ASC, id ASC`);
         return res.rows;
     }
-    async runUp(migrations) {
+    /**
+     * Read-only inspection of pending migrations without modifying the live database.
+     */
+    async inspectPending(migrations) {
+        const existing = await this.getHistory();
+        const appliedMap = new Map(existing.map((r) => [r.id, r]));
+        const pending = [];
+        for (const mig of migrations) {
+            const prev = appliedMap.get(mig.id);
+            if (prev && prev.status === 'applied')
+                continue;
+            const classification = mig.classification || 'additive';
+            pending.push({
+                id: mig.id,
+                description: mig.description,
+                classification,
+                requiresApproval: classification !== 'additive',
+            });
+        }
+        return pending;
+    }
+    async runUp(migrations, options) {
         await this.ensureMigrationTable();
         this.acquireLock();
         const quotedTbl = this.quoteTable('schema_migrations');
         const applied = [];
         const skipped = [];
+        const approvedSet = new Set(options?.approvedMigrationIds || []);
         try {
             const existing = await this.getHistory();
             const map = new Map(existing.map((r) => [r.id, r]));
@@ -144,6 +166,14 @@ export class MigrationEngine {
                     }
                     skipped.push(mig.id);
                     continue;
+                }
+                const classification = mig.classification || 'additive';
+                if (classification !== 'additive' && !options?.allowRisky && !approvedSet.has(mig.id)) {
+                    throw new MigrationExecutionError({
+                        migrationId: mig.id,
+                        message: `Migration ${mig.id} is classified as "${classification}" and requires explicit administrative approval before execution.`,
+                        causeMessage: `Blocked automatic execution of ${classification} migration.`,
+                    });
                 }
                 const start = Date.now();
                 try {

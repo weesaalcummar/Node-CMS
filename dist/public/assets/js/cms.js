@@ -473,6 +473,13 @@
         selectedFile: '',
         uploading: false,
         howUpdatesWorkOpen: false,
+        activateGitModalOpen: false,
+        activateReleaseId: '',
+        rollbackGitModalOpen: false,
+        rollbackGitReleaseId: '',
+        releaseNotesModalOpen: false,
+        releaseNotesTitle: '',
+        releaseNotesContent: '',
         rollbackModalOpen: false,
         rollbackBackupId: '',
         rollbackVersion: '',
@@ -499,6 +506,19 @@
           this.rollbackModalOpen = false;
           this.rollbackBackupId = '';
           this.rollbackVersion = '';
+        },
+        openActivateGit: function (releaseId) {
+          this.activateReleaseId = releaseId;
+          this.activateGitModalOpen = true;
+        },
+        openRollbackGit: function (releaseId) {
+          this.rollbackGitReleaseId = releaseId;
+          this.rollbackGitModalOpen = true;
+        },
+        openReleaseNotes: function (title, content) {
+          this.releaseNotesTitle = title;
+          this.releaseNotesContent = content;
+          this.releaseNotesModalOpen = true;
         }
       };
     });
