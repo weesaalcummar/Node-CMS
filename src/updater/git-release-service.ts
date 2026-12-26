@@ -792,8 +792,10 @@ export class GitReleaseService {
         throw new UpdateError('Cannot activate release: existing installation configuration (config/app.json) not found.', 'activate');
       }
 
-      this.opts.maintenance?.enable(`Activating BasketHunt CMS release ${targetId}`, targetId);
-      maintenanceEnabled = true;
+      if (!this.opts.maintenance?.isActive()) {
+        this.opts.maintenance?.enable(`Activating BasketHunt CMS release ${targetId}`, targetId);
+        maintenanceEnabled = true;
+      }
 
       const db = this.opts.getDb();
       let backupId: string | null = null;
@@ -862,9 +864,9 @@ export class GitReleaseService {
         summary: `Activated production release ${targetId} (backup=${backupId || 'none'})`,
       });
 
-      if (options.skipRestart) {
+      if (maintenanceEnabled && options.skipRestart) {
         this.opts.maintenance?.disable();
-      } else {
+      } else if (!options.skipRestart) {
         this.opts.releaseManager.requestApplicationReload(`Activated release ${targetId}`);
       }
 
