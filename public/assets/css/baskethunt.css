@@ -42,9 +42,9 @@
   --radius-control: 7px;
   --radius-md: 10px;
   --radius-lg: 12px;
-  --sidebar-w: 210px;
-  --sidebar-collapsed-w: 58px;
-  --topbar-h: 50px;
+  --sidebar-w: 216px;
+  --sidebar-collapsed-w: 62px;
+  --topbar-h: 54px;
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -151,13 +151,14 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 12px;
+  padding: 6px 14px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .bh-brand-wordmark {
-  max-height: 28px;
-  max-width: 170px;
+  max-height: 36px;
+  max-width: 100%;
   width: auto;
   height: auto;
   display: block;
@@ -166,13 +167,15 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 .bh-brand-mini {
   display: none;
-  width: 28px;
-  height: 28px;
-  max-width: 30px;
-  max-height: 30px;
+  width: 42px;
+  height: 42px;
+  max-width: 46px;
+  max-height: 46px;
   object-fit: contain;
+  border-radius: 6px;
 }
 
+.bh-shell.sidebar-collapsed .bh-brand-header { padding: 4px 6px; }
 .bh-shell.sidebar-collapsed .bh-brand-wordmark { display: none; }
 .bh-shell.sidebar-collapsed .bh-brand-mini { display: block; }
 
@@ -1155,6 +1158,12 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 .bh-auth-logo-link {
   display: inline-flex;
   align-items: center;
+}
+
+html.dark .bh-auth-logo-link {
+  background: #ffffff;
+  padding: 6px 12px;
+  border-radius: 8px;
 }
 
 .bh-auth-logo-link img {
