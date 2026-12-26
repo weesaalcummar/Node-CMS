@@ -152,7 +152,7 @@
         <div>
           <div class="bh-hint">Available / Pending Version</div>
           <div class="mono" style="font-weight:600;">
-            {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
+      {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
           </div>
         </div>
         <div>
@@ -185,7 +185,33 @@
         </div>
       </div>
 
-      {% if gitState.pendingReleaseId %}
+      {% if activation and activation.status == 'queued' %}
+      <script>
+        // Follow immediate activation through maintenance without refreshing a future booking.
+        if (Date.parse('{{ activation.at }}') <= Date.now() + 4000) setTimeout(() => location.reload(), 4000);
+      </script>
+      {% endif %}
+      {% if activation %}
+      <section class="bh-alert {% if activation.status == 'failed' %}bh-alert-error{% else %}bh-alert-ok{% endif %}" role="status" style="flex-wrap:wrap;gap:12px">
+        <div><strong>Update · {{ activation.status }}</strong> <span class="mono">{{ activation.release }}</span>
+          {% if activation.status == 'queued' %}
+          <div>Starts <time datetime="{{ activation.at }}" x-text="new Date($el.dateTime).toLocaleString()">{{ activation.at }}</time> (your local time)</div>
+          {% elif activation.status == 'failed' %}Check deployment logs before trying again.
+          {% endif %}
+        </div>
+        {% if activation.status == 'queued' and session.role == 'super_admin' %}
+        <button type="button" class="bh-btn bh-btn-primary" @click="openActivateGit('{{ activation.release }}')">Update now or reschedule</button>
+        <form method="post" action="/updates/git/activate" class="bh-actions-row">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+          <input type="hidden" name="release_id" value="{{ activation.id }}">
+          <input type="hidden" name="confirm_activate" value="yes">
+          <input class="bh-input" type="password" name="confirm_password" aria-label="Super Admin password" placeholder="Super Admin password" autocomplete="current-password" required>
+          <button class="bh-btn bh-btn-secondary" name="action" value="cancel">Cancel schedule</button>
+        </form>
+        {% endif %}
+      </section>
+      {% endif %}
+      {% if gitState.pendingReleaseId and session.role == 'super_admin' and activation.status != 'queued' %}
       <div class="bh-alert bh-alert-ok" style="justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
           <strong>Release Ready for Activation:</strong> <span class="mono">{{ gitState.pendingReleaseId }}</span> has passed isolated dependency installation and startup preflight checks. The running application remains untouched until you activate.
@@ -193,7 +219,7 @@
         <div class="bh-actions-row">
           <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ gitState.pendingReleaseId }}')">
             {{ icon('zap') }}
-            <span>Activate and Restart</span>
+            <span>Update now or schedule</span>
           </button>
         </div>
       </div>
@@ -231,7 +257,7 @@
               <td class="num">
                 <div class="bh-actions-row" style="justify-content:flex-end;">
                   <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes({{ r.releaseId | dump }}, {{ (r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
-                  {% if r.status == 'staged' %}
+                  {% if r.status == 'staged' and session.role == 'super_admin' and activation.status != 'queued' %}
                   <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Activate</button>
                   {% elif r.status == 'previous' or r.status == 'rolled_back' %}
                   <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Rollback</button>
@@ -458,13 +484,25 @@
   <!-- Activate Staged Git Release Modal -->
   <div class="bh-modal-overlay" x-show="activateGitModalOpen" x-cloak @keydown.escape.window="activateGitModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
-      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Activate Staged Release</h2>
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Install update</h2>
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
         Activating <strong class="mono" x-text="activateReleaseId"></strong> will create a verified backup, run approved migrations, switch <span class="mono">current-release.json</span> atomically, and gracefully reload the application.
       </p>
-      <form method="post" action="/updates/git/activate" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/updates/git/activate" x-data="{ later:false }" @submit="if (later) $refs.iso.value = new Date($refs.local.value).toISOString()" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="release_id" :value="activateReleaseId" />
+        {% if not pendingMigrations.riskyCount %}
+        <label class="bh-label">Installation time
+          <select class="bh-input" name="action" @change="later = $event.target.value === 'schedule'">
+            <option value="now">Update now</option>
+            <option value="schedule">Schedule for later</option>
+          </select>
+        </label>
+        <label class="bh-label" x-show="later">Date and time on this device
+          <input type="datetime-local" class="bh-input" x-ref="local" :required="later">
+          <input type="hidden" name="at" x-ref="iso">
+        </label>
+        {% endif %}
         {% if pendingMigrations.riskyCount > 0 %}
         <label class="bh-checkbox-row" style="color:var(--orange-500, #f97316); font-weight:600;">
           <input type="checkbox" name="approve_risky_migrations" value="yes" required />
@@ -481,7 +519,7 @@
         </label>
         <div class="bh-actions-row" style="justify-content:flex-end;">
           <button type="button" class="bh-btn bh-btn-secondary" @click="activateGitModalOpen = false">Cancel</button>
-          <button type="submit" class="bh-btn bh-btn-primary">Activate and Restart</button>
+          <button type="submit" class="bh-btn bh-btn-primary" x-text="later ? 'Schedule update' : 'Update now'">Update now</button>
         </div>
       </form>
     </div>

@@ -216,3 +216,66 @@ test('End-to-End Automated Production Updates: download, stage, manual activatio
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('Super Admin can cancel, schedule across a restart, and bring a staged build forward', async () => {
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  const root = createTempDir('bh-schedule-');
+  copyTemplateDirs(root);
+  const open = () => createCmsApp({appRoot:root, consoleLogging:false});
+  let instance = await open();
+  try {
+    const password = 'Test-Only-12345!';
+    const email = 'owner@example.test';
+    const {ctx} = instance;
+    await ctx.installerService.executeInstall({
+      db:{driver:'sqlite',prefix:'bh_'},
+      site:{siteName:'Test schedule',siteUrl:'http://localhost',timezone:'UTC',language:'en'},
+      admin:{fullName:'Test Owner',email,password,confirmPassword:password}
+    });
+    const release = '1.0.0-b20261122222222.abcdef12';
+    const dest = path.join(ctx.paths.releasesRoot, release);
+    fs.cpSync('dist', path.join(dest, 'dist'), {recursive:true});
+    ctx.releaseManager.upsertRegistryEntry({
+      releaseId:release,version:'1.0.0',productionCommitSha:'a'.repeat(40),sourceCommitSha:null,
+      buildTimestamp:null,downloadedAt:new Date().toISOString(),validationStatus:'valid',status:'staged'
+    });
+    const session = await ctx.sessions.create({adminId:1,ipAddress:'127.0.0.1',userAgent:'test'});
+    const headers = {cookie:'bh_cms_session=' + session.rawToken,accept:'application/json'};
+    const request = (action:string, at='', id=release, pass=password) => instance.app.inject({
+      method:'POST',url:'/updates/git/activate',headers,
+      payload:{action,at,release_id:id,confirm_activate:'yes',confirm_password:pass,_csrf:session.csrfToken}
+    });
+    const later = new Date(Date.now()+3600000).toISOString();
+    assert.notEqual((await request('now','','bad')).statusCode,202);
+    assert.notEqual((await request('now','',release,'wrong')).statusCode,202);
+    assert.notEqual((await request('schedule','2000-01-01T00:00:00Z')).statusCode,202);
+    const scheduled = await request('schedule',later);
+    assert.equal(scheduled.statusCode,202,scheduled.body);
+    assert.equal((await request('cancel','',scheduled.json().plan.id)).statusCode,202);
+    assert.equal((await request('schedule',later)).statusCode,202);
+    assert.equal(ctx.maintenance.isActive(),false);
+    await instance.app.close();
+    instance = await open();
+    const page = await instance.app.inject({url:'/updates',headers});
+    assert.equal(page.statusCode,200,page.body.slice(0,150));
+    assert.match(page.body,/Update now or reschedule/);
+    assert.equal((await request('now')).statusCode,202);
+    for (let i=0;i<100 && !fs.existsSync(ctx.paths.restartMarkerFile);i++) {
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    assert.equal(ctx.releaseManager.getActiveVersion(),release);
+    const maintenance = await instance.app.inject({url:'/'});
+    assert.equal(maintenance.statusCode,503);
+    assert.equal(maintenance.headers['retry-after'],'10');
+    assert.match(maintenance.body,/Server maintenance/);
+    await instance.app.close();
+    instance = await createCmsApp({appRoot:root,releaseDir:dest,consoleLogging:false});
+    await instance.app.ready();
+    assert.equal(instance.ctx.maintenance.isActive(),false);
+    const state = JSON.parse(fs.readFileSync(path.join(ctx.paths.updateStateDir,'activation.json'),'utf8'));
+    assert.equal(state.status,'completed');
+  } finally {
+    await instance.app.close();
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});

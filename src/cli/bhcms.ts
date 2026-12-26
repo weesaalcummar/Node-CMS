@@ -129,6 +129,12 @@ async function main(): Promise<void> {
         console.log('[bhcms] Already running the latest production commit:', state.availableCommitSha);
         return;
       }
+      const staged = state.pendingReleaseId && releaseManager.getRegistryEntry(state.pendingReleaseId);
+      if (!flags.force && staged && staged.status === 'staged' && staged.validationStatus === 'valid' &&
+          staged.productionCommitSha === state.availableCommitSha && releaseManager.releaseExists(staged.releaseId)) {
+        console.log('[bhcms] Already staged:', staged.releaseId);
+        return;
+      }
       const entry = await gitService.downloadAndStageUpdate({
         skipNpmInstall: Boolean(flags['skip-npm']),
         actor: 'bhcms-cli',
