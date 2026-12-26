@@ -1,0 +1,998 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PRODUCT_NAME } from '../core/constants.js';
+import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
+import { formatBytes } from '../utilities/format.js';
+import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
+import { assertTenantAccess, buildEnterpriseViewData, invalidateBrandingCache, requireSuperAdmin, } from './enterprise-context.js';
+import { APPROVED_CATALOG_MANIFESTS, MANDATORY_CMS_SERVICES, registerPluginCapabilities, setPluginOperationsStatus, } from './plugin-sdk.js';
+import { validatePluginCompliance } from './plugin-validator.js';
+import { assignUserRoleAndTenant, createCustomRole, deleteCustomRole, getRolePermissionsMap, requirePermission, updateRolePermissions, } from './rbac-service.js';
+import { isSafeWebhookTargetUrl } from './webhook-service.js';
+import { BRANDING_SLOT_MAP } from './media-service.js';
+const EXT_TO_MIME = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.ico': 'image/x-icon',
+    '.svg': 'image/svg+xml',
+};
+export function registerGovernanceRoutes(app, ctx) {
+    // ===== PLUGIN CENTER (9 navigation tabs per PDF Section 19) =====
+    app.get('/plugins', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const query = req.query;
+        const tab = String(query.tab || 'overview');
+        const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            db.query(`SELECT * FROM ${db.table('plugins')} ORDER BY id DESC`),
+            db.query(`SELECT * FROM ${db.table('plugin_compliance_reports')} ORDER BY id DESC LIMIT 30`),
+            db.query(`SELECT * FROM ${db.table('api_operations')} WHERE plugin_id <> 'baskethunt-core' ORDER BY id DESC`),
+            db.query(`SELECT * FROM ${db.table('audit_logs')} WHERE event_type LIKE 'plugin.%' ORDER BY id DESC LIMIT 30`),
+        ]);
+        const approvedCatalog = Object.values(APPROVED_CATALOG_MANIFESTS);
+        return reply.view('enterprise/plugins.njk', {
+            title: `Plugin Center · ${PRODUCT_NAME}`,
+            activeNav: 'plugins',
+            session: req.cmsSession,
+            ...enterprise,
+            tab,
+            plugins: pluginsRes.rows,
+            reports: reportsRes.rows.map((r) => {
+                let violations = [];
+                try {
+                    violations = JSON.parse(String(r.violations_json || '[]'));
+                }
+                catch { }
+                return { ...r, violations };
+            }),
+            pluginOps: opsRes.rows,
+            pluginAudits: auditsRes.rows,
+            approvedCatalog,
+            mandatoryServices: MANDATORY_CMS_SERVICES,
+            notice: query.status ? `Plugin Center: ${query.status.replace(/_/g, ' ')}.` : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/plugins/validate-install', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        let manifest;
+        try {
+            manifest = body.manifest_json
+                ? JSON.parse(body.manifest_json)
+                : {
+                    pluginId: String(body.plugin_id || '').trim(),
+                    name: String(body.name || '').trim(),
+                    version: String(body.version || '1.0.0').trim(),
+                    author: String(body.author || 'BasketHunt').trim(),
+                    description: String(body.description || '').trim(),
+                    servicesUsed: String(body.services_used || '').split(',').map((s) => s.trim()).filter(Boolean),
+                    permissions: String(body.permissions || '').split(',').map((s) => s.trim()).filter(Boolean),
+                    sourceSnippet: String(body.source_snippet || ''),
+                };
+        }
+        catch {
+            return reply.redirect('/plugins?tab=upload&error=' + encodeURIComponent('Invalid JSON in plugin manifest.'));
+        }
+        const result = validatePluginCompliance(manifest);
+        const db = ctx.dbManager.get();
+        const now = new Date().toISOString();
+        const reportId = `pcr_${crypto.randomBytes(6).toString('hex')}`;
+        await db.query(`INSERT INTO ${db.table('plugin_compliance_reports')}
+        (report_id, plugin_id, version, outcome, violations_json, warnings_json, remediation, checked_by, checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            reportId,
+            manifest.pluginId || 'unknown',
+            manifest.version || '0.0.0',
+            result.outcome,
+            JSON.stringify(result.violations),
+            JSON.stringify(result.warnings),
+            result.remediationSummary,
+            session.email,
+            now,
+        ]);
+        if (!result.passed) {
+            await ctx.audit.log({
+                eventType: 'plugin.rejected',
+                actorEmail: session.email,
+                ipAddress: getClientIp(req),
+                summary: `Rejected non-compliant plugin ${manifest.pluginId || 'unknown'}: ${result.violations[0]?.rule}`,
+            });
+            return reply.redirect('/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
+        }
+        const exists = await db.query(`SELECT plugin_id FROM ${db.table('plugins')} WHERE plugin_id = ? LIMIT 1`, [manifest.pluginId]);
+        if (exists.rows.length > 0) {
+            await db.query(`UPDATE ${db.table('plugins')}
+            SET name = ?, version = ?, description = ?, status = 'active', compliance_status = 'verified',
+                permissions_json = ?, services_used_json = ?, manifest_json = ?, updated_at = ?
+          WHERE plugin_id = ?`, [
+                manifest.name,
+                manifest.version,
+                manifest.description || null,
+                JSON.stringify(manifest.permissions || []),
+                JSON.stringify(manifest.servicesUsed || []),
+                JSON.stringify(manifest),
+                now,
+                manifest.pluginId,
+            ]);
+        }
+        else {
+            await db.query(`INSERT INTO ${db.table('plugins')}
+          (plugin_id, name, version, description, status, compliance_status, requires_restart, permissions_json, api_capabilities_json, services_used_json, manifest_json, installed_by, installed_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', 'verified', ?, ?, ?, ?, ?, ?, ?, ?)`, [
+                manifest.pluginId,
+                manifest.name,
+                manifest.version,
+                manifest.description || null,
+                manifest.requiresRestart ? 1 : 0,
+                JSON.stringify(manifest.permissions || []),
+                JSON.stringify(manifest.apiCapabilities || []),
+                JSON.stringify(manifest.servicesUsed || []),
+                JSON.stringify(manifest),
+                session.email,
+                now,
+                now,
+            ]);
+        }
+        await registerPluginCapabilities(ctx, manifest, true);
+        await ctx.audit.log({
+            eventType: 'plugin.installed',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Installed verified BasketHunt plugin ${manifest.name} v${manifest.version}`,
+        });
+        return reply.redirect('/plugins?tab=installed&status=plugin_installed_and_verified');
+    });
+    app.post('/plugins/catalog/install', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const pluginId = String((req.body || {}).plugin_id || '').trim();
+        const manifest = APPROVED_CATALOG_MANIFESTS[pluginId];
+        if (!manifest) {
+            return reply.redirect('/plugins?tab=catalog&error=' + encodeURIComponent('Unknown approved catalog package.'));
+        }
+        const result = validatePluginCompliance(manifest);
+        const db = ctx.dbManager.get();
+        const now = new Date().toISOString();
+        await db.query(`INSERT INTO ${db.table('plugin_compliance_reports')}
+        (report_id, plugin_id, version, outcome, violations_json, warnings_json, remediation, checked_by, checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            `pcr_${crypto.randomBytes(6).toString('hex')}`,
+            manifest.pluginId,
+            manifest.version,
+            result.outcome,
+            JSON.stringify(result.violations),
+            JSON.stringify(result.warnings),
+            result.remediationSummary,
+            session.email,
+            now,
+        ]);
+        if (!result.passed) {
+            return reply.redirect('/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
+        }
+        const exists = await db.query(`SELECT plugin_id FROM ${db.table('plugins')} WHERE plugin_id = ? LIMIT 1`, [manifest.pluginId]);
+        if (exists.rows.length > 0) {
+            await db.query(`UPDATE ${db.table('plugins')}
+            SET name = ?, version = ?, description = ?, status = 'active', compliance_status = 'verified',
+                permissions_json = ?, api_capabilities_json = ?, services_used_json = ?, manifest_json = ?, updated_at = ?
+          WHERE plugin_id = ?`, [
+                manifest.name,
+                manifest.version,
+                manifest.description || null,
+                JSON.stringify(manifest.permissions || []),
+                JSON.stringify(manifest.apiCapabilities || []),
+                JSON.stringify(manifest.servicesUsed || []),
+                JSON.stringify(manifest),
+                now,
+                manifest.pluginId,
+            ]);
+        }
+        else {
+            await db.query(`INSERT INTO ${db.table('plugins')}
+          (plugin_id, name, version, description, status, compliance_status, requires_restart, permissions_json, api_capabilities_json, services_used_json, manifest_json, installed_by, installed_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', 'verified', ?, ?, ?, ?, ?, ?, ?, ?)`, [
+                manifest.pluginId,
+                manifest.name,
+                manifest.version,
+                manifest.description || null,
+                manifest.requiresRestart ? 1 : 0,
+                JSON.stringify(manifest.permissions || []),
+                JSON.stringify(manifest.apiCapabilities || []),
+                JSON.stringify(manifest.servicesUsed || []),
+                JSON.stringify(manifest),
+                session.email,
+                now,
+                now,
+            ]);
+        }
+        const capStats = await registerPluginCapabilities(ctx, manifest, true);
+        await ctx.audit.log({
+            eventType: 'plugin.installed',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Installed approved plugin ${manifest.name} v${manifest.version} (${capStats.operationsRegistered} API op(s))`,
+        });
+        return reply.redirect('/plugins?tab=installed&status=catalog_plugin_installed');
+    });
+    app.post('/plugins/:pluginId/toggle', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const { pluginId } = req.params;
+        const status = String((req.body || {}).status || 'inactive');
+        if (!['active', 'inactive'].includes(status))
+            return reply.redirect('/plugins?tab=installed');
+        const db = ctx.dbManager.get();
+        await db.query(`UPDATE ${db.table('plugins')} SET status = ?, updated_at = ? WHERE plugin_id = ?`, [status, new Date().toISOString(), pluginId]);
+        await setPluginOperationsStatus(ctx, pluginId, status === 'active');
+        await ctx.audit.log({
+            eventType: `plugin.${status}`,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Set plugin ${pluginId} status to ${status}`,
+        });
+        return reply.redirect('/plugins?tab=installed&status=plugin_updated');
+    });
+    // ===== THEME CENTER (Permanent built-in, Super Admin only) =====
+    app.get('/themes', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const [enterprise, themesRes] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            db.query(`SELECT * FROM ${db.table('themes')} ORDER BY is_default DESC, name ASC`),
+        ]);
+        const query = req.query;
+        return reply.view('enterprise/themes.njk', {
+            title: `Theme Center · ${PRODUCT_NAME}`,
+            activeNav: 'themes',
+            session: req.cmsSession,
+            ...enterprise,
+            themes: themesRes.rows,
+            notice: query.status ? 'Theme library updated.' : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/themes/create', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const name = String(body.name || '').trim();
+        const slug = String(body.slug || name).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
+        if (!name || !slug)
+            return reply.redirect('/themes?error=' + encodeURIComponent('Theme name and slug are required.'));
+        const db = ctx.dbManager.get();
+        const now = new Date().toISOString();
+        await db.query(`INSERT INTO ${db.table('themes')} (slug, name, version, status, is_default, allowed_tokens_json, description, created_at, updated_at)
+       VALUES (?, ?, ?, 'published', 0, ?, ?, ?, ?)`, [slug, name, String(body.version || '1.0.0'), JSON.stringify({ primary_color: body.primary_color || '#FF6B00', accent_color: body.accent_color || '#111318', editableFields: ['primary_color', 'accent_color', 'logo'] }), String(body.description || ''), now, now]);
+        await ctx.audit.log({
+            eventType: 'theme.published',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Published approved theme ${name} (${slug})`,
+        });
+        return reply.redirect('/themes?status=created');
+    });
+    // ===== DESIGN & BRANDING CENTER (colors & custom header/collapse/favicon logos — no fonts/layout/custom domains) =====
+    app.get('/design', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const [enterprise, themesRes] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC, name ASC`),
+        ]);
+        const query = req.query;
+        const notices = {
+            saved: 'Tenant colors and theme selection saved (isolated to active organization).',
+            asset_uploaded: 'Branding logo/icon uploaded and applied cleanly.',
+            asset_reset: 'Branding asset reset to platform default.',
+        };
+        return reply.view('enterprise/design.njk', {
+            title: `Design & Branding · ${PRODUCT_NAME}`,
+            activeNav: 'design',
+            session: req.cmsSession,
+            ...enterprise,
+            themes: themesRes.rows,
+            notice: query.status ? (notices[query.status] || 'Branding updated.') : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/design/save', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx);
+        const tenantId = enterprise.activeTenant.tenant_id;
+        const rawRedirect = (req.body || {}).redirect_to;
+        const backTo = session.role === 'super_admin' && rawRedirect !== '/tenant/branding' ? '/design' : '/tenant/branding';
+        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+        }
+        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+            return;
+        }
+        const body = (req.body || {});
+        const primary = /^#[0-9a-fA-F]{6}$/.test(String(body.primary_color || '')) ? String(body.primary_color) : '#FF6B00';
+        const accent = /^#[0-9a-fA-F]{6}$/.test(String(body.accent_color || '')) ? String(body.accent_color) : '#111318';
+        const themeSlug = String(body.theme_slug || 'baskethunt-enterprise').trim();
+        const db = ctx.dbManager.get();
+        const now = new Date().toISOString();
+        const exists = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
+        if (exists.rows[0]) {
+            await db.query(`UPDATE ${db.table('tenant_branding')} SET theme_slug = ?, primary_color = ?, accent_color = ?, updated_by = ?, updated_at = ? WHERE id = ?`, [themeSlug, primary, accent, session.email, now, exists.rows[0].id]);
+        }
+        else {
+            await db.query(`INSERT INTO ${db.table('tenant_branding')} (tenant_id, app_id, theme_slug, primary_color, accent_color, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`, [tenantId, DEFAULT_APP_ID, themeSlug, primary, accent, session.email, now]);
+        }
+        invalidateBrandingCache(tenantId);
+        await ctx.audit.log({
+            eventType: 'branding.updated',
+            tenantId,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Updated permitted theme colors for ${enterprise.activeTenant.name}`,
+        });
+        return reply.redirect(`${backTo}?status=saved`);
+    });
+    // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
+    app.post('/design/branding-asset', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        const query = req.query;
+        const headerCsrf = req.headers['x-csrf-token'];
+        const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
+        const backTo = session.role === 'super_admin' && query.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
+        if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
+            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
+        }
+        const slot = String(query.slot || '').trim();
+        const slotMeta = BRANDING_SLOT_MAP[slot];
+        if (!slotMeta) {
+            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding asset slot.'));
+        }
+        const enterprise = await buildEnterpriseViewData(req, ctx);
+        const tenantId = enterprise.activeTenant.tenant_id;
+        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+        }
+        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+            return;
+        }
+        const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+        if (!part) {
+            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Select an image file to upload.'));
+        }
+        const buf = await part.toBuffer();
+        let mediaItem;
+        try {
+            mediaItem = await ctx.media.uploadMedia({
+                tenantId,
+                appId: DEFAULT_APP_ID,
+                ownerEmail: session.email,
+                originalName: part.filename || `${slot}.png`,
+                mimeType: part.mimetype || 'application/octet-stream',
+                buffer: buf,
+                visibility: 'private',
+                sourceContext: 'branding',
+                title: `${enterprise.activeTenant.name} ${slotMeta.label}`,
+            });
+        }
+        catch (err) {
+            return reply.redirect(`${backTo}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload branding asset.'));
+        }
+        const db = ctx.dbManager.get();
+        const now = new Date().toISOString();
+        const existing = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
+        if (existing.rows[0]) {
+            await db.query(`UPDATE ${db.table('tenant_branding')}
+            SET ${slotMeta.refCol} = ?, ${slotMeta.fileIdCol} = ?, updated_by = ?, updated_at = ?
+          WHERE id = ?`, [mediaItem.file_id, mediaItem.file_id, session.email, now, existing.rows[0].id]);
+        }
+        else {
+            await db.query(`INSERT INTO ${db.table('tenant_branding')}
+          (tenant_id, app_id, theme_slug, primary_color, accent_color, ${slotMeta.refCol}, ${slotMeta.fileIdCol}, updated_by, updated_at)
+         VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?, ?)`, [tenantId, DEFAULT_APP_ID, mediaItem.file_id, mediaItem.file_id, session.email, now]);
+        }
+        invalidateBrandingCache(tenantId);
+        await ctx.audit.log({
+            eventType: 'branding.asset_uploaded',
+            tenantId,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Uploaded custom ${slot} for ${enterprise.activeTenant.name} via Media Library (${mediaItem.file_id})`,
+        });
+        return reply.redirect(`${backTo}?status=asset_uploaded`);
+    });
+    app.post('/design/branding-asset/reset', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const backTo = session.role === 'super_admin' && body.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
+        const slot = String(body.slot || '').trim();
+        const slotMeta = BRANDING_SLOT_MAP[slot];
+        if (!slotMeta)
+            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
+        const enterprise = await buildEnterpriseViewData(req, ctx);
+        const tenantId = enterprise.activeTenant.tenant_id;
+        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+        }
+        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+            return;
+        }
+        const db = ctx.dbManager.get();
+        await db.query(`UPDATE ${db.table('tenant_branding')}
+          SET ${slotMeta.refCol} = NULL, ${slotMeta.fileIdCol} = NULL, updated_by = ?, updated_at = ?
+        WHERE tenant_id = ?`, [session.email, new Date().toISOString(), tenantId]);
+        invalidateBrandingCache(tenantId);
+        await ctx.audit.log({
+            eventType: 'branding.asset_reset',
+            tenantId,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Reset ${slot} to default platform icon for ${enterprise.activeTenant.name}`,
+        });
+        return reply.redirect(`${backTo}?status=asset_reset`);
+    });
+    const serveTenantBrandingAsset = async (tenantId, slot, isPublicPrimary, reply) => {
+        const slotMeta = BRANDING_SLOT_MAP[slot];
+        if (!slotMeta)
+            return reply.code(404).send({ error: 'Branding slot not found.' });
+        const db = ctx.dbManager.get();
+        let assetRef = null;
+        let fileIdRef = null;
+        try {
+            const res = await db.query(`SELECT ${slotMeta.refCol} AS asset_ref, ${slotMeta.fileIdCol} AS file_id
+           FROM ${db.table('tenant_branding')}
+          WHERE tenant_id = ?
+          ORDER BY updated_at DESC, id DESC
+          LIMIT 1`, [tenantId]);
+            assetRef = res.rows[0]?.asset_ref ?? null;
+            fileIdRef = res.rows[0]?.file_id ?? null;
+        }
+        catch {
+            const res = await db.query(`SELECT ${slotMeta.refCol} AS asset_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
+            assetRef = res.rows[0]?.asset_ref ?? null;
+        }
+        const mediaFileId = fileIdRef || (assetRef && assetRef.startsWith('fil_') ? assetRef : null);
+        if (mediaFileId) {
+            const item = await ctx.media.getMediaItem(mediaFileId, tenantId);
+            if (item) {
+                const content = await ctx.media.readMediaBytes(item);
+                if (content) {
+                    reply.header('X-Content-Type-Options', 'nosniff');
+                    reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+                    if (content.mimeType === 'image/svg+xml') {
+                        reply.header('Content-Security-Policy', 'sandbox');
+                    }
+                    return reply.type(content.mimeType).send(content.buffer);
+                }
+            }
+        }
+        if (!assetRef)
+            return reply.code(404).send({ error: 'Custom branding asset not set.' });
+        const brandingRoot = path.resolve(ctx.paths.storageDir, 'branding', tenantId);
+        const resolved = path.resolve(brandingRoot, path.basename(assetRef));
+        if (!resolved.startsWith(brandingRoot + path.sep) || !fs.existsSync(resolved)) {
+            return reply.code(404).send({ error: 'Branding asset file missing.' });
+        }
+        const ext = path.extname(resolved).toLowerCase();
+        const mime = EXT_TO_MIME[ext] || 'application/octet-stream';
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+        if (mime === 'image/svg+xml') {
+            reply.header('Content-Security-Policy', 'sandbox');
+        }
+        return reply.type(mime).send(fs.createReadStream(resolved));
+    };
+    // Public primary-installation branding only (for /login & unauthenticated shell; strictly locked to primary tenant)
+    app.get('/branding/public/:slot', async (req, reply) => {
+        if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
+            return reply.code(404).send({ error: 'Branding asset unavailable.' });
+        }
+        const { slot } = req.params;
+        return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply);
+    });
+    app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        const { tenantId, slot } = req.params;
+        if (!BRANDING_SLOT_MAP[slot]) {
+            return reply.code(404).send({ error: 'Branding slot not found.' });
+        }
+        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+            return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
+        }
+        return serveTenantBrandingAsset(tenantId, slot, false, reply);
+    });
+    // ===== SECURITY & RBAC =====
+    app.get('/security', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const query = req.query;
+        const [enterprise, rolesRes, permsRes, sessionsRes, usersRes, rolePermissionsMap] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            db.query(`SELECT * FROM ${db.table('roles')} ORDER BY is_system DESC, id ASC`),
+            db.query(`SELECT * FROM ${db.table('permissions')} ORDER BY resource ASC, code ASC`),
+            db.query(`SELECT s.id, s.ip_address, s.user_agent, s.last_seen_at, a.email, a.full_name FROM ${db.table('sessions')} s JOIN ${db.table('administrators')} a ON a.id = s.admin_id WHERE s.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 20`),
+            db.query(`SELECT id, full_name, email, role, status, last_login_at FROM ${db.table('administrators')} ORDER BY id ASC`),
+            getRolePermissionsMap(ctx),
+        ]);
+        return reply.view('enterprise/security.njk', {
+            title: `Security & RBAC · ${PRODUCT_NAME}`,
+            activeNav: 'security',
+            session: req.cmsSession,
+            ...enterprise,
+            roles: rolesRes.rows,
+            permissions: permsRes.rows,
+            rolePermissionsMap,
+            activeSessions: sessionsRes.rows,
+            users: usersRes.rows,
+            notice: query.status ? `RBAC & Security updated (${query.status.replace(/_/g, ' ')}).` : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/security/roles/create', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const rawPerms = body.permissions;
+        const permList = Array.isArray(rawPerms)
+            ? rawPerms.map((p) => String(p))
+            : String(rawPerms || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const res = await createCustomRole(ctx, {
+            slug: typeof body.slug === 'string' ? body.slug : undefined,
+            name: String(body.name || ''),
+            scope: body.scope === 'global' ? 'global' : 'tenant',
+            description: String(body.description || ''),
+            permissions: permList,
+            actorRole: session.role,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+        });
+        if (!res.ok) {
+            return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+        }
+        return reply.redirect('/security?status=role_created');
+    });
+    app.post('/security/roles/:slug/permissions', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const { slug } = req.params;
+        const body = (req.body || {});
+        const rawPerms = body.permissions;
+        const permList = Array.isArray(rawPerms)
+            ? rawPerms.map((p) => String(p))
+            : String(rawPerms || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const res = await updateRolePermissions(ctx, slug, permList, session.role, session.email, getClientIp(req));
+        if (!res.ok) {
+            return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+        }
+        return reply.redirect('/security?status=role_permissions_updated');
+    });
+    app.post('/security/roles/:slug/delete', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const { slug } = req.params;
+        const res = await deleteCustomRole(ctx, slug, session.role, session.email, getClientIp(req));
+        if (!res.ok) {
+            return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+        }
+        return reply.redirect('/security?status=role_deleted');
+    });
+    app.post('/security/users/assign', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const userId = Number(body.user_id || 0);
+        const roleSlug = String(body.role_slug || '').trim();
+        const tenantId = String(body.tenant_id || '').trim() || undefined;
+        if (!userId || !roleSlug) {
+            return reply.redirect('/security?error=' + encodeURIComponent('Select a valid account and role.'));
+        }
+        const res = await assignUserRoleAndTenant(ctx, {
+            userId,
+            roleSlug,
+            tenantId,
+            actorRole: session.role,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+        });
+        if (!res.ok) {
+            return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+        }
+        return reply.redirect('/security?status=user_role_assigned');
+    });
+    // ===== SECRETS VAULT (AES-256-GCM encrypted at rest) =====
+    app.get('/settings/secrets', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const [enterprise, secrets] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            ctx.vault.listSummaries(),
+        ]);
+        const query = req.query;
+        return reply.view('enterprise/secrets.njk', {
+            title: `Secrets Vault · ${PRODUCT_NAME}`,
+            activeNav: 'secrets',
+            session: req.cmsSession,
+            ...enterprise,
+            secrets,
+            notice: query.status ? `Secret ${query.status.replace(/_/g, ' ')}.` : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/settings/secrets/store', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const name = String(body.name || '').trim();
+        const value = String(body.value || '');
+        if (!name || !value)
+            return reply.redirect('/settings/secrets?error=' + encodeURIComponent('Secret name and value are required.'));
+        await ctx.vault.store({
+            name,
+            value,
+            scope: body.scope || 'platform',
+            providerTag: body.provider_tag || null,
+            actorEmail: session.email,
+        });
+        await ctx.audit.log({
+            eventType: 'secret.stored',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Stored encrypted secret "${name}" (AES-256-GCM, value redacted)`,
+        });
+        return reply.redirect('/settings/secrets?status=stored_encrypted');
+    });
+    app.post('/settings/secrets/:secretId/revoke', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const { secretId } = req.params;
+        await ctx.vault.revoke(secretId);
+        await ctx.audit.log({
+            eventType: 'secret.revoked',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Revoked secret ${secretId}`,
+        });
+        return reply.redirect('/settings/secrets?status=revoked');
+    });
+    // ===== BACKGROUND JOBS, QUEUES & TENANT-SCOPED CACHE =====
+    app.get('/operations/jobs', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const [jobsRes, cacheRes] = await Promise.all([
+            db.query(`SELECT * FROM ${db.table('background_jobs')} ORDER BY id DESC LIMIT 40`),
+            db.query(`SELECT cache_key, tenant_id, namespace, expires_at, updated_at FROM ${db.table('cache_entries')} WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT 30`, [enterprise.activeTenant.tenant_id]),
+        ]);
+        const query = req.query;
+        return reply.view('enterprise/jobs.njk', {
+            title: `Background Jobs & Cache · ${PRODUCT_NAME}`,
+            activeNav: 'jobs',
+            session: req.cmsSession,
+            ...enterprise,
+            jobs: jobsRes.rows,
+            cacheEntries: cacheRes.rows,
+            notice: query.status ? `Operation completed: ${query.status.replace(/_/g, ' ')}.` : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/operations/jobs/enqueue', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const body = (req.body || {});
+        await ctx.jobsCache.enqueue({
+            queueName: String(body.queue_name || 'default'),
+            jobType: String(body.job_type || 'cache_warmup'),
+            tenantId: enterprise.activeTenant.tenant_id,
+            priority: Number(body.priority || 5),
+            payload: { triggeredBy: session.email },
+        });
+        return reply.redirect('/operations/jobs?status=job_enqueued');
+    });
+    app.post('/operations/jobs/run-batch', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        requireValidCsrf(req, req.cmsSession.csrfToken);
+        const result = await ctx.jobsCache.processNextBatch(10);
+        return reply.redirect(`/operations/jobs?status=processed_${result.processed}_failed_${result.failed}`);
+    });
+    app.post('/operations/jobs/:jobId/retry', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        requireValidCsrf(req, req.cmsSession.csrfToken);
+        const { jobId } = req.params;
+        await ctx.jobsCache.retryJob(jobId);
+        return reply.redirect('/operations/jobs?status=job_requeued');
+    });
+    app.post('/operations/cache/purge', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        requireValidCsrf(req, req.cmsSession.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const cleared = await ctx.jobsCache.invalidateTenantCache(enterprise.activeTenant.tenant_id);
+        return reply.redirect(`/operations/jobs?status=cleared_${cleared}_cache_entries`);
+    });
+    // ===== DEVELOPER: UNIVERSAL REST API & WEBHOOKS =====
+    app.get('/developer/api', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const db = ctx.dbManager.get();
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const tenantId = enterprise.activeTenant.tenant_id;
+        const [keysRes, opsRes, hooksRes, delivRes] = await Promise.all([
+            db.query(`SELECT key_id, tenant_id, name, key_prefix, scopes_json, status, last_used_at, created_at FROM ${db.table('api_keys')} WHERE tenant_id = ? ORDER BY id DESC`, [tenantId]),
+            db.query(`SELECT * FROM ${db.table('api_operations')} ORDER BY path ASC`),
+            db.query(`SELECT * FROM ${db.table('webhooks')} WHERE tenant_id = ? ORDER BY id DESC`, [tenantId]),
+            db.query(`SELECT * FROM ${db.table('webhook_deliveries')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 20`, [tenantId]),
+        ]);
+        const query = req.query;
+        return reply.view('enterprise/api-webhooks.njk', {
+            title: `REST API & Webhooks · ${PRODUCT_NAME}`,
+            activeNav: 'api',
+            session: req.cmsSession,
+            ...enterprise,
+            apiKeys: keysRes.rows,
+            operations: opsRes.rows,
+            webhooks: hooksRes.rows,
+            deliveries: delivRes.rows,
+            newlyCreatedKey: query.new_key || null,
+            notice: query.status ? `Updated: ${query.status.replace(/_/g, ' ')}.` : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/developer/api-keys/create', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const body = (req.body || {});
+        const name = String(body.name || '').trim();
+        if (!name)
+            return reply.redirect('/developer/api?error=' + encodeURIComponent('API key name is required.'));
+        const rawScopes = Array.isArray(body.scopes)
+            ? body.scopes.map((s) => String(s))
+            : String(body.scopes || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const scopes = rawScopes.length > 0 ? Array.from(new Set(rawScopes)) : ['tenant:app:read', 'analytics:write'];
+        const rawKey = `bh_live_${crypto.randomBytes(20).toString('base64url')}`;
+        const keyHash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
+        const db = ctx.dbManager.get();
+        await db.query(`INSERT INTO ${db.table('api_keys')} (key_id, tenant_id, name, key_prefix, key_hash, scopes_json, status, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`, [`key_${crypto.randomBytes(6).toString('hex')}`, enterprise.activeTenant.tenant_id, name, rawKey.slice(0, 14), keyHash, JSON.stringify(scopes), session.email, new Date().toISOString()]);
+        await ctx.audit.log({
+            eventType: 'api_key.created',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Created scoped API key "${name}" (${rawKey.slice(0, 14)}...) with scopes [${scopes.join(', ')}]`,
+        });
+        return reply.redirect('/developer/api?status=key_created&new_key=' + encodeURIComponent(rawKey));
+    });
+    app.post('/developer/api-keys/:keyId/revoke', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const { keyId } = req.params;
+        const db = ctx.dbManager.get();
+        await db.query(`UPDATE ${db.table('api_keys')} SET status = 'revoked', revoked_at = ? WHERE key_id = ? AND tenant_id = ?`, [new Date().toISOString(), keyId, enterprise.activeTenant.tenant_id]);
+        await ctx.audit.log({
+            eventType: 'api_key.revoked',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Revoked API key ${keyId}`,
+        });
+        return reply.redirect('/developer/api?status=key_revoked');
+    });
+    app.post('/developer/webhooks/create', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const body = (req.body || {});
+        const targetUrl = String(body.target_url || '').trim();
+        const safety = isSafeWebhookTargetUrl(targetUrl);
+        if (!safety.ok) {
+            return reply.redirect('/developer/api?error=' + encodeURIComponent(safety.reason || 'Unsafe webhook URL.'));
+        }
+        const secretValue = crypto.randomBytes(24).toString('hex');
+        const secretId = await ctx.vault.store({
+            name: `webhook_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            value: secretValue,
+            scope: 'webhook',
+            providerTag: 'hmac-sha256',
+            actorEmail: session.email,
+        });
+        const db = ctx.dbManager.get();
+        await db.query(`INSERT INTO ${db.table('webhooks')} (webhook_id, tenant_id, app_id, target_url, events_json, secret_id, status, created_by, created_at)
+       VALUES (?, ?, 'app_central_cms', ?, ?, ?, 'active', ?, ?)`, [`wh_${crypto.randomBytes(6).toString('hex')}`, enterprise.activeTenant.tenant_id, targetUrl, JSON.stringify(String(body.events || 'tenant.updated,plugin.installed').split(',').map((s) => s.trim())), secretId, session.email, new Date().toISOString()]);
+        return reply.redirect('/developer/api?status=webhook_created');
+    });
+    app.post('/developer/webhooks/:webhookId/test', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        requireValidCsrf(req, req.cmsSession.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const { webhookId } = req.params;
+        await ctx.webhooks.recordAndDispatch({
+            webhookId,
+            tenantId: enterprise.activeTenant.tenant_id,
+            eventName: 'cms.ping',
+            payload: { source: 'BasketHunt Enterprise CMS' },
+            simulateOnly: true,
+        });
+        return reply.redirect('/developer/api?status=signed_test_recorded');
+    });
+    // ===== AUDIT & ACTIVITY =====
+    app.get('/audit', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const [enterprise, logs] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            ctx.audit.listRecent(100),
+        ]);
+        return reply.view('enterprise/audit.njk', {
+            title: `Audit & Activity · ${PRODUCT_NAME}`,
+            activeNav: 'audit',
+            session: req.cmsSession,
+            ...enterprise,
+            auditLogs: logs,
+        });
+    });
+    // ===== MIGRATION CENTER (Separate from Update Center, PDF Sec 25) =====
+    app.get('/migrations', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const [enterprise, archives] = await Promise.all([
+            buildEnterpriseViewData(req, ctx, 'super_admin'),
+            ctx.migrationCenter.listArchives(25),
+        ]);
+        const query = req.query;
+        return reply.view('enterprise/migrations.njk', {
+            title: `Migration Center · ${PRODUCT_NAME}`,
+            activeNav: 'migrations',
+            session: req.cmsSession,
+            ...enterprise,
+            archives: archives.map((a) => ({ ...a, sizeFormatted: formatBytes(Number(a.size_bytes || 0)) })),
+            notice: query.status === 'created' ? 'Verified migration archive generated with manifest and SHA-256 checksum.' : null,
+            error: query.error || null,
+        });
+    });
+    app.post('/migrations/create', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const body = (req.body || {});
+        const mode = body.mode === 'selective' ? 'selective' : 'full';
+        const consistencyMode = body.consistency_mode === 'low_downtime' ? 'low_downtime' : 'offline';
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const arch = await ctx.migrationCenter.createArchive({
+            mode,
+            consistencyMode,
+            selectedTenants: mode === 'selective' ? [enterprise.activeTenant.tenant_id] : [],
+            includeMedia: body.include_media !== 'false',
+            includeSecrets: body.include_secrets !== 'false',
+            actorEmail: session.email,
+        });
+        await ctx.audit.log({
+            eventType: 'migration.archive_created',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Created ${mode} migration archive ${arch.archive_id}`,
+        });
+        return reply.redirect('/migrations?status=created');
+    });
+    app.get('/migrations/download/:filename', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const { filename } = req.params;
+        const full = ctx.migrationCenter.resolveArchivePath(filename);
+        if (!full)
+            return reply.code(404).send({ error: 'Migration archive not found.' });
+        reply.header('Content-Disposition', `attachment; filename="${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}"`);
+        return reply.type('application/zip').send(fs.createReadStream(full));
+    });
+}

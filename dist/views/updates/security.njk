@@ -1,0 +1,421 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Update Security{% endblock %}
+{% block content %}
+<div x-data="updateSecurityManager()">
+  <div class="bh-page-head">
+    <div>
+      <h1 class="bh-page-title">Update Security &amp; Ed25519 Trust</h1>
+      <p class="bh-page-subtitle">Manage trusted Ed25519 public keys used to cryptographically verify BasketHunt Enterprise CMS update packages.</p>
+    </div>
+    <div class="bh-actions-row">
+      <a href="/updates" class="bh-btn bh-btn-secondary">
+        {{ icon('upload') }}
+        <span>Open Update Center</span>
+      </a>
+    </div>
+  </div>
+
+  {% if notice %}
+  <div class="bh-alert bh-alert-ok" role="status">
+    {{ icon('check-circle') }}
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="bh-alert bh-alert-error" role="alert">
+    {{ icon('x-circle') }}
+    <span>{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <!-- A. SIGNATURE VERIFICATION STATUS -->
+  <section class="bh-panel" style="margin-bottom:20px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
+        <h2 class="bh-panel-title">Signature Verification Status</h2>
+      </div>
+      {% if summary.status == 'Active' %}
+      <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Active</span>
+      {% elif summary.status == 'Invalid Key' %}
+      <span class="bh-pill bh-pill-err">{{ icon('x-circle') }} Invalid Key</span>
+      {% elif summary.status == 'Revoked' %}
+      <span class="bh-pill bh-pill-warn">{{ icon('warn') }} Revoked</span>
+      {% else %}
+      <span class="bh-pill bh-pill-warn">{{ icon('warn') }} Configuration Required</span>
+      {% endif %}
+    </div>
+    <div class="bh-panel-body">
+      <div class="bh-form-grid">
+        <div>
+          <div class="bh-hint">Verification Status</div>
+          <div style="font-weight:600;">{{ summary.status }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Active Trusted Keys</div>
+          <div class="tabular" style="font-weight:600;">{{ summary.activeCount }} ({{ summary.managedActiveCount }} dashboard, {{ summary.externalActiveCount }} external)</div>
+        </div>
+        <div>
+          <div class="bh-hint">Key Algorithm</div>
+          <div class="mono">Ed25519</div>
+        </div>
+        <div>
+          <div class="bh-hint">Configuration Source</div>
+          <div>
+            {% if summary.managedActiveCount > 0 and summary.externalActiveCount > 0 %}
+              Dashboard &amp; Operator Environment/File
+            {% elif summary.managedActiveCount > 0 %}
+              Dashboard / Installer Trust Store
+            {% elif summary.externalActiveCount > 0 %}
+              Operator Environment / File (Externally Managed)
+            {% else %}
+              None Configured
+            {% endif %}
+          </div>
+        </div>
+        <div>
+          <div class="bh-hint">Date Configured</div>
+          <div class="mono">{{ summary.dateConfigured | datefmt(timezone) if summary.dateConfigured else '—' }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Last Modified</div>
+          <div class="mono">{{ summary.lastModified | datefmt(timezone) if summary.lastModified else '—' }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Configured By</div>
+          <div>{{ summary.configuredBy or '—' }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Last Successful Verification</div>
+          <div class="mono">{{ summary.lastVerifiedAt | datefmt(timezone) if summary.lastVerifiedAt else 'Never verified yet' }}</div>
+        </div>
+      </div>
+
+      {% if summary.activeCount == 0 %}
+      <div class="bh-alert bh-alert-warn" style="margin-top:16px; margin-bottom:0;">
+        {{ icon('shield') }}
+        <span>Update security configuration is required. Add a trusted Ed25519 public key below to verify and install signed BasketHunt updates.</span>
+      </div>
+      {% else %}
+      <div class="bh-alert bh-alert-ok" style="margin-top:16px; margin-bottom:0;">
+        {{ icon('shield-check') }}
+        <span>Update signature verification is active. Unsigned or tampered update packages will be rejected automatically.</span>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- B. ADD TRUSTED PUBLIC KEY -->
+  <section class="bh-panel" style="margin-bottom:20px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('key') }}</span>
+        <h2 class="bh-panel-title">Add Trusted Ed25519 Public Key</h2>
+      </div>
+      <span class="bh-panel-meta">Public key only · Private keys rejected</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/settings/update-security/keys" class="bh-form-grid" @submit="return onSubmitAdd($event)">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+
+        <div class="bh-field">
+          <label class="bh-label" for="key_name">Key Display Name</label>
+          <input class="bh-input" id="key_name" name="key_name" type="text" x-model="keyName" placeholder="e.g. BasketHunt Release Key 2026" required />
+        </div>
+
+        <div class="bh-field">
+          <label class="bh-label" for="key_file">Upload .pem or .pub File (Optional)</label>
+          <input class="bh-input" id="key_file" type="file" accept=".pem,.pub,text/plain" @change="loadKeyFile($event)" />
+          <span class="bh-hint">Supports SPKI PEM (-----BEGIN PUBLIC KEY-----) and OpenSSH ssh-ed25519 .pub files.</span>
+        </div>
+
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="description">Description</label>
+          <input class="bh-input" id="description" name="description" type="text" x-model="keyDescription" placeholder="Purpose, release channel, or key custodian notes" />
+        </div>
+
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="public_key">Ed25519 Public Key (PEM or OpenSSH .pub)</label>
+          <textarea class="bh-textarea mono" id="public_key" name="public_key" rows="5" x-model="publicKey" placeholder="-----BEGIN PUBLIC KEY-----&#10;MCowBQYDK2VwAyEA...&#10;-----END PUBLIC KEY-----" required></textarea>
+        </div>
+
+        <div class="bh-field-full" x-show="validationError" x-cloak>
+          <div class="bh-alert bh-alert-error" role="alert">
+            {{ icon('x-circle') }}
+            <span x-text="validationError"></span>
+          </div>
+        </div>
+
+        <div class="bh-field-full" x-show="validated" x-cloak>
+          <div class="bh-alert bh-alert-ok" role="status" style="flex-direction:column; align-items:flex-start; gap:6px;">
+            <div><strong>Key Validated ({{ icon('check-circle') }} <span x-text="validated?.algorithm"></span>)</strong></div>
+            <div>Key ID: <span class="mono" x-text="validated?.keyId"></span></div>
+            <div>SHA-256 Fingerprint: <span class="mono" style="word-break:break-all;" x-text="validated?.fingerprintSha256"></span></div>
+          </div>
+        </div>
+
+        <div class="bh-field">
+          <label class="bh-label" for="add_confirm_password">Re-enter Super Admin Password</label>
+          <input class="bh-input" id="add_confirm_password" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+
+        {% if mfaEnabled %}
+        <div class="bh-field">
+          <label class="bh-label" for="add_mfa_code">MFA Verification Code</label>
+          <input class="bh-input mono" id="add_mfa_code" name="mfa_code" type="text" placeholder="6-digit TOTP or recovery code" required autocomplete="one-time-code" />
+        </div>
+        {% endif %}
+
+        <div class="bh-field bh-field-full">
+          <label class="bh-checkbox-row">
+            <input type="checkbox" name="confirm_trust" value="yes" x-model="confirmTrust" required />
+            <span>I have verified the SHA-256 fingerprint above and authorize trusting this Ed25519 public key for signed CMS updates.</span>
+          </label>
+        </div>
+
+        <div class="bh-field-full bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="validateKey('{{ csrfToken }}')" :disabled="validating || !publicKey.trim()">
+            {{ icon('shield') }}
+            <span x-text="validating ? 'Validating...' : 'Validate Key'"></span>
+          </button>
+          <button type="submit" class="bh-btn bh-btn-primary">
+            {{ icon('check') }}
+            <span>Save and Activate</span>
+          </button>
+          <button type="button" class="bh-btn bh-btn-secondary" @click="resetAddForm()">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- C. MANAGE EXISTING KEYS -->
+  <section class="bh-panel" style="margin-bottom:20px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
+        <h2 class="bh-panel-title">Trusted Update Keys</h2>
+      </div>
+      <span class="bh-panel-meta tabular">{{ managedKeys.length + externalKeys.length }} key(s)</span>
+    </div>
+
+    {% if managedKeys.length == 0 and externalKeys.length == 0 %}
+    <div class="bh-empty">No trusted Ed25519 public keys are configured yet. Add one above to enable signed update verification.</div>
+    {% else %}
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Key Name &amp; Source</th>
+            <th>Key ID</th>
+            <th>SHA-256 Fingerprint</th>
+            <th>Algorithm</th>
+            <th>Status</th>
+            <th>Configured</th>
+            <th>Last Verified</th>
+            <th class="num">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for k in externalKeys %}
+          <tr>
+            <td>
+              <div style="font-weight:600;">{{ k.sourceLabel }}</div>
+              <span class="bh-chip-subtle">Externally Managed (Read-Only)</span>
+            </td>
+            <td class="mono">{{ k.keyId }}</td>
+            <td>
+              <div class="mono" style="font-size:12px;">{{ k.fingerprintSha256 | shortid(24) }}...</div>
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" style="margin-top:4px;" @click="copyText('{{ k.fingerprintSha256 }}')">Copy Fingerprint</button>
+            </td>
+            <td class="mono">{{ k.algorithm }}</td>
+            <td>
+              {% if k.status == 'active' %}
+              <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Active</span>
+              {% else %}
+              <span class="bh-pill bh-pill-err">{{ icon('x-circle') }} Invalid Key</span>
+              {% endif %}
+            </td>
+            <td class="bh-hint">Environment / File</td>
+            <td class="mono">{{ k.lastVerifiedAt | datefmt(timezone) if k.lastVerifiedAt else '—' }}</td>
+            <td class="num">
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openViewPem('{{ k.sourceLabel }}', {{ k.pem | dump }})">View Key</button>
+            </td>
+          </tr>
+          {% endfor %}
+
+          {% for k in managedKeys %}
+          <tr>
+            <td>
+              <div style="font-weight:600;">{{ k.name }}</div>
+              <div class="bh-hint">{{ k.description or ('Source: ' + k.source) }}</div>
+            </td>
+            <td class="mono">{{ k.keyId }}</td>
+            <td>
+              <div class="mono" style="font-size:12px;">{{ k.fingerprintSha256 | shortid(24) }}...</div>
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" style="margin-top:4px;" @click="copyText('{{ k.fingerprintSha256 }}')">Copy Fingerprint</button>
+            </td>
+            <td class="mono">{{ k.algorithm }}</td>
+            <td>
+              {% if k.status == 'active' %}
+              <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Active</span>
+              {% else %}
+              <span class="bh-pill bh-pill-warn">{{ icon('warn') }} Revoked</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="mono" style="font-size:12px;">{{ k.createdAt | datefmt(timezone) }}</div>
+              <div class="bh-hint">{{ k.configuredBy }}</div>
+            </td>
+            <td class="mono">{{ k.lastVerifiedAt | datefmt(timezone) if k.lastVerifiedAt else '—' }}</td>
+            <td class="num">
+              <div class="bh-actions-row" style="justify-content:flex-end;">
+                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openViewPem('{{ k.name }}', {{ k.publicKeyPem | dump }})">View Key</button>
+                {% if k.status == 'active' %}
+                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRotate('{{ k.keyId }}', '{{ k.name }}')">Rotate</button>
+                {% if summary.activeCount > 1 %}
+                <button type="button" class="bh-btn bh-btn-danger bh-btn-sm" @click="openRevoke('{{ k.keyId }}', '{{ k.name }}', false)">Revoke</button>
+                {% else %}
+                <button type="button" class="bh-btn bh-btn-danger bh-btn-sm" @click="openRevoke('{{ k.keyId }}', '{{ k.name }}', true)">Recovery Revoke</button>
+                {% endif %}
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Audit History -->
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('clock') }}</span>
+        <h2 class="bh-panel-title">Update Security Audit History</h2>
+      </div>
+      <span class="bh-panel-meta tabular">{{ keyAudits.length }} event(s)</span>
+    </div>
+    {% if keyAudits.length == 0 %}
+    <div class="bh-empty">No key configuration or verification audit events recorded yet.</div>
+    {% else %}
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Actor</th>
+            <th>Summary</th>
+            <th class="num">Timestamp</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in keyAudits %}
+          <tr>
+            <td class="mono">{{ a.event_type }}</td>
+            <td>{{ a.actor_email }}</td>
+            <td>{{ a.summary }}</td>
+            <td class="num mono">{{ a.created_at | datefmt(timezone) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- View Public Key Modal -->
+  <div class="bh-modal-overlay" x-show="viewModalOpen" x-cloak @keydown.escape.window="viewModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;" x-text="'Public Key: ' + viewKeyName"></h2>
+      <textarea class="bh-textarea mono" rows="6" readonly x-model="viewKeyPem"></textarea>
+      <div class="bh-actions-row" style="justify-content:flex-end; margin-top:14px;">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="copyText(viewKeyPem)">Copy PEM</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="viewModalOpen = false">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rotate Key Modal -->
+  <div class="bh-modal-overlay" x-show="rotateModalOpen" x-cloak @keydown.escape.window="rotateModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Rotate Trusted Key (<span class="mono" x-text="rotateKeyId"></span>)</h2>
+      <p style="font-size:13px; color:var(--text-secondary); margin-bottom:14px;">
+        Add a replacement Ed25519 public key before optionally revoking <strong x-text="rotateKeyName"></strong>.
+      </p>
+      <form method="post" :action="'/settings/update-security/keys/' + rotateKeyId + '/rotate'" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Replacement Key Name</label>
+          <input class="bh-input" name="new_key_name" type="text" required placeholder="e.g. BasketHunt Release Key 2027" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Replacement Ed25519 Public Key (PEM / .pub)</label>
+          <textarea class="bh-textarea mono" name="new_public_key" rows="4" required></textarea>
+        </div>
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="revoke_old" value="yes" checked />
+          <span>Revoke the previous key immediately after activating the replacement</span>
+        </label>
+        <div class="bh-field">
+          <label class="bh-label">Super Admin Password</label>
+          <input class="bh-input" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        {% if mfaEnabled %}
+        <div class="bh-field">
+          <label class="bh-label">MFA Code</label>
+          <input class="bh-input mono" name="mfa_code" type="text" required autocomplete="one-time-code" />
+        </div>
+        {% endif %}
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="confirm_rotate" value="yes" required />
+          <span>I confirm this key rotation</span>
+        </label>
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="rotateModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-primary">Rotate Key</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Revoke / Recovery Revoke Modal -->
+  <div class="bh-modal-overlay" x-show="revokeModalOpen" x-cloak @keydown.escape.window="revokeModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;" x-text="revokeIsLast ? 'Recovery Workflow: Revoke Last Active Key' : 'Revoke Trusted Key'"></h2>
+      <p style="font-size:13px; color:var(--text-secondary); margin-bottom:14px;">
+        <span x-show="!revokeIsLast">Revoking <strong x-text="revokeKeyName"></strong> (<span class="mono" x-text="revokeKeyId"></span>) will immediately stop trusting packages signed with this key.</span>
+        <span x-show="revokeIsLast">Warning: This is the <strong>last active trusted key</strong>. Revoking it will disable update package installation until a new trusted key is configured.</span>
+      </p>
+      <form method="post" :action="'/settings/update-security/keys/' + revokeKeyId + (revokeIsLast ? '/recover-revoke' : '/revoke')" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Reason</label>
+          <input class="bh-input" name="reason" type="text" required placeholder="Key rotated, retired, or compromised" />
+        </div>
+        <div class="bh-field" x-show="revokeIsLast">
+          <label class="bh-label">Type <span class="mono">REVOKE LAST KEY</span> to confirm</label>
+          <input class="bh-input mono" name="confirm_phrase" type="text" :required="revokeIsLast" placeholder="REVOKE LAST KEY" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Super Admin Password</label>
+          <input class="bh-input" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        {% if mfaEnabled %}
+        <div class="bh-field">
+          <label class="bh-label">MFA Code</label>
+          <input class="bh-input mono" name="mfa_code" type="text" required autocomplete="one-time-code" />
+        </div>
+        {% endif %}
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="revokeModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-danger" x-text="revokeIsLast ? 'Confirm Recovery Revoke' : 'Revoke Key'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

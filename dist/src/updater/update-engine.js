@@ -1,0 +1,583 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { MigrationEngine, loadJsonMigrationsFromDir } from '../database/migrations.js';
+import { acquireExclusiveLock, releaseExclusiveLock } from '../database/schema-helpers.js';
+import { checksumsSchema, evaluateManifestCompatibility, manifestSchema, } from './manifest.js';
+import { loadTrustedPublicKeys, sha256Buffer, sha256File, verifyManifestSignature, } from './crypto.js';
+import { extractAndValidateZip } from './zip-validator.js';
+import { atomicWriteJson, getAvailableDiskBytes, removeDirectorySafe, resolveConfinedPath, } from '../utilities/fs-safe.js';
+import { UpdateError } from '../core/errors.js';
+export class UpdateEngine {
+    opts;
+    activeJobPromise = null;
+    constructor(opts) {
+        this.opts = opts;
+    }
+    getStagedMetaPath(stagedId) {
+        if (!/^pkg_[a-f0-9]{16}$/.test(stagedId)) {
+            throw new UpdateError('Invalid staged package identifier.', 'stage-lookup');
+        }
+        return resolveConfinedPath(this.opts.paths.updatesDir, `${stagedId}.json`);
+    }
+    getStagedPackage(stagedId) {
+        try {
+            const metaPath = this.getStagedMetaPath(stagedId);
+            if (!fs.existsSync(metaPath))
+                return null;
+            return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        }
+        catch {
+            return null;
+        }
+    }
+    listStagedPackages() {
+        if (!fs.existsSync(this.opts.paths.updatesDir))
+            return [];
+        const files = fs
+            .readdirSync(this.opts.paths.updatesDir)
+            .filter((f) => /^pkg_[a-f0-9]{16}\.json$/.test(f))
+            .sort()
+            .reverse();
+        const out = [];
+        for (const f of files) {
+            try {
+                const info = JSON.parse(fs.readFileSync(path.join(this.opts.paths.updatesDir, f), 'utf8'));
+                out.push(info);
+            }
+            catch {
+                // Ignore broken metadata
+            }
+        }
+        return out;
+    }
+    clearStagedPackage(stagedId) {
+        const info = this.getStagedPackage(stagedId);
+        if (!info)
+            return;
+        try {
+            if (fs.existsSync(info.zipPath))
+                fs.unlinkSync(info.zipPath);
+            removeDirectorySafe(info.extractDir, this.opts.paths.tempDir);
+            fs.unlinkSync(this.getStagedMetaPath(stagedId));
+        }
+        catch {
+            // Non-fatal cleanup
+        }
+    }
+    /**
+     * Steps 1-10: Validates uploaded ZIP structure, Ed25519 signature, SHA-256 checksums
+     * of every file & migration, version compatibility, and disk space.
+     */
+    async inspectAndStagePackage(uploadedZipPath, originalFileName, options) {
+        const stagedId = `pkg_${crypto.randomBytes(8).toString('hex')}`;
+        const extractDir = resolveConfinedPath(this.opts.paths.tempDir, `stage_${stagedId}`);
+        const permanentZipPath = resolveConfinedPath(this.opts.paths.updatesDir, `${stagedId}.zip`);
+        fs.mkdirSync(this.opts.paths.updatesDir, { recursive: true, mode: 0o750 });
+        fs.copyFileSync(uploadedZipPath, permanentZipPath);
+        const stat = fs.statSync(permanentZipPath);
+        try {
+            // Extract into isolated private staging directory with full archive security checks
+            const entries = await extractAndValidateZip(permanentZipPath, extractDir);
+            // Required files check
+            const manifestPath = path.join(extractDir, 'manifest.json');
+            const sigPath = path.join(extractDir, 'manifest.sig');
+            const checksumsPath = path.join(extractDir, 'checksums.json');
+            if (!fs.existsSync(manifestPath)) {
+                throw new UpdateError('Package is missing required manifest.json.', 'manifest-validation');
+            }
+            if (!fs.existsSync(checksumsPath)) {
+                throw new UpdateError('Package is missing required checksums.json.', 'checksum-validation');
+            }
+            const manifestRaw = fs.readFileSync(manifestPath);
+            let manifestJson;
+            try {
+                manifestJson = JSON.parse(manifestRaw.toString('utf8'));
+            }
+            catch {
+                throw new UpdateError('manifest.json contains invalid JSON.', 'manifest-validation');
+            }
+            const manifestParsed = manifestSchema.safeParse(manifestJson);
+            if (!manifestParsed.success) {
+                throw new UpdateError(`Invalid manifest.json: ${manifestParsed.error.issues[0]?.message || 'schema error'}`, 'manifest-validation');
+            }
+            const manifest = manifestParsed.data;
+            // Digital signature verification (must run BEFORE trusting any payload file)
+            const sigRaw = fs.existsSync(sigPath) ? fs.readFileSync(sigPath, 'utf8') : '';
+            const trustedKeys = loadTrustedPublicKeys(this.opts.paths.appRoot, this.opts.extraTrustedKeys, this.opts.paths.configDir);
+            const signature = verifyManifestSignature(manifestRaw, sigRaw, trustedKeys);
+            if (!signature.valid) {
+                throw new UpdateError(signature.reason || 'Digital signature verification failed.', 'signature-validation');
+            }
+            if (signature.keyId && this.opts.trustStore) {
+                await this.opts.trustStore.recordVerification(signature.keyId);
+            }
+            // Bind manifest -> checksums.json SHA-256
+            const checksumsRaw = fs.readFileSync(checksumsPath);
+            if (sha256Buffer(checksumsRaw) !== manifest.checksumsSha256) {
+                throw new UpdateError('checksums.json digest does not match signed manifest binding (possible tampering).', 'checksum-validation');
+            }
+            const checksumsParsed = checksumsSchema.safeParse(JSON.parse(checksumsRaw.toString('utf8')));
+            if (!checksumsParsed.success) {
+                throw new UpdateError('checksums.json has invalid structure.', 'checksum-validation');
+            }
+            const checksumMap = checksumsParsed.data.files;
+            // Verify SHA-256 of EVERY file in release/ and migrations/ and detect unlisted extra files
+            const actualFiles = entries.filter((e) => !e.isDirectory).map((e) => e.fileName);
+            const payloadFiles = actualFiles.filter((f) => f.startsWith('release/') || f.startsWith('migrations/') || f === 'changelog.md');
+            for (const relFile of payloadFiles) {
+                const expectedHash = checksumMap[relFile];
+                if (!expectedHash) {
+                    throw new UpdateError(`Unlisted file detected in package without checksum: "${relFile}"`, 'checksum-validation');
+                }
+                const diskPath = resolveConfinedPath(extractDir, relFile);
+                const actualHash = await sha256File(diskPath);
+                if (actualHash !== expectedHash) {
+                    throw new UpdateError(`Checksum mismatch for "${relFile}" (package tampered or corrupt).`, 'checksum-validation');
+                }
+            }
+            for (const listedFile of Object.keys(checksumMap)) {
+                if (!actualFiles.includes(listedFile)) {
+                    throw new UpdateError(`Package is missing file listed in checksums.json: "${listedFile}"`, 'checksum-validation');
+                }
+            }
+            // Bind manifest -> migrations inventory SHA-256 if provided
+            const migrationFiles = actualFiles.filter((f) => f.startsWith('migrations/')).sort();
+            if (manifest.migrationsSha256) {
+                const migPayload = migrationFiles.map((f) => `${f}:${checksumMap[f]}`).join('\n');
+                if (sha256Buffer(migPayload) !== manifest.migrationsSha256) {
+                    throw new UpdateError('Migration inventory digest mismatch.', 'migration-validation');
+                }
+            }
+            // Evaluate compatibility
+            const currentVersion = this.opts.configStore.getCurrentVersion();
+            const db = this.opts.getDb();
+            const compatibility = evaluateManifestCompatibility({
+                manifest,
+                currentVersion,
+                nodeVersion: process.version,
+                dbDriver: db.driver,
+                allowSameVersionReinstall: options?.allowSameVersionReinstall ?? this.opts.allowSameVersionReinstall,
+            });
+            // Check disk space (at least 3x uncompressed package or 32 MB)
+            const totalBytes = entries.reduce((sum, e) => sum + e.uncompressedSize, 0);
+            const requiredBytes = Math.max(32 * 1024 * 1024, totalBytes * 3);
+            const freeBytes = getAvailableDiskBytes(this.opts.paths.sharedRoot);
+            if (freeBytes >= 0 && freeBytes < requiredBytes) {
+                compatibility.compatible = false;
+                compatibility.reasons.push(`Insufficient disk space: requires ~${Math.ceil(requiredBytes / 1024 / 1024)} MB free.`);
+            }
+            const releaseNotesPath = path.join(extractDir, 'changelog.md');
+            const releaseNotes = fs.existsSync(releaseNotesPath)
+                ? fs.readFileSync(releaseNotesPath, 'utf8').slice(0, 20000)
+                : manifest.description;
+            const info = {
+                stagedId,
+                originalFileName: path.basename(originalFileName).slice(0, 120),
+                zipPath: permanentZipPath,
+                extractDir,
+                sizeBytes: stat.size,
+                manifest,
+                signature,
+                compatibility,
+                releaseNotes,
+                migrationFiles,
+                fileCount: actualFiles.length,
+                checksumVerified: true,
+                stagedAt: new Date().toISOString(),
+            };
+            atomicWriteJson(this.getStagedMetaPath(stagedId), info, 0o600);
+            return info;
+        }
+        catch (err) {
+            // Remove invalid package files immediately
+            try {
+                if (fs.existsSync(permanentZipPath))
+                    fs.unlinkSync(permanentZipPath);
+                removeDirectorySafe(extractDir, this.opts.paths.tempDir);
+            }
+            catch {
+                // Ignore cleanup failure
+            }
+            throw err;
+        }
+    }
+    acquireUpdateLock(jobId) {
+        acquireExclusiveLock(this.opts.paths.updateLockFile, { jobId }, 'Another update or rollback operation is already in progress.');
+    }
+    releaseUpdateLock() {
+        releaseExclusiveLock(this.opts.paths.updateLockFile);
+    }
+    async logJob(jobId, level, stage, message) {
+        const db = this.opts.getDb();
+        this.opts.logger[level]('updater', `[${jobId}] ${stage}: ${message}`);
+        try {
+            await db.query(`INSERT INTO ${db.table('update_logs')} (job_id, level, stage, message, created_at)
+         VALUES (?, ?, ?, ?, ?)`, [jobId, level, stage, message.slice(0, 2000), new Date().toISOString()]);
+        }
+        catch {
+            // Keep job progressing even if log insert fails during schema rollback
+        }
+    }
+    async updateJob(jobId, patch) {
+        const db = this.opts.getDb();
+        const sets = [];
+        const params = [];
+        if (patch.status !== undefined) {
+            sets.push('status = ?');
+            params.push(patch.status);
+        }
+        if (patch.stage !== undefined) {
+            sets.push('stage = ?');
+            params.push(patch.stage);
+        }
+        if (patch.progress !== undefined) {
+            sets.push('progress = ?');
+            params.push(patch.progress);
+        }
+        if (patch.backupId !== undefined) {
+            sets.push('backup_id = ?');
+            params.push(patch.backupId);
+        }
+        if (patch.errorMessage !== undefined) {
+            sets.push('error_message = ?');
+            params.push(patch.errorMessage);
+        }
+        if (patch.completedAt !== undefined) {
+            sets.push('completed_at = ?');
+            params.push(patch.completedAt);
+        }
+        if (sets.length === 0)
+            return;
+        params.push(jobId);
+        await db.query(`UPDATE ${db.table('update_jobs')} SET ${sets.join(', ')} WHERE job_id = ?`, params);
+    }
+    isUpdateLocked() {
+        return fs.existsSync(this.opts.paths.updateLockFile);
+    }
+    async getJob(jobId) {
+        const db = this.opts.getDb();
+        const res = await db.query(`SELECT * FROM ${db.table('update_jobs')} WHERE job_id = ? LIMIT 1`, [jobId]);
+        return res.rows[0] || null;
+    }
+    async getLatestJob() {
+        const db = this.opts.getDb();
+        const res = await db.query(`SELECT * FROM ${db.table('update_jobs')} ORDER BY id DESC LIMIT 1`);
+        return res.rows[0] || null;
+    }
+    async getJobLogs(jobId) {
+        const db = this.opts.getDb();
+        const res = await db.query(`SELECT * FROM ${db.table('update_logs')} WHERE job_id = ? ORDER BY id ASC`, [jobId]);
+        return res.rows;
+    }
+    async getHistory(limit = 30) {
+        const db = this.opts.getDb();
+        const safeLimit = Math.max(1, Math.min(limit, 100));
+        const res = await db.query(`SELECT * FROM ${db.table('update_history')} ORDER BY id DESC LIMIT ${safeLimit}`);
+        return res.rows;
+    }
+    /**
+     * Starts a persistent update job (runs asynchronously outside the HTTP request lifetime).
+     * Returns jobId immediately so HTMX can poll real backend progress.
+     */
+    async startUpdateJob(stagedId, actorEmail, testHooks) {
+        const staged = this.getStagedPackage(stagedId);
+        if (!staged) {
+            throw new UpdateError('Staged update package was not found or expired.', 'preflight');
+        }
+        if (!staged.compatibility.compatible) {
+            throw new UpdateError(`Update blocked due to incompatibility: ${staged.compatibility.reasons.join(' ')}`, 'compatibility');
+        }
+        const fromVersion = this.opts.configStore.getCurrentVersion();
+        const toVersion = staged.manifest.version;
+        const jobId = `upd_${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
+        this.acquireUpdateLock(jobId);
+        const db = this.opts.getDb();
+        const startedAt = new Date().toISOString();
+        await db.query(`INSERT INTO ${db.table('update_jobs')}
+        (job_id, package_file, from_version, to_version, action, status, stage, progress, backup_id, error_message, started_by, started_at, completed_at)
+       VALUES (?, ?, ?, ?, 'upgrade', 'running', 'initializing', 5, NULL, NULL, ?, ?, NULL)`, [jobId, staged.originalFileName, fromVersion, toVersion, actorEmail, startedAt]);
+        const jobPromise = this.runUpdateWorkflow(jobId, staged, fromVersion, actorEmail, startedAt, testHooks).finally(() => {
+            this.releaseUpdateLock();
+            this.activeJobPromise = null;
+        });
+        this.activeJobPromise = jobPromise;
+        if (testHooks?.wait) {
+            await jobPromise;
+        }
+        else {
+            jobPromise.catch(() => {
+                // Error already persisted in update_jobs / update_logs / update_history
+            });
+        }
+        return jobId;
+    }
+    async runUpdateWorkflow(jobId, staged, fromVersion, actorEmail, startedAt, testHooks) {
+        const db = this.opts.getDb();
+        const toVersion = staged.manifest.version;
+        let backupId = null;
+        let activatedPointer = false;
+        let releaseDestDir = null;
+        let migrationsRan = false;
+        const previousPointer = this.opts.releaseManager.getPointer();
+        try {
+            await this.logJob(jobId, 'info', 'preflight', `Starting upgrade from v${fromVersion} to v${toVersion}`);
+            // Step 15: Enter controlled maintenance mode
+            this.opts.maintenance.enable(`Upgrading BasketHunt CMS to v${toVersion}`, jobId);
+            await this.updateJob(jobId, { stage: 'maintenance', progress: 15 });
+            await this.logJob(jobId, 'info', 'maintenance', 'Entered controlled maintenance mode.');
+            // Step 17: Create and verify recoverable pre-update backup
+            await this.updateJob(jobId, { stage: 'backup', progress: 28 });
+            await this.logJob(jobId, 'info', 'backup', 'Creating verified pre-update backup...');
+            const backup = await this.opts.backupService.createBackup({
+                version: fromVersion,
+                triggerType: 'pre-update',
+                createdBy: actorEmail,
+                simulateFailure: testHooks?.simulateBackupFailure,
+            });
+            backupId = backup.backup_id;
+            await this.updateJob(jobId, { backupId, progress: 42 });
+            await this.logJob(jobId, 'info', 'backup', `Verified backup created: ${backupId} (${backup.size_bytes} bytes).`);
+            // Step 18: Prepare new release in isolated staging directory
+            await this.updateJob(jobId, { stage: 'staging', progress: 55 });
+            const releaseSrc = path.join(staged.extractDir, 'release');
+            if (!fs.existsSync(releaseSrc)) {
+                throw new UpdateError('Package is missing release/ directory.', 'staging');
+            }
+            releaseDestDir = resolveConfinedPath(this.opts.paths.releasesRoot, toVersion);
+            if (fs.existsSync(releaseDestDir)) {
+                // Keep a timestamped copy only if reinstalling same version during test
+                const tempSwap = resolveConfinedPath(this.opts.paths.tempDir, `old_rel_${toVersion}_${Date.now()}`);
+                fs.renameSync(releaseDestDir, tempSwap);
+                removeDirectorySafe(tempSwap, this.opts.paths.tempDir);
+            }
+            fs.mkdirSync(this.opts.paths.releasesRoot, { recursive: true, mode: 0o750 });
+            fs.cpSync(releaseSrc, releaseDestDir, { recursive: true, force: true });
+            await this.logJob(jobId, 'info', 'staging', `Staged release v${toVersion} into isolated releases/${toVersion}/ directory.`);
+            // Step 19: Validate staged release integrity
+            await this.updateJob(jobId, { stage: 'validate-release', progress: 65 });
+            const stagedFiles = fs.readdirSync(releaseDestDir);
+            if (stagedFiles.length === 0) {
+                throw new UpdateError('Staged release directory is empty.', 'validate-release');
+            }
+            // Verify release metadata marker if present
+            const releaseMetaPath = path.join(releaseDestDir, 'release.json');
+            if (fs.existsSync(releaseMetaPath)) {
+                const meta = JSON.parse(fs.readFileSync(releaseMetaPath, 'utf8'));
+                if (meta.version && meta.version !== toVersion) {
+                    throw new UpdateError(`Release metadata version mismatch: expected ${toVersion}, got ${meta.version}.`, 'validate-release');
+                }
+            }
+            await this.logJob(jobId, 'info', 'validate-release', 'Staged release validation passed.');
+            // Step 20: Execute validated declarative migrations
+            await this.updateJob(jobId, { stage: 'migrations', progress: 75 });
+            const migDir = path.join(staged.extractDir, 'migrations');
+            const migrations = loadJsonMigrationsFromDir(migDir);
+            if (migrations.length > 0) {
+                migrationsRan = true;
+                const engine = new MigrationEngine(db, this.opts.paths.updateStateDir);
+                const migRes = await engine.runUp(migrations);
+                await this.logJob(jobId, 'info', 'migrations', `Executed migrations: applied=[${migRes.applied.join(', ') || 'none'}] skipped=[${migRes.skipped.join(', ') || 'none'}]`);
+            }
+            else {
+                await this.logJob(jobId, 'info', 'migrations', 'No database migrations required for this package.');
+            }
+            // Step 21: Activate new release pointer atomically
+            await this.updateJob(jobId, { stage: 'activate', progress: 86 });
+            // Ensure previous release reference exists inside releases/<fromVersion> if running from root
+            const prevReleaseDir = resolveConfinedPath(this.opts.paths.releasesRoot, fromVersion);
+            if (!fs.existsSync(prevReleaseDir)) {
+                fs.mkdirSync(prevReleaseDir, { recursive: true, mode: 0o750 });
+                atomicWriteJson(path.join(prevReleaseDir, 'release.json'), {
+                    product: 'baskethunt-cms',
+                    version: fromVersion,
+                    recordedAt: new Date().toISOString(),
+                    note: 'Baseline version snapshot prior to upgrade',
+                }, 0o640);
+            }
+            this.opts.releaseManager.switchReleaseAtomic(toVersion, actorEmail);
+            activatedPointer = true;
+            await this.logJob(jobId, 'info', 'activate', `Atomically switched current-release.json to v${toVersion}.`);
+            // Step 23: Execute health check verification BEFORE committing
+            await this.updateJob(jobId, { stage: 'health-check', progress: 93 });
+            if (testHooks?.simulateHealthFailure) {
+                throw new UpdateError('Simulated post-activation health check failure.', 'health-check');
+            }
+            const ping = await db.ping();
+            if (!ping.ok) {
+                throw new UpdateError('Database health check failed after activation.', 'health-check');
+            }
+            await this.logJob(jobId, 'info', 'health-check', `Health checks passed (DB latency ${ping.latencyMs}ms).`);
+            // Step 25: Commit new version in config & installations table
+            const completedAt = new Date().toISOString();
+            this.opts.configStore.update({ version: toVersion });
+            await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [toVersion, completedAt]);
+            // Copy applied migration JSONs to shared/migrations for audit history
+            if (fs.existsSync(migDir)) {
+                fs.cpSync(migDir, this.opts.paths.migrationsDir, { recursive: true, force: true });
+            }
+            // Record update history
+            await db.query(`INSERT INTO ${db.table('update_history')}
+          (job_id, action, from_version, to_version, status, backup_id, summary, release_notes, performed_by, started_at, completed_at)
+         VALUES (?, 'upgrade', ?, ?, 'completed', ?, ?, ?, ?, ?, ?)`, [
+                jobId,
+                fromVersion,
+                toVersion,
+                backupId,
+                `Upgraded BasketHunt Enterprise CMS from v${fromVersion} to v${toVersion}`,
+                staged.releaseNotes,
+                actorEmail,
+                startedAt,
+                completedAt,
+            ]);
+            await this.updateJob(jobId, {
+                status: 'completed',
+                stage: 'completed',
+                progress: 100,
+                completedAt,
+            });
+            await this.logJob(jobId, 'info', 'completed', `Upgrade to v${toVersion} committed successfully.`);
+            await this.opts.audit.log({
+                eventType: 'update.completed',
+                actorEmail,
+                summary: `Upgraded CMS from v${fromVersion} to v${toVersion}`,
+                metadata: { jobId, backupId, fromVersion, toVersion },
+            });
+            // Prune old backups per retention policy
+            const retention = this.opts.configStore.get()?.backupRetentionCount ?? 5;
+            await this.opts.backupService.pruneOldBackups(retention);
+            // Step 26 & 28: Exit maintenance & clean temp staged package
+            this.opts.maintenance.disable();
+            this.clearStagedPackage(staged.stagedId);
+            // Step 22: Trigger graceful reload if requested & supervisor manages reloads
+            if (staged.manifest.requiresRestart && !this.opts.skipAutoReload) {
+                this.opts.releaseManager.requestApplicationReload(`Upgraded to v${toVersion}`);
+            }
+        }
+        catch (err) {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            await this.logJob(jobId, 'error', 'failure', errorMessage);
+            // Automatic recovery: restore previous release pointer and DB backup if mutated
+            if (activatedPointer) {
+                if (previousPointer) {
+                    atomicWriteJson(this.opts.paths.pointerFile, previousPointer, 0o640);
+                }
+                else {
+                    this.opts.releaseManager.switchReleaseAtomic(fromVersion, actorEmail, errorMessage);
+                }
+                await this.logJob(jobId, 'warn', 'auto-rollback', `Restored active release pointer to v${fromVersion}.`);
+            }
+            if (migrationsRan && backupId) {
+                try {
+                    await this.opts.backupService.restoreBackup(backupId, { preserveSessions: true });
+                    await this.logJob(jobId, 'warn', 'auto-rollback', `Restored database state from verified backup ${backupId}.`);
+                }
+                catch (restoreErr) {
+                    await this.logJob(jobId, 'error', 'auto-rollback', `Database restore failed: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+                }
+            }
+            const completedAt = new Date().toISOString();
+            try {
+                await db.query(`INSERT INTO ${db.table('update_history')}
+            (job_id, action, from_version, to_version, status, backup_id, summary, release_notes, performed_by, started_at, completed_at)
+           VALUES (?, 'upgrade', ?, ?, 'failed', ?, ?, ?, ?, ?, ?)`, [
+                    jobId,
+                    fromVersion,
+                    toVersion,
+                    backupId,
+                    `Failed upgrading to v${toVersion}: ${errorMessage}`.slice(0, 500),
+                    staged.releaseNotes,
+                    actorEmail,
+                    startedAt,
+                    completedAt,
+                ]);
+                await this.updateJob(jobId, {
+                    status: 'failed',
+                    stage: 'rolled-back',
+                    progress: 100,
+                    errorMessage,
+                    completedAt,
+                });
+            }
+            catch {
+                // Ignore secondary logging error
+            }
+            await this.opts.audit.log({
+                eventType: 'update.failed',
+                actorEmail,
+                summary: `Upgrade to v${toVersion} failed and rolled back`,
+                metadata: { jobId, backupId, error: errorMessage },
+            });
+            this.opts.maintenance.disable();
+        }
+    }
+    /**
+     * Controlled rollback to a verified backup (restores DB, config, and release pointer).
+     */
+    async rollbackToBackup(backupId, actorEmail) {
+        const backup = await this.opts.backupService.getBackupById(backupId);
+        if (!backup) {
+            throw new UpdateError(`Backup "${backupId}" not found.`, 'rollback', 404);
+        }
+        const fromVersion = this.opts.configStore.getCurrentVersion();
+        const targetVersion = backup.version;
+        const jobId = `rbk_${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
+        const startedAt = new Date().toISOString();
+        this.acquireUpdateLock(jobId);
+        this.opts.maintenance.enable(`Rolling back BasketHunt CMS to v${targetVersion}`, jobId);
+        try {
+            const db = this.opts.getDb();
+            await db.query(`INSERT INTO ${db.table('update_jobs')}
+          (job_id, package_file, from_version, to_version, action, status, stage, progress, backup_id, error_message, started_by, started_at, completed_at)
+         VALUES (?, ?, ?, ?, 'rollback', 'running', 'restoring-backup', 30, ?, NULL, ?, ?, NULL)`, [jobId, backup.file_path, fromVersion, targetVersion, backupId, actorEmail, startedAt]);
+            // Restore database & config snapshot (keep current session alive)
+            const restored = await this.opts.backupService.restoreBackup(backupId, {
+                restoreConfig: true,
+                preserveSessions: true,
+            });
+            // Reload stored config cache
+            this.opts.configStore.load();
+            this.opts.configStore.update({ version: targetVersion });
+            // Atomically switch release pointer back
+            this.opts.releaseManager.switchReleaseAtomic(targetVersion, actorEmail, `Manual rollback from v${fromVersion} using backup ${backupId}`);
+            // Health verification
+            const ping = await db.ping();
+            if (!ping.ok) {
+                throw new UpdateError('Database health check failed after rollback.', 'rollback-health');
+            }
+            const completedAt = new Date().toISOString();
+            await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [targetVersion, completedAt]);
+            // Record rollback job & history (insert fresh since DB was restored to pre-update state)
+            await db.query(`INSERT INTO ${db.table('update_history')}
+          (job_id, action, from_version, to_version, status, backup_id, summary, release_notes, performed_by, started_at, completed_at)
+         VALUES (?, 'rollback', ?, ?, 'completed', ?, ?, NULL, ?, ?, ?)`, [
+                jobId,
+                fromVersion,
+                targetVersion,
+                backupId,
+                `Rolled back BasketHunt Enterprise CMS from v${fromVersion} to v${targetVersion}`,
+                actorEmail,
+                startedAt,
+                completedAt,
+            ]);
+            await this.opts.audit.log({
+                eventType: 'update.rollback',
+                actorEmail,
+                summary: `Rolled back CMS from v${fromVersion} to v${targetVersion}`,
+                metadata: { jobId, backupId, restoredTables: restored.restoredTables.length },
+            });
+            this.opts.maintenance.disable();
+            if (!this.opts.skipAutoReload) {
+                this.opts.releaseManager.requestApplicationReload(`Rolled back to v${targetVersion}`);
+            }
+            return { jobId, restoredVersion: targetVersion, restoredTables: restored.restoredTables };
+        }
+        catch (err) {
+            this.opts.maintenance.disable();
+            throw err;
+        }
+        finally {
+            this.releaseUpdateLock();
+        }
+    }
+}

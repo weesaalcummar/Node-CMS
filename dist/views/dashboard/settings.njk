@@ -1,0 +1,140 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}System Settings &amp; Governance Logs{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Essential Settings</h1>
+    <p class="bh-page-subtitle">Configure site identity, locale, logging level, and backup retention.</p>
+  </div>
+</div>
+
+{% if notice %}
+<div class="bh-alert bh-alert-ok" role="status">
+  {{ icon('check-circle') }}
+  <span>{{ notice }}</span>
+</div>
+{% endif %}
+
+{% if error %}
+<div class="bh-alert bh-alert-error" role="alert">
+  {{ icon('x-circle') }}
+  <span>{{ error }}</span>
+</div>
+{% endif %}
+
+<section class="bh-panel">
+  <div class="bh-panel-header">
+    <h2 class="bh-panel-title">System Configuration</h2>
+  </div>
+  <div class="bh-panel-body">
+    <form method="post" action="/settings">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <div class="bh-form-grid">
+        <div class="bh-field">
+          <label class="bh-label" for="site_name">Website Name</label>
+          <input class="bh-input" id="site_name" name="site_name" type="text" value="{{ config.siteName }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="site_url">Website URL</label>
+          <input class="bh-input" id="site_url" name="site_url" type="url" value="{{ config.siteUrl }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="timezone">Default Timezone</label>
+          <select class="bh-select" id="timezone" name="timezone">
+            {% for tz in timezones %}
+            <option value="{{ tz }}" {% if config.timezone == tz %}selected{% endif %}>{{ tz }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="language">Default Language</label>
+          <select class="bh-select" id="language" name="language">
+            {% for lang in languages %}
+            <option value="{{ lang.code }}" {% if config.language == lang.code %}selected{% endif %}>{{ lang.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="log_level">Log Level</label>
+          <select class="bh-select" id="log_level" name="log_level">
+            {% for lvl in ['debug', 'info', 'warn', 'error'] %}
+            <option value="{{ lvl }}" {% if config.logLevel == lvl %}selected{% endif %}>{{ lvl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="backup_retention_count">Backup Retention Count</label>
+          <input class="bh-input tabular" id="backup_retention_count" name="backup_retention_count" type="number" min="2" max="50" value="{{ config.backupRetentionCount or 5 }}" required />
+          <span class="bh-hint">Number of verified backups kept before automatic pruning.</span>
+        </div>
+      </div>
+
+      <div class="bh-actions-row" style="justify-content:flex-end; margin-top:20px;">
+        <button type="submit" class="bh-btn bh-btn-primary">
+          {{ icon('check') }}
+          <span>Save Settings</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<div class="bh-grid-2" id="logs" style="margin-top:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">System Logs (Redacted)</h2>
+      <span class="bh-panel-meta">Latest 40 entries</span>
+    </div>
+    <div class="bh-panel-body">
+      {% if recentLogs and recentLogs.length > 0 %}
+      <div class="bh-log-box">
+        {% for entry in recentLogs %}
+        <div class="bh-log-line">
+          <span class="bh-log-ts">{{ entry.ts | datefmt(timezone) }}</span>
+          <span class="bh-log-{{ entry.level }}">[{{ entry.level }}]</span>
+          <span>{{ entry.scope }}: {{ entry.message }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="bh-empty">No system logs available yet.</div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Audit Trail</h2>
+      <span class="bh-panel-meta">Latest 25 events</span>
+    </div>
+    {% if auditLogs and auditLogs.length > 0 %}
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Actor</th>
+            <th class="num">Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ev in auditLogs %}
+          <tr>
+            <td>
+              <div style="font-weight:500;">{{ ev.summary }}</div>
+              <div class="mono" style="font-size:11.5px; color:var(--text-muted);">{{ ev.event_type }}</div>
+            </td>
+            <td style="color:var(--text-secondary);">{{ ev.actor_email or 'system' }}</td>
+            <td class="num" style="color:var(--text-muted);">{{ ev.created_at | datefmt(timezone) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="bh-empty">No audit events recorded yet.</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

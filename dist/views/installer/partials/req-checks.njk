@@ -1,0 +1,20 @@
+{% from "components/icons.njk" import icon %}
+<div class="bh-inst-checks">
+  {% for check in checks %}
+  <div class="bh-inst-check-row">
+    <div class="bh-inst-check-main">
+      <div class="bh-inst-check-label">{{ check.label }}</div>
+      <div class="bh-inst-check-detail">{{ check.detail }}</div>
+    </div>
+    <div class="bh-inst-check-status">
+      {% if check.status == 'pass' %}
+      <span class="bh-state bh-state-ok">{{ icon('check-circle') }} Ready</span>
+      {% elif check.status == 'warn' %}
+      <span class="bh-state bh-state-warn">{{ icon('warn') }} Notice</span>
+      {% else %}
+      <span class="bh-state bh-state-err">{{ icon('x-circle') }} Required</span>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>

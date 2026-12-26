@@ -1,0 +1,10 @@
+{
+  "product": "baskethunt-cms",
+  "version": "1.0.0",
+  "commitSha": "3791c9bbb9e95bf45d365b66df24263894fc702b",
+  "buildTimestampUtc": "2026-12-26T22:00:16.228Z",
+  "nodeVersionRequired": ">=20.0.0",
+  "entryPoint": "app.cjs",
+  "pm2Config": "ecosystem.config.cjs",
+  "migrationCli": "dist/src/database/migrate-cli.js"
+}

@@ -1,0 +1,159 @@
+import crypto from 'node:crypto';
+import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, SESSION_TTL_MS } from '../core/constants.js';
+const PREAUTH_CSRF_TTL_MS = 1000 * 60 * 60 * 4;
+export function isRequestSecure(req) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+    if (proto.includes('https'))
+        return true;
+    if (process.env.COOKIE_SECURE === 'true')
+        return true;
+    if (process.env.COOKIE_SECURE === 'false')
+        return false;
+    return process.env.NODE_ENV === 'production' && req.protocol === 'https';
+}
+export function resolveCookieOptions(req, maxAgeSeconds, httpOnly = true) {
+    const secure = isRequestSecure(req);
+    const envSameSite = String(process.env.COOKIE_SAMESITE || '').toLowerCase();
+    const isIframe = String(req.headers['sec-fetch-dest'] || '').toLowerCase() === 'iframe';
+    const isCrossSite = String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site';
+    let sameSite = 'lax';
+    if (envSameSite === 'strict')
+        sameSite = 'strict';
+    else if (secure && (envSameSite === 'none' || isIframe || isCrossSite))
+        sameSite = 'none';
+    return {
+        path: '/',
+        httpOnly,
+        secure: sameSite === 'none' ? true : secure,
+        sameSite,
+        maxAge: maxAgeSeconds,
+        ...(sameSite === 'none' ? { partitioned: true } : {}),
+    };
+}
+export function setSessionCookie(req, reply, rawToken) {
+    const opts = resolveCookieOptions(req, Math.floor(SESSION_TTL_MS / 1000), true);
+    reply.setCookie(SESSION_COOKIE_NAME, rawToken, opts);
+}
+export function clearSessionCookie(req, reply) {
+    const opts = resolveCookieOptions(req, 0, true);
+    reply.clearCookie(SESSION_COOKIE_NAME, { ...opts, maxAge: 0 });
+}
+function signPreAuthToken(secret, ts, nonce) {
+    return crypto
+        .createHmac('sha256', secret)
+        .update(`bh-csrf-v1:${ts}:${nonce}`)
+        .digest('hex');
+}
+export function generateSignedCsrfToken(secret) {
+    const ts = Date.now();
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const sig = signPreAuthToken(secret, ts, nonce);
+    return `${ts}.${nonce}.${sig}`;
+}
+export function verifySignedCsrfToken(token, secret) {
+    if (!token)
+        return false;
+    const parts = token.split('.');
+    if (parts.length !== 3)
+        return false;
+    const [tsRaw, nonce, sig] = parts;
+    if (!tsRaw || !nonce || !sig)
+        return false;
+    if (!/^\d{10,16}$/.test(tsRaw) || !/^[a-f0-9]{32}$/.test(nonce) || !/^[a-f0-9]{64}$/.test(sig)) {
+        return false;
+    }
+    const ts = Number(tsRaw);
+    const age = Date.now() - ts;
+    if (!Number.isFinite(ts) || age < -60_000 || age > PREAUTH_CSRF_TTL_MS) {
+        return false;
+    }
+    const expected = signPreAuthToken(secret, ts, nonce);
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(sig, 'utf8');
+    if (a.length !== b.length)
+        return false;
+    return crypto.timingSafeEqual(a, b);
+}
+export function ensurePreAuthCsrfCookie(req, reply, secret) {
+    const existing = req.cookies?.[CSRF_COOKIE_NAME];
+    if (existing && (/^[a-f0-9]{64}$/.test(existing) || (secret && verifySignedCsrfToken(existing, secret)))) {
+        return existing;
+    }
+    const token = secret ? generateSignedCsrfToken(secret) : crypto.randomBytes(32).toString('hex');
+    const opts = resolveCookieOptions(req, Math.floor(PREAUTH_CSRF_TTL_MS / 1000), true);
+    reply.setCookie(CSRF_COOKIE_NAME, token, opts);
+    return token;
+}
+export function verifyCsrfToken(expected, provided) {
+    if (!expected || !provided)
+        return false;
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length === 0 || a.length !== b.length)
+        return false;
+    return crypto.timingSafeEqual(a, b);
+}
+export function verifyPreAuthCsrf(req, expectedCookie, provided, secret) {
+    if (!provided)
+        return false;
+    if (!isSameOriginRequest(req))
+        return false;
+    if (expectedCookie && verifyCsrfToken(expectedCookie, provided))
+        return true;
+    // Resilient fallback when a privacy shield or iframe-to-tab transition drops the pre-auth cookie
+    return verifySignedCsrfToken(provided, secret);
+}
+export function extractCsrfFromRequest(req) {
+    const header = req.headers['x-csrf-token'];
+    if (typeof header === 'string' && header.trim())
+        return header.trim();
+    const body = req.body;
+    if (body && typeof body._csrf === 'string' && body._csrf.trim())
+        return body._csrf.trim();
+    const query = req.query;
+    if (query && typeof query._csrf === 'string' && query._csrf.trim())
+        return query._csrf.trim();
+    return undefined;
+}
+export function getClientIp(req) {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+        return forwarded.split(',')[0]?.trim() || req.ip || 'unknown';
+    }
+    return req.ip || 'unknown';
+}
+function normalizeHost(raw) {
+    return raw.trim().toLowerCase().replace(/:(80|443)$/, '');
+}
+export function isSameOriginRequest(req) {
+    const origin = req.headers.origin;
+    if (!origin || typeof origin !== 'string' || origin === 'null')
+        return true;
+    let originHost;
+    try {
+        originHost = normalizeHost(new URL(origin).host);
+    }
+    catch {
+        return false;
+    }
+    const allowedHosts = new Set();
+    const xfh = String(req.headers['x-forwarded-host'] || '');
+    for (const part of xfh.split(',')) {
+        if (part.trim())
+            allowedHosts.add(normalizeHost(part));
+    }
+    if (req.headers.host) {
+        allowedHosts.add(normalizeHost(String(req.headers.host)));
+    }
+    if (process.env.APP_URL) {
+        try {
+            allowedHosts.add(normalizeHost(new URL(process.env.APP_URL).host));
+        }
+        catch {
+            // Ignore malformed APP_URL
+        }
+    }
+    if (allowedHosts.size === 0)
+        return true;
+    return allowedHosts.has(originHost);
+}

@@ -1,0 +1,15 @@
+{% extends "layouts/base.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block body %}
+<main class="bh-auth-page">
+  <div class="bh-auth-card" style="text-align:center;">
+    <div style="color:var(--accent); margin-bottom:12px;">{{ icon('refresh') }}</div>
+    <h1 class="bh-page-title" style="margin-bottom:10px;">Scheduled Update in Progress</h1>
+    <p style="color:var(--text-secondary); margin:0 0 14px;">{{ reason }}</p>
+    {% if startedAt %}
+    <p class="bh-hint mono">Started {{ startedAt | datefmt }}</p>
+    {% endif %}
+    <p class="bh-hint" style="margin-top:16px;">This page will become available automatically once health checks finish.</p>
+  </div>
+</main>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% from "components/icons.njk" import icon %}
+<div class="bh-alert bh-alert-error" role="alert">
+  {{ icon('x-circle') }}
+  <div>
+    <strong>Package rejected</strong><br />
+    {{ error }}
+  </div>
+</div>

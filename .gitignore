@@ -1,0 +1,10 @@
+node_modules/
+private/
+shared/
+releases/
+log/
+*.log
+*.sqlite*
+.env*
+!.env.example
+.DS_Store

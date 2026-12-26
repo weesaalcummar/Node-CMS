@@ -1,0 +1,195 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Roles, RBAC &amp; Security{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Security &amp; RBAC</h1>
+    <p class="bh-page-subtitle">Platform roles, custom RBAC role policies, account role assignments, active sessions, and recovery safeguards.</p>
+  </div>
+  <a href="/modules/ip-security" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('lock') }}<span>IP Security Policies →</span></a>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok" role="status">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error" role="alert">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="bh-protection-banner">
+  {{ icon('shield-check') }}
+  <div><strong>Server-Side Enforcement &amp; Emergency Recovery:</strong> Authorization checks execute server-side on every page, API call, file download, and background job. An independently protected Super Admin local recovery path remains preserved until Central Identity is verified.</div>
+</div>
+
+<div class="bh-grid-2" style="margin-bottom:20px;">
+  <section class="bh-panel" x-data="{ editingSlug: '' }">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">RBAC Roles &amp; Permissions</h2>
+      <span class="bh-panel-meta tabular">{{ roles.length }} roles</span>
+    </div>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Role</th><th>Scope</th><th>Granted Permissions</th><th class="num">Manage</th></tr></thead><tbody>
+      {% for r in roles %}
+      {% set grantedList = rolePermissionsMap[r.slug] or [] %}
+      <tr>
+        <td>
+          <strong>{{ r.name }}</strong>
+          <div class="bh-hint mono">{{ r.slug }}{% if r.is_system %} · system{% else %} · custom{% endif %}</div>
+          {% if r.description %}<div class="bh-hint" style="margin-top:2px;">{{ r.description }}</div>{% endif %}
+        </td>
+        <td><span class="bh-chip-subtle">{{ r.scope }}</span></td>
+        <td class="tabular"><span class="bh-pill bh-pill-blue">{{ grantedList.length }} perm(s)</span></td>
+        <td class="num">
+          <div class="bh-actions-row" style="justify-content:flex-end;">
+            <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="editingSlug = (editingSlug === '{{ r.slug }}' ? '' : '{{ r.slug }}')">Edit Permissions</button>
+            {% if not r.is_system %}
+            <form method="post" action="/security/roles/{{ r.slug }}/delete" style="margin:0;" onsubmit="return confirm('Delete custom role {{ r.name }}? Existing members will move to viewer.');">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      <tr x-show="editingSlug === '{{ r.slug }}'" x-cloak>
+        <td colspan="4" class="bh-perm-edit-cell">
+          <form method="post" action="/security/roles/{{ r.slug }}/permissions">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <div style="font-weight:600; font-size:12.5px; margin-bottom:10px;">
+              Permissions for <strong>{{ r.name }}</strong> (<span class="mono">{{ r.slug }}</span>, scope: {{ r.scope }})
+            </div>
+            <div class="bh-perm-grid">
+              {% for p in permissions %}
+              {% set disabledGlobal = (r.scope == 'tenant' and (p.scope == 'global' or p.code.startsWith('platform:'))) %}
+              <label class="bh-perm-check-item {% if disabledGlobal %}is-disabled{% endif %}">
+                <input type="checkbox" name="permissions" value="{{ p.code }}" {% if p.code in grantedList %}checked{% endif %} {% if disabledGlobal %}disabled{% endif %} />
+                <span>
+                  <span class="mono" style="display:block; font-weight:600;">{{ p.code }}</span>
+                  <span class="bh-hint">{{ p.label }}</span>
+                </span>
+              </label>
+              {% endfor %}
+            </div>
+            <div class="bh-actions-row">
+              <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Save Role Permissions</span></button>
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="editingSlug = ''">Cancel</button>
+            </div>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Create Custom Role</h2>
+      <span class="bh-chip-subtle">Granular RBAC</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/security/roles/create" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="role_name">Role Name</label>
+          <input id="role_name" name="name" class="bh-input" placeholder="Content Auditor" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="role_scope">Scope</label>
+          <select id="role_scope" name="scope" class="bh-select">
+            <option value="tenant" selected>Tenant-Scoped Role</option>
+            <option value="global">Global Platform Role (Super Admin only)</option>
+          </select>
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="role_desc">Description</label>
+          <input id="role_desc" name="description" class="bh-input" placeholder="Permitted role responsibilities" />
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Initial Permissions</label>
+          <div class="bh-perm-grid bh-perm-grid-compact">
+            {% for p in permissions %}
+            <label class="bh-perm-compact-item">
+              <input type="checkbox" name="permissions" value="{{ p.code }}" {% if p.code == 'tenant:app:read' %}checked{% endif %} />
+              <span class="mono">{{ p.code }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <div class="bh-hint">Tenant-scoped roles cannot receive <span class="mono">platform:*</span> or global permissions.</div>
+        </div>
+        <div class="bh-field-full">
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Create Custom Role</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
+
+<div class="bh-grid-2" style="margin-bottom:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Administrators &amp; Users</h2><span class="bh-panel-meta tabular">{{ users.length }} accounts</span></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/security/users/assign" class="bh-form-grid" style="margin-bottom:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="assign_user">Account</label>
+          <select id="assign_user" name="user_id" class="bh-select" required>
+            {% for u in users %}
+            <option value="{{ u.id }}">{{ u.full_name }} ({{ u.email }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="assign_role">Role</label>
+          <select id="assign_role" name="role_slug" class="bh-select" required>
+            {% for r in roles %}
+            <option value="{{ r.slug }}">{{ r.name }} ({{ r.slug }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="assign_tenant">Organization Membership (optional)</label>
+          <select id="assign_tenant" name="tenant_id" class="bh-select">
+            <option value="">Primary Role Only (keep existing memberships)</option>
+            {% for t in authorizedTenants %}
+            <option value="{{ t.tenant_id }}">{{ t.name }} ({{ t.tenant_id }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field-full">
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Assign Role &amp; Membership</span></button>
+        </div>
+      </form>
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>
+        {% for u in users %}
+        <tr>
+          <td style="font-weight:600;">{{ u.full_name }}</td>
+          <td class="mono">{{ u.email }}</td>
+          <td><span class="bh-chip-subtle">{{ u.role }}</span></td>
+          <td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Active Sessions</h2><span class="bh-panel-meta tabular">{{ activeSessions.length }} active</span></div>
+    {% if activeSessions and activeSessions.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>User</th><th>IP Address</th><th class="num">Last Seen</th></tr></thead><tbody>
+      {% for s in activeSessions %}
+      <tr>
+        <td><div style="font-weight:600;">{{ s.full_name }}</div><div class="bh-hint mono">{{ s.email }}</div></td>
+        <td class="mono">{{ s.ip_address or '—' }}</td>
+        <td class="num mono">{{ s.last_seen_at | datefmt(timezone) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No active sessions found.</div>{% endif %}
+  </section>
+</div>
+
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Permission Registry (Core &amp; Plugin Declared)</h2><span class="bh-panel-meta tabular">{{ permissions.length }} permissions</span></div>
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Code</th><th>Label</th><th>Resource</th><th>Scope</th></tr></thead><tbody>
+    {% for p in permissions %}
+    <tr><td class="mono">{{ p.code }}</td><td>{{ p.label }}</td><td><span class="bh-chip-subtle">{{ p.resource }}</span></td><td class="mono">{{ p.scope }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

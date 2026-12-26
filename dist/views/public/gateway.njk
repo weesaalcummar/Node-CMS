@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ title }}</title>
+    {% if page and page.meta_description %}
+    <meta name="description" content="{{ page.meta_description }}" />
+    {% else %}
+    <meta name="description" content="Public resources published by {{ appSlug }} on {{ productName }}." />
+    {% endif %}
+    {% if page and page.canonical_url %}
+    <link rel="canonical" href="{{ page.canonical_url }}" />
+    {% endif %}
+    {% if page %}
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": {{ page.title | dump | replace('<', '\\u003c') | safe }},
+        "description": {{ (page.meta_description or '') | dump | replace('<', '\\u003c') | safe }}
+      }
+    </script>
+    {% endif %}
+    <link rel="icon" type="image/svg+xml" href="/assets/images/logo-mark.svg" />
+    <link rel="stylesheet" href="/assets/css/baskethunt.css" />
+  </head>
+  <body style="background:#f4f6f9; color:#111318;">
+    <header style="background:#111318; color:#fff; padding:14px 24px; display:flex; align-items:center; justify-content:space-between;">
+      <a href="/public/{{ appSlug }}" style="display:flex; align-items:center; gap:10px; color:#fff; text-decoration:none; font-weight:700;">
+        <img src="/assets/images/logo-mark.svg" alt="BasketHunt" width="26" height="26" />
+        <span>{{ productName }}</span>
+      </a>
+      <nav style="display:flex; gap:16px; font-size:13px;">
+        <a href="/public/{{ appSlug }}" style="color:#d1d5db; text-decoration:none;">Public Directory</a>
+        <a href="/sitemap.xml" style="color:#d1d5db; text-decoration:none;">Sitemap</a>
+        <a href="/login" style="color:#ff8f3f; text-decoration:none; font-weight:600;">Admin Sign In</a>
+      </nav>
+    </header>
+
+    <main style="max-width:920px; margin:36px auto; padding:0 20px;">
+      {% if page %}
+      <article class="bh-panel">
+        <div class="bh-panel-header">
+          <div>
+            <div class="bh-hint" style="margin-bottom:4px;"><a href="/public/{{ appSlug }}" class="bh-link-orange">← Back to {{ appSlug }}</a></div>
+            <h1 class="bh-page-title" style="font-size:24px;">{{ page.title }}</h1>
+          </div>
+          <span class="bh-pill bh-pill-ok">Public Resource</span>
+        </div>
+        <div class="bh-panel-body" style="font-size:14.5px; line-height:1.75; color:#374151;">
+          {% if page.meta_description %}<p style="font-weight:500; color:#111318; margin-top:0;">{{ page.meta_description }}</p>{% endif %}
+          <p style="margin-bottom:0;">{{ page.body_text }}</p>
+        </div>
+      </article>
+      {% else %}
+      <section class="bh-panel">
+        <div class="bh-panel-header">
+          <div>
+            <h1 class="bh-page-title">Public Content · {{ appSlug }}</h1>
+            <p class="bh-page-subtitle">Only explicitly declared public, indexable resources are exposed by this gateway. Private CMS and admin records remain strictly inaccessible.</p>
+          </div>
+        </div>
+        {% if pages and pages.length %}
+        <div class="bh-panel-body bh-grid-2">
+          {% for item in pages %}
+          <a href="/public/{{ item.app_slug }}/{{ item.slug }}" class="bh-module-card" style="text-decoration:none; color:inherit;">
+            <div class="bh-module-card-top"><strong>{{ item.title }}</strong><span class="bh-pill bh-pill-ok">Public</span></div>
+            <p class="bh-hint" style="margin:0;">{{ item.meta_description or 'Published resource' }}</p>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="bh-empty">No public content declarations published for this application.</div>
+        {% endif %}
+      </section>
+      {% endif %}
+    </main>
+
+    <footer style="max-width:920px; margin:24px auto 40px; padding:0 20px; font-size:12px; color:#6b7280; display:flex; justify-content:space-between;">
+      <span>{{ productName }} · Governed Public SEO Gateway</span>
+      <span><a href="/robots.txt" style="color:#6b7280;">robots.txt</a> · <a href="/sitemap.xml" style="color:#6b7280;">sitemap.xml</a></span>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,494 @@
+{% extends "layouts/installer.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block content %}
+<div class="bh-inst-card"
+     x-data="installerWizard({{ 'true' if hasFailures else 'false' }}, {{ 'true' if allowSqlitePreview else 'false' }})"
+     data-suggested-url="{{ suggestedUrl }}">
+
+  <!-- 8-step progress indicator -->
+  <nav class="bh-inst-stepper" aria-label="Installation progress" style="flex-wrap:wrap; gap:6px;">
+    <template x-for="(label, idx) in stepLabels" :key="idx">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <div class="bh-inst-step" :class="{ active: step === (idx + 1), done: step > (idx + 1) }">
+          <span class="bh-inst-step-num" x-text="step > (idx + 1) ? '✓' : (idx + 1)"></span>
+          <span class="bh-inst-step-label" x-text="label"></span>
+        </div>
+        <div x-show="idx < stepLabels.length - 1" class="bh-inst-step-line" :class="{ done: step > (idx + 1) }" style="min-width:14px;"></div>
+      </div>
+    </template>
+  </nav>
+
+  <div class="bh-inst-body">
+    <div x-show="stepError" x-cloak class="bh-alert bh-alert-error" role="alert" style="margin-bottom:16px;">
+      {{ icon('x-circle') }}
+      <span x-text="stepError"></span>
+    </div>
+
+    <!-- STEP 1: System Requirements -->
+    <section x-show="step === 1">
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 1 — System Requirements</h1>
+          <p class="bh-inst-subtitle">Confirm your environment is ready before configuring the database.</p>
+        </div>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                hx-get="/install/checks"
+                hx-target="#req-checks-container"
+                hx-swap="innerHTML">
+          {{ icon('refresh') }}
+          <span>Re-check</span>
+        </button>
+      </div>
+
+      <div id="req-checks-container">
+        {% include "installer/partials/req-checks.njk" %}
+      </div>
+
+      <div class="bh-inst-footer-row" style="justify-content:flex-end;">
+        <button type="button" class="bh-btn bh-btn-primary" :disabled="hasFailures" @click="goStep(2)">
+          <span>Next</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 2: Database Configuration -->
+    <section x-show="step === 2" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 2 — Database Configuration</h1>
+          {% if allowSqlitePreview %}
+          <p class="bh-inst-subtitle">Choose the built-in preview database for local testing, or enter your MariaDB / MySQL server details.</p>
+          {% else %}
+          <p class="bh-inst-subtitle">Enter your MariaDB or MySQL connection details. Existing tables will never be overwritten automatically.</p>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if allowSqlitePreview %}
+      <div class="bh-db-mode-grid" role="radiogroup" aria-label="Database mode">
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: dbDriver === 'sqlite' }"
+                :aria-checked="dbDriver === 'sqlite'"
+                role="radio"
+                @click="dbDriver = 'sqlite'">
+          <span class="bh-db-mode-title">Local Preview Database</span>
+          <span class="bh-db-mode-desc">Zero-config embedded storage for testing the installer, dashboard, and Update Center right here.</span>
+        </button>
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: dbDriver === 'mariadb' }"
+                :aria-checked="dbDriver === 'mariadb'"
+                role="radio"
+                @click="dbDriver = 'mariadb'">
+          <span class="bh-db-mode-title">MariaDB / MySQL</span>
+          <span class="bh-db-mode-desc">Connect to an external or hosted MariaDB 10.6+ / MySQL 8.0+ server.</span>
+        </button>
+      </div>
+      {% endif %}
+
+      <div x-show="dbDriver === 'mariadb'">
+        <div class="bh-form-grid">
+          <div class="bh-field">
+            <label class="bh-label" for="db_host">Database Host</label>
+            <input class="bh-input" id="db_host" type="text" x-model="dbHost" placeholder="127.0.0.1" autocomplete="off" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="db_port">Database Port</label>
+            <input class="bh-input tabular" id="db_port" type="number" x-model="dbPort" min="1" max="65535" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="db_name">Database Name</label>
+            <input class="bh-input" id="db_name" type="text" x-model="dbName" placeholder="baskethunt_cms" autocomplete="off" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="db_prefix">Table Prefix</label>
+            <input class="bh-input mono" id="db_prefix" type="text" x-model="dbPrefix" maxlength="16" placeholder="bh_" autocomplete="off" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="db_user">Database Username</label>
+            <input class="bh-input" id="db_user" type="text" x-model="dbUser" placeholder="baskethunt_user" autocomplete="off" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="db_password">Database Password</label>
+            <input class="bh-input" id="db_password" type="password" x-model="dbPassword" autocomplete="new-password" />
+          </div>
+        </div>
+
+        <details class="bh-inst-advanced">
+          <summary>Advanced connection options</summary>
+          <div style="padding-top:12px;">
+            <label class="bh-checkbox-row">
+              <input type="checkbox" id="db_tls" x-model="dbTls" />
+              <span>Require TLS/SSL encryption for database connections</span>
+            </label>
+          </div>
+        </details>
+      </div>
+
+      {% if allowSqlitePreview %}
+      <div x-show="dbDriver === 'sqlite'" class="bh-db-preview-note">
+        <div class="bh-form-grid">
+          <div class="bh-field">
+            <label class="bh-label" for="db_prefix_sqlite">Table Prefix</label>
+            <input class="bh-input mono" id="db_prefix_sqlite" type="text" x-model="dbPrefix" maxlength="16" placeholder="bh_" autocomplete="off" />
+            <span class="bh-hint">Stored locally in <span class="mono">private/storage/</span> for this preview environment.</span>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <div id="db-test-result" style="margin-top:16px;"></div>
+
+      <div class="bh-inst-footer-row">
+        <div class="bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(1)">Previous</button>
+          <button type="button" class="bh-btn bh-btn-secondary"
+                  hx-post="/install/test-db"
+                  hx-target="#db-test-result"
+                  hx-swap="innerHTML"
+                  hx-indicator="#db-test-spinner"
+                  hx-vals='js:{ _csrf: "{{ csrfToken }}", driver: window.__bhInstallerDriver || "mariadb", host: document.getElementById("db_host")?.value, port: document.getElementById("db_port")?.value, database: document.getElementById("db_name")?.value, user: document.getElementById("db_user")?.value, password: document.getElementById("db_password")?.value, prefix: (window.__bhInstallerDriver === "sqlite" ? document.getElementById("db_prefix_sqlite")?.value : document.getElementById("db_prefix")?.value) || "bh_", tls: document.getElementById("db_tls")?.checked ? "true" : "" }'>
+            {{ icon('database') }}
+            <span>Test Connection</span>
+          </button>
+          <span id="db-test-spinner" class="htmx-indicator bh-hint">Testing...</span>
+        </div>
+        <button type="button" class="bh-btn bh-btn-primary" @click="validateAndNext(2, 3)">Next</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: CMS Configuration -->
+    <section x-show="step === 3" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 3 — CMS Configuration</h1>
+          <p class="bh-inst-subtitle">Configure your site identity, public URL, and regional defaults.</p>
+        </div>
+      </div>
+
+      <div class="bh-form-grid">
+        <div class="bh-field">
+          <label class="bh-label" for="site_name">Website / Platform Name</label>
+          <input class="bh-input" id="site_name" type="text" x-model="siteName" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="site_url">Website URL</label>
+          <input class="bh-input" id="site_url" type="url" x-model="siteUrl" placeholder="https://cms.example.com" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="timezone">Default Timezone</label>
+          <select class="bh-select" id="timezone" x-model="timezone">
+            {% for tz in timezones %}
+            <option value="{{ tz }}">{{ tz }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="language">Default Language</label>
+          <select class="bh-select" id="language" x-model="language">
+            {% for lang in languages %}
+            <option value="{{ lang.code }}">{{ lang.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="bh-inst-footer-row">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(2)">Previous</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="validateAndNext(3, 4)">Next</button>
+      </div>
+    </section>
+
+    <!-- STEP 4: Primary Organization Setup -->
+    <section x-show="step === 4" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 4 — Primary Organization Setup</h1>
+          <p class="bh-inst-subtitle">Configure your primary tenant organization and operating mode.</p>
+        </div>
+      </div>
+
+      <div class="bh-inst-section-label">Operating Mode</div>
+      <div class="bh-db-mode-grid" role="radiogroup" aria-label="Operating mode" style="margin-bottom:18px;">
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: operatingMode === 'single_tenant' }"
+                :aria-checked="operatingMode === 'single_tenant'"
+                role="radio"
+                @click="operatingMode = 'single_tenant'">
+          <span class="bh-db-mode-title">Single-Tenant Mode</span>
+          <span class="bh-db-mode-desc">Creates your primary organization and keeps the dashboard focused on it. You can transition to Multi-Tenant Mode later.</span>
+        </button>
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: operatingMode === 'multi_tenant' }"
+                :aria-checked="operatingMode === 'multi_tenant'"
+                role="radio"
+                @click="operatingMode = 'multi_tenant'">
+          <span class="bh-db-mode-title">Multi-Tenant Mode</span>
+          <span class="bh-db-mode-desc">Creates your primary organization and enables tenant administration so additional organizations can be created after setup.</span>
+        </button>
+      </div>
+
+      <div class="bh-inst-section-label">Required Organization Details</div>
+      <div class="bh-form-grid" style="margin-bottom:16px;">
+        <div class="bh-field">
+          <label class="bh-label" for="org_name">Organization Name</label>
+          <input class="bh-input" id="org_name" type="text" x-model="orgName" @input="onOrgNameInput()" placeholder="Acme Global Corp" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="org_slug">Organization Slug</label>
+          <input class="bh-input mono" id="org_slug" type="text" x-model="orgSlug" @input="orgSlugEdited = true" placeholder="acme-global-corp" required />
+          <span class="bh-hint">Lowercase letters, numbers, and hyphens only.</span>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="org_email">Organization Contact Email</label>
+          <input class="bh-input" id="org_email" type="email" x-model="orgEmail" placeholder="contact@acme.com" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="org_country">Country</label>
+          <input class="bh-input" id="org_country" type="text" x-model="orgCountry" placeholder="United States" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="org_timezone">Organization Timezone</label>
+          <select class="bh-select" id="org_timezone" x-model="orgTimezone">
+            {% for tz in timezones %}
+            <option value="{{ tz }}">{{ tz }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <details class="bh-inst-advanced">
+        <summary>Optional organization details (logo, phone, website, address, currency)</summary>
+        <div class="bh-form-grid" style="padding-top:12px;">
+          <div class="bh-field">
+            <label class="bh-label" for="org_logo_ref">Organization Logo URL</label>
+            <input class="bh-input" id="org_logo_ref" type="text" x-model="orgLogoRef" placeholder="https://..." />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="org_phone">Contact Phone</label>
+            <input class="bh-input" id="org_phone" type="text" x-model="orgPhone" placeholder="+1 555-0100" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="org_website_url">Website URL</label>
+            <input class="bh-input" id="org_website_url" type="url" x-model="orgWebsiteUrl" placeholder="https://acme.com" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="org_currency">Default Currency</label>
+            <input class="bh-input mono" id="org_currency" type="text" x-model="orgCurrency" maxlength="8" placeholder="USD" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="org_language">Default Language</label>
+            <select class="bh-select" id="org_language" x-model="orgLanguage">
+              {% for lang in languages %}
+              <option value="{{ lang.code }}">{{ lang.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="org_address">Address</label>
+            <input class="bh-input" id="org_address" type="text" x-model="orgAddress" placeholder="Street, City, Postal Code" />
+          </div>
+          <div class="bh-field bh-field-full">
+            <label class="bh-label" for="org_description">Organization Description</label>
+            <textarea class="bh-textarea" id="org_description" rows="2" x-model="orgDescription" placeholder="Brief summary of the organization"></textarea>
+          </div>
+        </div>
+      </details>
+
+      <div class="bh-inst-footer-row">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(3)">Previous</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="validateAndNext(4, 5)">Next</button>
+      </div>
+    </section>
+
+    <!-- STEP 5: Super Administrator Account -->
+    <section x-show="step === 5" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 5 — Super Administrator Account</h1>
+          <p class="bh-inst-subtitle">Create the installation owner account with platform Super Administrator privileges.</p>
+        </div>
+      </div>
+
+      <div class="bh-form-grid">
+        <div class="bh-field">
+          <label class="bh-label" for="admin_name">Full Name</label>
+          <input class="bh-input" id="admin_name" type="text" x-model="adminName" placeholder="Jane Doe" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="admin_email">Email Address</label>
+          <input class="bh-input" id="admin_email" type="email" x-model="adminEmail" placeholder="admin@example.com" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="admin_password">Password</label>
+          <input class="bh-input" id="admin_password" type="password" x-model="adminPassword" autocomplete="new-password" required />
+          <span class="bh-hint">10+ characters with uppercase, lowercase, and a digit.</span>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="admin_password_confirm">Confirm Password</label>
+          <input class="bh-input" id="admin_password_confirm" type="password" x-model="adminPasswordConfirm" autocomplete="new-password" required />
+        </div>
+      </div>
+
+      <div class="bh-inst-footer-row">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(4)">Previous</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="validateAndNext(5, 6)">Next</button>
+      </div>
+    </section>
+
+    <!-- STEP 6: Update Security (Optional) -->
+    <section x-show="step === 6" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 6 — Configure Update Security (Optional)</h1>
+          <p class="bh-inst-subtitle">Import a trusted Ed25519 public key to verify signed CMS update packages, or skip and configure it later in the dashboard.</p>
+        </div>
+      </div>
+
+      <label class="bh-checkbox-row" style="margin-bottom:16px;">
+        <input type="checkbox" x-model="updateKeySkip" />
+        <span>Skip for now — configure Update Security later from Super Admin → Platform Settings → Update Security</span>
+      </label>
+
+      <div x-show="!updateKeySkip" class="bh-form-grid">
+        <div class="bh-field">
+          <label class="bh-label" for="inst_key_name">Key Display Name</label>
+          <input class="bh-input" id="inst_key_name" type="text" x-model="updateKeyName" placeholder="Primary Release Key" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="inst_key_file">Upload .pem or .pub File</label>
+          <input class="bh-input" id="inst_key_file" type="file" accept=".pem,.pub,text/plain" @change="loadInstallKeyFile($event)" />
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="inst_public_key">Ed25519 Public Key (PEM or OpenSSH .pub)</label>
+          <textarea class="bh-textarea mono" id="inst_public_key" rows="4" x-model="updatePublicKey" placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"></textarea>
+        </div>
+        <div class="bh-field bh-field-full" x-show="updateKeyValidationError" x-cloak>
+          <div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span x-text="updateKeyValidationError"></span></div>
+        </div>
+        <div class="bh-field bh-field-full" x-show="updateKeyValidated" x-cloak>
+          <div class="bh-alert bh-alert-ok" style="flex-direction:column; align-items:flex-start; gap:6px;">
+            <div><strong>Ed25519 Public Key Validated</strong> · Key ID: <span class="mono" x-text="updateKeyValidated?.keyId"></span></div>
+            <div>SHA-256 Fingerprint: <span class="mono" style="word-break:break-all;" x-text="updateKeyValidated?.fingerprintSha256"></span></div>
+          </div>
+        </div>
+        <div class="bh-field bh-field-full">
+          <div class="bh-actions-row">
+            <button type="button" class="bh-btn bh-btn-secondary" @click="validateInstallKey('{{ csrfToken }}')" :disabled="validatingInstallKey || !updatePublicKey.trim()">
+              {{ icon('shield') }}
+              <span x-text="validatingInstallKey ? 'Validating...' : 'Validate Key'"></span>
+            </button>
+          </div>
+        </div>
+        <div class="bh-field bh-field-full" x-show="updateKeyValidated" x-cloak>
+          <label class="bh-checkbox-row">
+            <input type="checkbox" x-model="updateKeyConfirmed" />
+            <span>I confirm the SHA-256 fingerprint above matches my trusted release public key.</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="bh-inst-footer-row">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(5)">Previous</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="validateAndNext(6, 7)">Next</button>
+      </div>
+    </section>
+
+    <!-- STEP 7: Review and Install -->
+    <section x-show="step === 7" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Step 7 — Review and Install</h1>
+          <p class="bh-inst-subtitle">Verify your configuration before creating the database schema and primary organization.</p>
+        </div>
+      </div>
+
+      <div x-show="installError" class="bh-alert bh-alert-error" role="alert">
+        {{ icon('x-circle') }}
+        <div>
+          <strong>Unable to complete installation</strong><br />
+          <span x-text="installError"></span>
+          <template x-if="installDiagnostic">
+            <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(0,0,0,0.12); font-size:0.85rem; line-height:1.45;">
+              <div>
+                <template x-if="installDiagnostic.failedMigrationId">
+                  <span><strong>Migration:</strong> <span class="mono" x-text="installDiagnostic.failedMigrationId"></span> · </span>
+                </template>
+                <strong>Step:</strong> <span x-text="installDiagnostic.failedOperation"></span> ·
+                <strong>Engine:</strong> <span x-text="installDiagnostic.dbEngine + (installDiagnostic.dbVersion ? ' ' + installDiagnostic.dbVersion : '')"></span>
+              </div>
+              <template x-if="installDiagnostic.remediation">
+                <div style="margin-top:4px;"><strong>Recommended action:</strong> <span x-text="installDiagnostic.remediation"></span></div>
+              </template>
+              <template x-if="existingConflictDetected">
+                <label class="bh-checkbox-row" style="margin-top:10px; font-weight:600;">
+                  <input type="checkbox" x-model="allowExistingOverwrite" />
+                  <span>Authorize re-linking / updating the existing BasketHunt installation on prefix <span class="mono" x-text="dbPrefix || 'bh_'"></span> (preserves existing tenants and data).</span>
+                </label>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div x-show="!installing" class="bh-form-grid" style="margin-bottom:20px; background:var(--surface-subtle, rgba(0,0,0,0.03)); padding:16px; border-radius:8px;">
+        <div>
+          <div class="bh-hint">Database</div>
+          <div><strong x-text="dbDriver === 'sqlite' ? 'SQLite Preview' : ('MariaDB/MySQL: ' + dbHost + ':' + dbPort + '/' + dbName)"></strong> (prefix: <span class="mono" x-text="dbPrefix"></span>)</div>
+        </div>
+        <div>
+          <div class="bh-hint">CMS Site</div>
+          <div><strong x-text="siteName"></strong> · <span class="mono" x-text="siteUrl"></span></div>
+        </div>
+        <div>
+          <div class="bh-hint">Primary Organization</div>
+          <div><strong x-text="orgName"></strong> (<span class="mono" x-text="orgSlug"></span>) · <span x-text="orgEmail"></span></div>
+        </div>
+        <div>
+          <div class="bh-hint">Operating Mode</div>
+          <div x-text="operatingMode === 'multi_tenant' ? 'Multi-Tenant Mode' : 'Single-Tenant Mode'"></div>
+        </div>
+        <div>
+          <div class="bh-hint">Super Administrator</div>
+          <div><strong x-text="adminName"></strong> · <span x-text="adminEmail"></span></div>
+        </div>
+        <div>
+          <div class="bh-hint">Update Security</div>
+          <div x-text="updateKeySkip ? 'Skipped (Configure later in Update Security)' : ('Ed25519 Key: ' + (updateKeyValidated ? updateKeyValidated.keyId : 'Provided'))"></div>
+        </div>
+      </div>
+
+      <div x-show="installing" class="bh-inst-installing" role="status">
+        <div class="bh-progress-track">
+          <div class="bh-progress-bar" style="width: 72%;"></div>
+        </div>
+        <p class="bh-inst-installing-text">Creating database schema, configuring your primary organization, and locking the installer...</p>
+      </div>
+
+      <div class="bh-inst-footer-row" x-show="!installing">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(6)">Previous</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="submitInstall()">
+          <span>Install Now</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 8: Installation Complete -->
+    <section x-show="step === 8" x-cloak class="bh-inst-complete">
+      <div class="bh-inst-success-icon" aria-hidden="true">
+        {{ icon('check-circle') }}
+      </div>
+      <h1 class="bh-inst-title" style="margin-bottom:8px;">Installation Complete</h1>
+      <p class="bh-inst-subtitle" style="max-width:460px; margin:0 auto 24px;">
+        BasketHunt Enterprise CMS is ready to use. Your primary organization (<strong x-text="orgName"></strong>) and Super Administrator account have been configured, and the installer has been disabled automatically.
+      </p>
+      <a href="/login" class="bh-btn bh-btn-primary" style="min-width:160px;">
+        <span>Go to Login</span>
+      </a>
+    </section>
+  </div>
+</div>
+{% endblock %}

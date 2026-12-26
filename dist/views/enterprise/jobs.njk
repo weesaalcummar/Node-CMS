@@ -1,0 +1,89 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Background Jobs &amp; Cache{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Jobs, Queues &amp; Tenant Cache</h1>
+    <p class="bh-page-subtitle">Deferred work queue runner with retries, dead-letter tracking, and tenant-isolated cache keys.</p>
+  </div>
+  <div class="bh-actions-row">
+    <form method="post" action="/operations/jobs/run-batch" style="margin:0;">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('zap') }}<span>Process Next Batch</span></button>
+    </form>
+    <form method="post" action="/operations/cache/purge" style="margin:0;">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Purge Tenant Cache</button>
+    </form>
+  </div>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<section class="bh-panel" style="margin-bottom:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Enqueue Background Job ({{ activeTenant.name }})</h2></div>
+  <div class="bh-panel-body">
+    <form method="post" action="/operations/jobs/enqueue" class="bh-actions-row">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <select name="queue_name" class="bh-select" style="width:160px;">
+        <option value="default">default</option>
+        <option value="notifications">notifications</option>
+        <option value="search">search</option>
+        <option value="analytics">analytics</option>
+        <option value="maintenance">maintenance</option>
+      </select>
+      <select name="job_type" class="bh-select" style="width:220px;">
+        <option value="cache_warmup">cache_warmup</option>
+        <option value="search_reindex">search_reindex</option>
+        <option value="analytics_flush">analytics_flush</option>
+        <option value="communication_dispatch">communication_dispatch</option>
+      </select>
+      <input type="number" name="priority" class="bh-input" style="width:90px;" value="5" min="1" max="10" />
+      <button type="submit" class="bh-btn bh-btn-primary">Enqueue Job</button>
+    </form>
+    <p class="bh-hint" style="margin-top:8px;">Local video transcoding jobs (<span class="mono">video_transcode_local</span>) are strictly blocked by policy and require a verified Central Media Processor.</p>
+  </div>
+</section>
+
+<div class="bh-grid-2">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Job Queue History</h2><span class="bh-panel-meta tabular">{{ jobs.length }} jobs</span></div>
+    {% if jobs and jobs.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Job Type / Queue</th><th>Status</th><th>Attempts</th><th class="num">Action</th></tr></thead><tbody>
+      {% for j in jobs %}
+      <tr>
+        <td><div class="mono" style="font-weight:600;">{{ j.job_type }}</div><div class="bh-hint">{{ j.queue_name }} · {{ j.tenant_id }}</div></td>
+        <td><span class="bh-pill {% if j.status == 'completed' %}bh-pill-ok{% elif j.status == 'failed' or j.status == 'dead_letter' %}bh-pill-err{% else %}bh-pill-blue{% endif %}">{{ j.status }}</span></td>
+        <td class="tabular">{{ j.attempts }} / {{ j.max_attempts }}</td>
+        <td class="num">
+          {% if j.status == 'failed' or j.status == 'dead_letter' %}
+          <form method="post" action="/operations/jobs/{{ j.job_id }}/retry" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Retry</button>
+          </form>
+          {% else %}<span class="bh-hint">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">Queue is empty. Enqueue a job above to inspect processing behavior.</div>{% endif %}
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant-Scoped Cache Entries</h2><span class="bh-panel-meta tabular">{{ cacheEntries.length }} keys</span></div>
+    {% if cacheEntries and cacheEntries.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Cache Key</th><th>Namespace</th><th class="num">Expires</th></tr></thead><tbody>
+      {% for c in cacheEntries %}
+      <tr>
+        <td class="mono">{{ c.cache_key }}</td>
+        <td><span class="bh-chip-subtle">{{ c.namespace }}</span></td>
+        <td class="num mono">{{ c.expires_at | datefmt(timezone) if c.expires_at else '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No cached entries currently active for {{ activeTenant.name }}.</div>{% endif %}
+  </section>
+</div>
+{% endblock %}

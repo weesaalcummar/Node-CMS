@@ -1,0 +1,58 @@
+{% from "components/icons.njk" import icon %}
+{% macro uploadDropzone(name='file', accept='*', prompt='Drag & drop a file here, or click to browse', hint='', submitLabel='Upload File', compact=false, required=true) %}
+<div x-data="bhDropzone()" class="bh-upload-widget">
+  <div
+    class="bh-dropzone {% if compact %}bh-dropzone-compact{% endif %}"
+    :class="{ dragover: dragover, 'has-file': Boolean(fileName) }"
+    role="button"
+    tabindex="0"
+    @dragover.prevent="dragover = true"
+    @dragleave.prevent="dragover = false"
+    @drop.prevent="onDrop($event)"
+    @click="pick()"
+    @keydown.enter.prevent="pick()"
+    @keydown.space.prevent="pick()"
+  >
+    <input
+      x-ref="fileInput"
+      type="file"
+      name="{{ name }}"
+      accept="{{ accept }}"
+      class="sr-only"
+      {% if required %}required{% endif %}
+      @change="onChange($event)"
+    />
+
+    <template x-if="!fileName">
+      <div class="bh-dropzone-empty">
+        <div class="bh-dropzone-icon">{{ icon('cloud-upload') }}</div>
+        <div class="bh-dropzone-title">{{ prompt }}</div>
+        {% if hint %}<div class="bh-hint">{{ hint }}</div>{% endif %}
+      </div>
+    </template>
+
+    <template x-if="fileName">
+      <div class="bh-dropzone-selected" @click.stop>
+        <template x-if="previewUrl">
+          <img :src="previewUrl" alt="Selected file preview" class="bh-dropzone-thumb" />
+        </template>
+        <div class="bh-dropzone-filemeta">
+          <div class="bh-dropzone-filename mono" x-text="fileName"></div>
+          <div class="bh-hint tabular" x-text="fileSize"></div>
+        </div>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="pick()">Change</button>
+        <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="clearFile()" aria-label="Remove selected file">{{ icon('x') }}</button>
+      </div>
+    </template>
+  </div>
+
+  {% if submitLabel %}
+  <div class="bh-upload-actions">
+    <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm" :disabled="!fileName">
+      {{ icon('upload') }}
+      <span>{{ submitLabel }}</span>
+    </button>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}

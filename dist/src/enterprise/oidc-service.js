@@ -1,0 +1,686 @@
+import crypto from 'node:crypto';
+import { PRIMARY_TENANT_ID } from './bootstrap.js';
+const VALID_CMS_ROLES = new Set(['super_admin', 'tenant_admin', 'app_admin', 'operator', 'viewer']);
+export const OIDC_PRESETS = {
+    baskethunt: {
+        label: 'BasketHunt Accounts (Central)',
+        issuer: 'https://accounts.baskethunt.com',
+    },
+    google: {
+        label: 'Google Identity (accounts.google.com)',
+        issuer: 'https://accounts.google.com',
+    },
+    custom: {
+        label: 'Custom OIDC Provider',
+        issuer: '',
+    },
+};
+function isBlockedPrivateOrMetaHost(hostname) {
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h)
+        return true;
+    if (h === 'localhost' ||
+        h === '0.0.0.0' ||
+        h === '::' ||
+        h === '::1' ||
+        h === 'metadata.google.internal' ||
+        h.endsWith('.local') ||
+        h.endsWith('.internal')) {
+        return true;
+    }
+    const m4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+    if (m4) {
+        const a = Number(m4[1]);
+        const b = Number(m4[2]);
+        if (a === 10 || a === 127 || a === 0)
+            return true;
+        if (a === 169 && b === 254)
+            return true;
+        if (a === 172 && b >= 16 && b <= 31)
+            return true;
+        if (a === 192 && b === 168)
+            return true;
+        if (a === 100 && b >= 64 && b <= 127)
+            return true;
+    }
+    if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd'))
+        return true;
+    return false;
+}
+export function assertSafeExternalUrl(rawUrl, allowLocalTest = process.env.BH_ALLOW_LOCAL_OIDC_TEST === 'true') {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl.trim());
+    }
+    catch {
+        throw new Error('Enter a valid URL.');
+    }
+    const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1';
+    if (allowLocalTest && isLoopback && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+        return parsed;
+    }
+    if (parsed.protocol !== 'https:') {
+        throw new Error('External OIDC URLs must use https://.');
+    }
+    if (isBlockedPrivateOrMetaHost(parsed.hostname)) {
+        throw new Error('External OIDC URLs cannot point to internal, loopback, or metadata hosts.');
+    }
+    return parsed;
+}
+function defaultOidcConfig() {
+    return {
+        preset: 'baskethunt',
+        providerLabel: OIDC_PRESETS.baskethunt.label,
+        issuerUrl: OIDC_PRESETS.baskethunt.issuer,
+        clientId: '',
+        clientSecretId: null,
+        scopes: 'openid profile email',
+        roleClaim: 'role',
+        roleMapping: {
+            super_admin: 'super_admin',
+            tenant_admin: 'tenant_admin',
+            app_admin: 'app_admin',
+            operator: 'operator',
+            viewer: 'viewer',
+        },
+        autoProvision: true,
+        discoveryVerifiedAt: null,
+    };
+}
+function normalizeOidcConfig(rawJson) {
+    const base = defaultOidcConfig();
+    if (!rawJson)
+        return base;
+    try {
+        const parsed = JSON.parse(rawJson);
+        return {
+            ...base,
+            ...parsed,
+            preset: parsed.preset === 'google' || parsed.preset === 'custom' ? parsed.preset : 'baskethunt',
+            roleMapping: {
+                ...base.roleMapping,
+                ...(parsed.roleMapping || {}),
+            },
+            autoProvision: parsed.autoProvision !== false,
+        };
+    }
+    catch {
+        return base;
+    }
+}
+export async function getOidcState(ctx) {
+    const fallback = {
+        enabled: false,
+        activeProvider: 'local',
+        centralStatus: 'not_configured',
+        providerLabel: OIDC_PRESETS.baskethunt.label,
+        preset: 'baskethunt',
+        hasClientSecret: false,
+        config: defaultOidcConfig(),
+    };
+    if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
+        return fallback;
+    }
+    const db = ctx.dbManager.get();
+    const res = await db.query(`SELECT active_provider, central_status, central_provider, central_config_json
+       FROM ${db.table('detachable_modules')}
+      WHERE module_key = 'identity'
+      LIMIT 1`);
+    const row = res.rows[0];
+    if (!row)
+        return fallback;
+    const config = normalizeOidcConfig(row.central_config_json);
+    const activeProvider = row.active_provider === 'central' ? 'central' : 'local';
+    const enabled = Boolean(config.clientId &&
+        config.authorizationEndpoint &&
+        config.tokenEndpoint &&
+        config.jwksUri &&
+        config.discoveryVerifiedAt &&
+        (row.central_status === 'verified' || activeProvider === 'central'));
+    return {
+        enabled,
+        activeProvider,
+        centralStatus: row.central_status || 'not_configured',
+        providerLabel: config.providerLabel || row.central_provider || OIDC_PRESETS.baskethunt.label,
+        preset: config.preset,
+        hasClientSecret: Boolean(config.clientSecretId),
+        config,
+    };
+}
+export async function saveOidcConfiguration(ctx, input, actorEmail) {
+    const existing = await getOidcState(ctx);
+    const preset = input.preset === 'google' || input.preset === 'custom' ? input.preset : 'baskethunt';
+    const rawIssuer = (input.issuerUrl || '').trim() ||
+        (preset !== 'custom' ? OIDC_PRESETS[preset].issuer : '');
+    const safeIssuer = assertSafeExternalUrl(rawIssuer).toString().replace(/\/+$/, '');
+    const clientId = String(input.clientId || '').trim();
+    if (!clientId) {
+        throw new Error('OIDC Client ID is required.');
+    }
+    let clientSecretId = existing.config.clientSecretId;
+    const trimmedSecret = String(input.clientSecret || '').trim();
+    if (trimmedSecret) {
+        clientSecretId = await ctx.vault.store({
+            name: 'oidc_client_secret',
+            value: trimmedSecret,
+            scope: 'module:identity',
+            providerTag: preset,
+            actorEmail,
+        });
+    }
+    const label = String(input.providerLabel || '').trim() ||
+        OIDC_PRESETS[preset].label;
+    const issuerChanged = existing.config.issuerUrl.replace(/\/+$/, '') !== safeIssuer;
+    const nextConfig = {
+        preset,
+        providerLabel: label,
+        issuerUrl: safeIssuer,
+        clientId,
+        clientSecretId,
+        scopes: String(input.scopes || 'openid profile email').trim() || 'openid profile email',
+        roleClaim: String(input.roleClaim || 'role').trim() || 'role',
+        roleMapping: {
+            super_admin: String(input.roleMapSuperAdmin || 'super_admin').trim() || 'super_admin',
+            tenant_admin: String(input.roleMapTenantAdmin || 'tenant_admin').trim() || 'tenant_admin',
+            app_admin: String(input.roleMapAppAdmin || 'app_admin').trim() || 'app_admin',
+            operator: String(input.roleMapOperator || 'operator').trim() || 'operator',
+            viewer: String(input.roleMapViewer || 'viewer').trim() || 'viewer',
+        },
+        autoProvision: input.autoProvision !== false,
+        ...(issuerChanged
+            ? {
+                discoveryUrl: undefined,
+                authorizationEndpoint: undefined,
+                tokenEndpoint: undefined,
+                userinfoEndpoint: undefined,
+                jwksUri: undefined,
+                endSessionEndpoint: undefined,
+                discoveryVerifiedAt: null,
+            }
+            : {
+                discoveryUrl: existing.config.discoveryUrl,
+                authorizationEndpoint: existing.config.authorizationEndpoint,
+                tokenEndpoint: existing.config.tokenEndpoint,
+                userinfoEndpoint: existing.config.userinfoEndpoint,
+                jwksUri: existing.config.jwksUri,
+                endSessionEndpoint: existing.config.endSessionEndpoint,
+                discoveryVerifiedAt: existing.config.discoveryVerifiedAt,
+            }),
+    };
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    await db.query(`UPDATE ${db.table('detachable_modules')}
+        SET central_provider = ?,
+            central_status = 'testing',
+            central_config_json = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE module_key = 'identity'`, [
+        label,
+        JSON.stringify(nextConfig),
+        'OIDC configuration saved. Run Live Discovery & JWKS Verification to enable sign-in.',
+        now,
+    ]);
+    await db.query(`INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('identity', 'configure_oidc', 'testing', ?, ?, ?)`, [actorEmail, `Saved OIDC provider settings for ${label} (${safeIssuer})`, now]);
+    await ctx.audit.log({
+        eventType: 'module.identity.configure_oidc',
+        actorEmail,
+        summary: `Configured OIDC identity provider ${label}`,
+        metadata: { preset, issuerUrl: safeIssuer, clientId },
+    });
+    return nextConfig;
+}
+async function fetchJsonWithTimeout(url, init, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, {
+            ...init,
+            signal: controller.signal,
+            headers: {
+                Accept: 'application/json',
+                ...(init?.headers || {}),
+            },
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status} from ${new URL(url).hostname}`);
+        }
+        return (await res.json());
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+export async function testOidcDiscovery(ctx, actorEmail) {
+    const state = await getOidcState(ctx);
+    const cfg = state.config;
+    if (!cfg.issuerUrl || !cfg.clientId) {
+        throw new Error('Save the OIDC Issuer URL and Client ID before running discovery verification.');
+    }
+    const safeIssuer = assertSafeExternalUrl(cfg.issuerUrl).toString().replace(/\/+$/, '');
+    const discoveryUrl = `${safeIssuer}/.well-known/openid-configuration`;
+    const doc = await fetchJsonWithTimeout(discoveryUrl);
+    if (!doc.issuer || !doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
+        throw new Error('Discovery document is missing required OIDC endpoints (authorization, token, or jwks_uri).');
+    }
+    const authUrl = assertSafeExternalUrl(doc.authorization_endpoint).toString();
+    const tokenUrl = assertSafeExternalUrl(doc.token_endpoint).toString();
+    const jwksUrl = assertSafeExternalUrl(doc.jwks_uri).toString();
+    const userinfoUrl = doc.userinfo_endpoint ? assertSafeExternalUrl(doc.userinfo_endpoint).toString() : undefined;
+    const endSessionUrl = doc.end_session_endpoint ? assertSafeExternalUrl(doc.end_session_endpoint).toString() : undefined;
+    const jwks = await fetchJsonWithTimeout(jwksUrl);
+    const keys = Array.isArray(jwks.keys) ? jwks.keys : [];
+    if (keys.length === 0) {
+        throw new Error('OIDC JWKS endpoint returned zero signing keys.');
+    }
+    const now = new Date().toISOString();
+    const updated = {
+        ...cfg,
+        issuerUrl: doc.issuer.replace(/\/+$/, ''),
+        discoveryUrl,
+        authorizationEndpoint: authUrl,
+        tokenEndpoint: tokenUrl,
+        userinfoEndpoint: userinfoUrl,
+        jwksUri: jwksUrl,
+        endSessionEndpoint: endSessionUrl,
+        discoveryVerifiedAt: now,
+    };
+    const db = ctx.dbManager.get();
+    await db.query(`UPDATE ${db.table('detachable_modules')}
+        SET central_status = 'verified',
+            central_config_json = ?,
+            last_test_at = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE module_key = 'identity'`, [
+        JSON.stringify(updated),
+        now,
+        `OIDC Discovery & JWKS verified (${keys.length} signing key(s) loaded).`,
+        now,
+    ]);
+    await db.query(`INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('identity', 'test_oidc', 'verified', ?, ?, ?)`, [actorEmail, `Verified OIDC discovery & JWKS (${keys.length} keys) for ${updated.providerLabel}`, now]);
+    await ctx.audit.log({
+        eventType: 'module.identity.test_oidc',
+        actorEmail,
+        summary: `Verified OIDC Discovery & JWKS for ${updated.providerLabel}`,
+    });
+    return { config: updated, jwkCount: keys.length };
+}
+export async function activateCentralIdentity(ctx, actorEmail) {
+    const state = await getOidcState(ctx);
+    if (!state.config.discoveryVerifiedAt || state.centralStatus !== 'verified') {
+        throw new Error('Run and pass Live OIDC Discovery & JWKS verification before activating Central identity.');
+    }
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    await db.query(`UPDATE ${db.table('detachable_modules')}
+        SET active_provider = 'central',
+            health_status = 'central_connected',
+            central_status = 'verified',
+            removal_unlocked = 1,
+            blockers_json = '[]',
+            last_verified_at = COALESCE(last_verified_at, ?),
+            updated_at = ?
+      WHERE module_key = 'identity'`, [now, now]);
+    await db.query(`INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('identity', 'activate_central', 'verified', ?, ?, ?)`, [actorEmail, `Activated Central Accounts & OIDC (${state.providerLabel}) as primary identity provider.`, now]);
+    await ctx.audit.log({
+        eventType: 'module.identity.activate_central',
+        actorEmail,
+        summary: `Activated Central OIDC provider ${state.providerLabel}`,
+    });
+}
+export async function resetToLocalIdentity(ctx, actorEmail) {
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    await db.query(`UPDATE ${db.table('detachable_modules')}
+        SET active_provider = 'local',
+            local_status = 'local_active',
+            health_status = 'local_active',
+            removal_unlocked = 0,
+            updated_at = ?
+      WHERE module_key = 'identity'`, [now]);
+    await db.query(`INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+     VALUES ('identity', 'reset_local', 'local_active', ?, 'Switched identity back to Local Accounts Directory (Central OIDC config preserved).', ?)`, [actorEmail, now]);
+    await ctx.audit.log({
+        eventType: 'module.identity.reset_local',
+        actorEmail,
+        summary: 'Switched primary identity provider back to Local Directory',
+    });
+}
+export function resolveOidcRedirectUri(req, ctx) {
+    const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0]?.trim();
+    const xfHost = String(req.headers['x-forwarded-host'] || '').split(',')[0]?.trim();
+    const host = xfHost || String(req.headers.host || '').trim();
+    if (host) {
+        const proto = xfProto || (req.protocol === 'https' ? 'https' : 'http');
+        return `${proto}://${host}/auth/oidc/callback`;
+    }
+    const siteUrl = ctx.configStore.get()?.siteUrl;
+    if (siteUrl) {
+        return `${siteUrl.replace(/\/+$/, '')}/auth/oidc/callback`;
+    }
+    return 'http://127.0.0.1:3000/auth/oidc/callback';
+}
+export async function createAuthorizationRequest(req, ctx) {
+    const stateInfo = await getOidcState(ctx);
+    if (!stateInfo.enabled || !stateInfo.config.authorizationEndpoint || !stateInfo.config.clientId) {
+        throw new Error('OIDC provider is not configured and verified.');
+    }
+    const state = crypto.randomBytes(24).toString('base64url');
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier, 'utf8').digest('base64url');
+    const redirectUri = resolveOidcRedirectUri(req, ctx);
+    const authUrl = new URL(stateInfo.config.authorizationEndpoint);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', stateInfo.config.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('scope', stateInfo.config.scopes || 'openid profile email');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('nonce', nonce);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    const txPayload = JSON.stringify({
+        state,
+        nonce,
+        codeVerifier,
+        redirectUri,
+        createdAt: Date.now(),
+    });
+    const encryptedTxCookie = Buffer.from(JSON.stringify(ctx.vault.encrypt(txPayload)), 'utf8').toString('base64url');
+    return { authorizeUrl: authUrl.toString(), encryptedTxCookie };
+}
+function decodeJwtPart(part) {
+    const json = Buffer.from(part, 'base64url').toString('utf8');
+    return JSON.parse(json);
+}
+async function verifyIdTokenJwt(params) {
+    const parts = params.idToken.split('.');
+    if (parts.length !== 3) {
+        throw new Error('Malformed OIDC id_token JWT.');
+    }
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = decodeJwtPart(headerB64);
+    const claims = decodeJwtPart(payloadB64);
+    const alg = String(header.alg || 'RS256');
+    const supported = new Set(['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']);
+    if (!supported.has(alg)) {
+        throw new Error(`Unsupported OIDC ID token signing algorithm: ${alg}`);
+    }
+    const jwks = await fetchJsonWithTimeout(params.jwksUri);
+    const keys = Array.isArray(jwks.keys) ? jwks.keys : [];
+    if (keys.length === 0) {
+        throw new Error('Provider JWKS contains no verification keys.');
+    }
+    let candidate = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
+    if (!candidate && keys.length === 1)
+        candidate = keys[0];
+    if (!candidate) {
+        throw new Error(`Signing key kid "${header.kid || ''}" not found in provider JWKS.`);
+    }
+    const publicKey = crypto.createPublicKey({
+        key: candidate,
+        format: 'jwk',
+    });
+    const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'ascii');
+    const signature = Buffer.from(sigB64, 'base64url');
+    let sigValid = false;
+    if (alg === 'EdDSA') {
+        sigValid = crypto.verify(null, signingInput, publicKey, signature);
+    }
+    else {
+        const hashName = alg.endsWith('384') ? 'sha384' : alg.endsWith('512') ? 'sha512' : 'sha256';
+        if (alg.startsWith('ES')) {
+            sigValid = crypto.verify(hashName, signingInput, { key: publicKey, dsaEncoding: 'ieee-p1363' }, signature);
+        }
+        else {
+            sigValid = crypto.verify(hashName, signingInput, publicKey, signature);
+        }
+    }
+    if (!sigValid) {
+        throw new Error('OIDC ID token cryptographic signature verification failed.');
+    }
+    const normIss = String(claims.iss || '').replace(/\/+$/, '');
+    const expIss = params.expectedIssuer.replace(/\/+$/, '');
+    if (!normIss || normIss !== expIss) {
+        throw new Error(`OIDC token issuer mismatch (${normIss} !== ${expIss}).`);
+    }
+    const aud = claims.aud;
+    const audMatches = Array.isArray(aud)
+        ? aud.map(String).includes(params.expectedAudience)
+        : String(aud || '') === params.expectedAudience;
+    if (!audMatches) {
+        throw new Error('OIDC token audience mismatch.');
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = Number(claims.exp || 0);
+    if (!exp || exp < nowSec - 60) {
+        throw new Error('OIDC ID token has expired.');
+    }
+    if (String(claims.nonce || '') !== params.expectedNonce) {
+        throw new Error('OIDC ID token nonce validation failed.');
+    }
+    return claims;
+}
+export function mapClaimsToCmsRole(claims, cfg) {
+    const claimKey = cfg.roleClaim || 'role';
+    const rawValues = [];
+    const pushVal = (v) => {
+        if (typeof v === 'string' && v.trim())
+            rawValues.push(v.trim());
+        else if (Array.isArray(v)) {
+            for (const item of v) {
+                if (typeof item === 'string' && item.trim())
+                    rawValues.push(item.trim());
+            }
+        }
+    };
+    pushVal(claims[claimKey]);
+    if (claimKey !== 'roles')
+        pushVal(claims.roles);
+    if (claimKey !== 'groups')
+        pushVal(claims.groups);
+    const priority = [
+        'super_admin',
+        'tenant_admin',
+        'app_admin',
+        'operator',
+        'viewer',
+    ];
+    for (const cmsRole of priority) {
+        const mappedPattern = (cfg.roleMapping[cmsRole] || '').trim().toLowerCase();
+        if (!mappedPattern)
+            continue;
+        const targets = mappedPattern.split(',').map((s) => s.trim()).filter(Boolean);
+        for (const val of rawValues) {
+            if (targets.includes(val.toLowerCase()) || val.toLowerCase() === cmsRole) {
+                return cmsRole;
+            }
+        }
+    }
+    return null;
+}
+export async function handleOidcCallback(ctx, encryptedTxCookie, params) {
+    if (params.error) {
+        throw new Error(params.errorDescription || `OIDC provider error: ${params.error}`);
+    }
+    if (!encryptedTxCookie || !params.code || !params.state) {
+        throw new Error('Missing OIDC authorization code, state, or transaction cookie.');
+    }
+    let tx;
+    try {
+        const encObj = JSON.parse(Buffer.from(encryptedTxCookie, 'base64url').toString('utf8'));
+        tx = JSON.parse(ctx.vault.decrypt(encObj));
+    }
+    catch {
+        throw new Error('OIDC login state could not be verified. Please start sign-in again.');
+    }
+    if (Date.now() - tx.createdAt > 10 * 60 * 1000) {
+        throw new Error('OIDC sign-in session timed out. Please try again.');
+    }
+    const a = Buffer.from(tx.state, 'utf8');
+    const b = Buffer.from(params.state, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        throw new Error('OIDC state mismatch detected.');
+    }
+    const stateInfo = await getOidcState(ctx);
+    const cfg = stateInfo.config;
+    if (!stateInfo.enabled || !cfg.tokenEndpoint || !cfg.jwksUri) {
+        throw new Error('OIDC provider is not active or discovery is incomplete.');
+    }
+    const clientSecret = cfg.clientSecretId ? await ctx.vault.getPlaintextForService(cfg.clientSecretId) : null;
+    const formBody = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: params.code,
+        redirect_uri: tx.redirectUri,
+        client_id: cfg.clientId,
+        code_verifier: tx.codeVerifier,
+    });
+    if (clientSecret) {
+        formBody.set('client_secret', clientSecret);
+    }
+    const tokenData = await fetchJsonWithTimeout(cfg.tokenEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formBody.toString(),
+    });
+    if (tokenData.error || !tokenData.id_token) {
+        throw new Error(tokenData.error_description || tokenData.error || 'OIDC token exchange did not return an id_token.');
+    }
+    let claims = await verifyIdTokenJwt({
+        idToken: tokenData.id_token,
+        jwksUri: cfg.jwksUri,
+        expectedIssuer: cfg.issuerUrl,
+        expectedAudience: cfg.clientId,
+        expectedNonce: tx.nonce,
+    });
+    // Enrich from UserInfo endpoint when configured and access_token was issued
+    if (cfg.userinfoEndpoint && tokenData.access_token) {
+        try {
+            const userInfo = await fetchJsonWithTimeout(cfg.userinfoEndpoint, {
+                headers: { Authorization: `Bearer ${tokenData.access_token}` },
+            });
+            claims = { ...userInfo, ...claims };
+        }
+        catch {
+            // Proceed cleanly with verified ID token claims
+        }
+    }
+    const subject = String(claims.sub || '').trim();
+    const email = String(claims.email || '').trim().toLowerCase();
+    if (!subject || !email) {
+        throw new Error('OIDC provider did not return required sub and email claims.');
+    }
+    const fullName = String(claims.name || email.split('@')[0] || 'CMS User').trim().slice(0, 120);
+    const mappedRole = mapClaimsToCmsRole(claims, cfg);
+    const rawAppsClaim = claims.apps ?? claims.applications ?? claims.authorized_apps ?? [];
+    const directoryApps = [];
+    if (Array.isArray(rawAppsClaim)) {
+        for (const item of rawAppsClaim) {
+            if (item && typeof item === 'object') {
+                const rec = item;
+                const name = String(rec.name || rec.label || rec.slug || '').trim();
+                const launchUrl = String(rec.launchUrl || rec.launch_url || rec.url || '').trim();
+                if (name && (/^https?:\/\//i.test(launchUrl) || launchUrl.startsWith('/'))) {
+                    directoryApps.push({
+                        slug: String(rec.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-')),
+                        name,
+                        launchUrl,
+                        description: rec.description ? String(rec.description) : undefined,
+                        role: rec.role ? String(rec.role) : undefined,
+                    });
+                }
+            }
+        }
+    }
+    const appsJson = JSON.stringify(directoryApps.slice(0, 24));
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    const existingRes = await db.query(`SELECT id, email, full_name, role, status, mfa_enabled
+       FROM ${db.table('administrators')}
+      WHERE (oidc_provider = ? AND oidc_subject = ?) OR email = ?
+      LIMIT 1`, [cfg.preset, subject, email]);
+    let adminRow = existingRes.rows[0];
+    let resolvedAdmin;
+    if (adminRow) {
+        if (adminRow.status !== 'active') {
+            throw new Error('Your account directory status is suspended or inactive.');
+        }
+        const nextRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : adminRow.role;
+        try {
+            await db.query(`UPDATE ${db.table('administrators')}
+            SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, directory_apps_json = ?, last_login_at = ?, updated_at = ?
+          WHERE id = ?`, [cfg.preset, subject, fullName, nextRole, appsJson, now, now, adminRow.id]);
+        }
+        catch {
+            await db.query(`UPDATE ${db.table('administrators')}
+            SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, last_login_at = ?, updated_at = ?
+          WHERE id = ?`, [cfg.preset, subject, fullName, nextRole, now, now, adminRow.id]);
+        }
+        resolvedAdmin = {
+            ...adminRow,
+            full_name: fullName,
+            role: nextRole,
+        };
+    }
+    else {
+        if (!cfg.autoProvision) {
+            throw new Error('Your account is not provisioned in this CMS directory. Contact your administrator.');
+        }
+        const assignedRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : 'viewer';
+        const randomUnusablePass = `oidc:${crypto.randomBytes(24).toString('hex')}`;
+        let createdId = 0;
+        try {
+            const insertRes = await db.query(`INSERT INTO ${db.table('administrators')}
+          (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, directory_apps_json, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, appsJson, now, now, now]);
+            createdId = Number(insertRes.insertId);
+        }
+        catch {
+            const insertRes = await db.query(`INSERT INTO ${db.table('administrators')}
+          (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, now, now, now]);
+            createdId = Number(insertRes.insertId);
+        }
+        await db.query(`INSERT INTO ${db.table('tenant_memberships')} (tenant_id, admin_id, role_slug, status, created_at)
+       VALUES (?, ?, ?, 'active', ?)`, [PRIMARY_TENANT_ID, createdId, assignedRole, now]);
+        resolvedAdmin = {
+            id: createdId,
+            email,
+            full_name: fullName,
+            role: assignedRole,
+            status: 'active',
+            mfa_enabled: 0,
+        };
+    }
+    return {
+        admin: {
+            id: Number(resolvedAdmin.id),
+            email: resolvedAdmin.email,
+            full_name: resolvedAdmin.full_name,
+            role: resolvedAdmin.role,
+            mfa_enabled: Number(resolvedAdmin.mfa_enabled || 0),
+        },
+        idToken: tokenData.id_token,
+        providerLabel: cfg.providerLabel,
+    };
+}
+export async function buildOidcLogoutUrl(ctx, idTokenHint, postLogoutRedirectUri) {
+    if (!idTokenHint)
+        return null;
+    const state = await getOidcState(ctx);
+    if (!state.config.endSessionEndpoint)
+        return null;
+    try {
+        const endUrl = assertSafeExternalUrl(state.config.endSessionEndpoint);
+        endUrl.searchParams.set('id_token_hint', idTokenHint);
+        endUrl.searchParams.set('post_logout_redirect_uri', postLogoutRedirectUri);
+        return endUrl.toString();
+    }
+    catch {
+        return null;
+    }
+}

@@ -1,0 +1,376 @@
+import Fastify from 'fastify';
+import fastifyCookie from '@fastify/cookie';
+import fastifyFormbody from '@fastify/formbody';
+import fastifyMultipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import fastifyCompress from '@fastify/compress';
+import fastifyHelmet from '@fastify/helmet';
+import nunjucks from 'nunjucks';
+import path from 'node:path';
+import { createAppPaths, ensurePrivateDirectories } from './paths.js';
+import { ConfigStore } from '../config/config-store.js';
+import { DatabaseManager } from '../database/database-manager.js';
+import { CmsLogger } from './logger.js';
+import { ReleaseManager } from './release-manager.js';
+import { MaintenanceMode } from '../middleware/maintenance.js';
+import { SessionService } from '../auth/session.js';
+import { LoginRateLimiter } from '../auth/rate-limiter.js';
+import { AuditService } from '../services/audit-service.js';
+import { BackupService } from '../updater/backup-service.js';
+import { UpdateEngine } from '../updater/update-engine.js';
+import { UpdateTrustStore } from '../updater/trust-store.js';
+import { InstallerService } from '../installer/installer-service.js';
+import { attachSessionIfPresent, enforceAuthenticatedRequestIpPolicy } from '../middleware/auth-guard.js';
+import { registerInstallerRoutes } from '../installer/installer-routes.js';
+import { registerAuthRoutes } from '../auth/auth-routes.js';
+import { registerDashboardRoutes } from '../dashboard/dashboard-routes.js';
+import { registerUpdaterRoutes } from '../updater/updater-routes.js';
+import { MigrationEngine } from '../database/migrations.js';
+import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_cms_schema.js';
+import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
+import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
+import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
+import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
+import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
+import { updateTrustAndTenantProfileMigration } from '../../migrations/0008_update_trust_and_tenant_profile.js';
+import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
+import { SecretsVaultService } from '../enterprise/crypto-vault.js';
+import { IpPolicyService } from '../enterprise/ip-policy.js';
+import { JobsAndCacheService } from '../enterprise/jobs-cache.js';
+import { WebhookService } from '../enterprise/webhook-service.js';
+import { MigrationCenterService } from '../enterprise/migration-service.js';
+import { MediaService } from '../enterprise/media-service.js';
+import { registerContextRoutes } from '../enterprise/routes-context.js';
+import { registerModuleRoutes } from '../enterprise/routes-modules.js';
+import { registerGovernanceRoutes } from '../enterprise/routes-governance.js';
+import { registerApiRoutes } from '../enterprise/routes-api.js';
+import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
+import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
+import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
+import { formatDateTime } from '../utilities/format.js';
+export async function createCmsApp(options = {}) {
+    const paths = createAppPaths({
+        appRoot: options.appRoot,
+        releaseDir: options.releaseDir,
+        sharedRoot: options.sharedRoot,
+        releasesRoot: options.releasesRoot,
+        pointerFile: options.pointerFile,
+    });
+    ensurePrivateDirectories(paths);
+    const configStore = new ConfigStore(paths);
+    const existingConfig = configStore.load();
+    const logger = new CmsLogger(paths.logsDir, existingConfig?.logLevel || process.env.LOG_LEVEL || 'info', options.consoleLogging !== false);
+    const dbManager = new DatabaseManager(paths);
+    if (existingConfig?.installed) {
+        try {
+            dbManager.connect(existingConfig.database);
+            logger.info('database', 'Initialized database connection', {
+                driver: existingConfig.database.driver,
+                prefix: existingConfig.database.prefix,
+            });
+            // Safely apply additive enterprise schema migration & idempotent seed (preserves existing Super Admin account)
+            const migEngine = new MigrationEngine(dbManager.get(), paths.updateStateDir);
+            await migEngine.runUp([
+                enterpriseCmsSchemaMigration,
+                tenantIsolationAndBrandingMigration,
+                directoryStorageCommMigration,
+                enterpriseRbacSamlIsolationMigration,
+                centralMediaManagementMigration,
+                vpnIpSecurityAndHealthMigration,
+                updateTrustAndTenantProfileMigration,
+            ]);
+            await seedEnterpriseBaseline(dbManager.get(), existingConfig.siteName);
+            logger.info('enterprise', 'Enterprise schema and baseline verified.');
+        }
+        catch (err) {
+            await dbManager.close().catch(() => { });
+            logger.error('database', 'Failed to connect using stored configuration', {
+                error: err instanceof Error ? err.message : String(err),
+            });
+        }
+    }
+    else {
+        if (options.consoleLogging !== false) {
+            logger.info('installer', 'CMS not yet installed. Web installer is available at /install.');
+        }
+    }
+    const releaseManager = new ReleaseManager(paths, options.requestReload);
+    const maintenance = new MaintenanceMode(paths);
+    const sessions = new SessionService(() => dbManager.get());
+    const rateLimiter = new LoginRateLimiter(() => dbManager.get());
+    const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
+    const backupService = new BackupService(paths, () => dbManager.get());
+    const updateTrustStore = new UpdateTrustStore(paths, () => (dbManager.isConnected() ? dbManager.get() : null));
+    const updateEngine = new UpdateEngine({
+        paths,
+        configStore,
+        getDb: () => dbManager.get(),
+        releaseManager,
+        maintenance,
+        backupService,
+        logger,
+        audit,
+        extraTrustedKeys: options.extraTrustedKeys,
+        allowSameVersionReinstall: options.allowSameVersionReinstall,
+        skipAutoReload: options.skipAutoReload,
+        trustStore: updateTrustStore,
+    });
+    const installerService = new InstallerService(paths, configStore, async (installedCfg) => {
+        dbManager.connect(installedCfg.database);
+        logger.setLevel(installedCfg.logLevel);
+        logger.info('installer', 'BasketHunt Enterprise CMS installed successfully', {
+            version: installedCfg.version,
+        });
+    });
+    const vault = new SecretsVaultService(() => dbManager.get(), () => configStore.getSessionSecret());
+    const ipPolicy = new IpPolicyService(() => dbManager.get());
+    const jobsCache = new JobsAndCacheService(() => dbManager.get());
+    const webhooks = new WebhookService(() => dbManager.get(), vault);
+    const migrationCenter = new MigrationCenterService(paths, () => dbManager.get());
+    const ctx = {
+        paths,
+        configStore,
+        dbManager,
+        logger,
+        releaseManager,
+        maintenance,
+        sessions,
+        rateLimiter,
+        audit,
+        backupService,
+        updateEngine,
+        updateTrustStore,
+        installerService,
+        vault,
+        ipPolicy,
+        jobsCache,
+        webhooks,
+        migrationCenter,
+        media: undefined,
+        bootTime: Date.now(),
+    };
+    ctx.media = new MediaService(ctx);
+    const app = Fastify({
+        logger: false,
+        trustProxy: process.env.TRUST_PROXY !== 'false',
+        bodyLimit: 1024 * 1024 * 2, // 2 MB for forms/JSON; uploads stream via multipart
+    });
+    app.decorate('ctx', ctx);
+    // Configure Nunjucks template engine with strict automatic HTML escaping
+    const env = nunjucks.configure(paths.viewsDir, {
+        autoescape: true,
+        throwOnUndefined: false,
+        noCache: process.env.NODE_ENV !== 'production',
+    });
+    env.addFilter('datefmt', (val, tz = 'UTC') => formatDateTime(val, tz));
+    env.addFilter('shortid', (val, len = 12) => (val ? String(val).slice(0, len) : '—'));
+    env.addFilter('initials', (val) => {
+        const parts = String(val || 'SA').trim().split(/\s+/).filter(Boolean);
+        if (parts.length === 0)
+            return 'SA';
+        if (parts.length === 1)
+            return parts[0].slice(0, 2).toUpperCase();
+        return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+    });
+    app.decorateReply('view', function (template, data = {}) {
+        const html = env.render(template, {
+            ...data,
+            productName: data.productName ?? PRODUCT_NAME,
+        });
+        return this.type('text/html; charset=utf-8').send(html);
+    });
+    // Security headers compatible with HTMX, Alpine.js, and reverse proxy / preview iframes
+    const isProd = process.env.NODE_ENV === 'production';
+    await app.register(fastifyHelmet, {
+        frameguard: false,
+        contentSecurityPolicy: {
+            directives: {
+                defaultSrc: ["'self'"],
+                scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+                styleSrc: ["'self'", "'unsafe-inline'"],
+                imgSrc: ["'self'", 'data:'],
+                fontSrc: ["'self'"],
+                connectSrc: ["'self'"],
+                objectSrc: ["'none'"],
+                baseUri: ["'self'"],
+                formAction: ["'self'"],
+                frameAncestors: isProd ? ["'self'"] : ["'self'", 'https:'],
+                ...(isProd ? {} : { upgradeInsecureRequests: null }),
+            },
+        },
+        crossOriginEmbedderPolicy: false,
+        hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
+    });
+    await app.register(fastifyCompress, {
+        encodings: ['br', 'gzip', 'deflate'],
+        threshold: 1024,
+    });
+    await app.register(fastifyCookie, {
+        secret: configStore.getSessionSecret(),
+    });
+    await app.register(fastifyFormbody);
+    await app.register(fastifyMultipart, {
+        limits: {
+            fileSize: MAX_UPLOAD_SIZE_BYTES,
+            files: 1,
+            fields: 20,
+        },
+    });
+    // Expose ONLY public/ assets over HTTP (never private/, shared/, src/, logs/, backups/)
+    await app.register(fastifyStatic, {
+        root: path.join(paths.publicDir, 'assets'),
+        prefix: '/assets/',
+        prefixAvoidTrailingSlash: true,
+        wildcard: false,
+        decorateReply: false,
+        maxAge: process.env.NODE_ENV === 'production' ? '7d' : 0,
+        immutable: false,
+    });
+    // Global request lifecycle: block private paths, handle maintenance, attach session
+    app.addHook('onRequest', async (req, reply) => {
+        const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+        // Hard block attempts to probe internal/private/source files
+        const blockedPrefixes = [
+            '/private',
+            '/shared',
+            '/src',
+            '/bootstrap',
+            '/tools',
+            '/tests',
+            '/node_modules',
+            '/.env',
+            '/.git',
+            '/current-release.json',
+            '/app.cjs',
+            '/package.json',
+        ];
+        const isMigrationSourceProbe = urlPath.startsWith('/migrations/') && /\.(ts|js|mjs|cjs|sql|json)$/.test(urlPath);
+        if (isMigrationSourceProbe ||
+            blockedPrefixes.some((p) => urlPath === p || urlPath.startsWith(p + '/'))) {
+            return reply.code(404).view('errors/error.njk', {
+                title: 'Not Found',
+                statusCode: 404,
+                message: 'The requested resource does not exist.',
+            });
+        }
+        // Never publicly cache authenticated/admin HTML pages
+        if (!urlPath.startsWith('/assets/')) {
+            reply.header('Cache-Control', 'no-store, private');
+            reply.header('Pragma', 'no-cache');
+        }
+        const isHealthProbe = urlPath === '/health' ||
+            urlPath.startsWith('/health/') ||
+            urlPath === '/livez' ||
+            urlPath === '/readyz' ||
+            urlPath === '/api/v1/health';
+        // Controlled maintenance mode gate (allow health probes, assets, public branding/media, and update job polling)
+        if (ctx.maintenance.isActive() &&
+            !isHealthProbe &&
+            !urlPath.startsWith('/assets/') &&
+            !urlPath.startsWith('/branding/public/') &&
+            !urlPath.startsWith('/media/public/') &&
+            !urlPath.startsWith('/updates/jobs/')) {
+            const state = ctx.maintenance.getState();
+            return reply.code(503).view('errors/maintenance.njk', {
+                title: 'Maintenance in Progress',
+                reason: state?.reason || 'Applying BasketHunt Enterprise CMS update.',
+                startedAt: state?.startedAt,
+            });
+        }
+        if (!urlPath.startsWith('/assets/') &&
+            !urlPath.startsWith('/branding/public/') &&
+            !urlPath.startsWith('/media/public/') &&
+            !isHealthProbe) {
+            await attachSessionIfPresent(req, ctx);
+        }
+    });
+    app.addHook('preHandler', async (req, reply) => {
+        if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected())
+            return;
+        if (!req.cmsSession || req.cmsSession.role === 'super_admin')
+            return;
+        const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+        const isExempt = urlPath === '/favicon.ico' ||
+            urlPath === '/robots.txt' ||
+            urlPath === '/sitemap.xml' ||
+            urlPath === '/health' ||
+            urlPath.startsWith('/health/') ||
+            urlPath === '/livez' ||
+            urlPath === '/readyz' ||
+            urlPath === '/api/v1/health' ||
+            urlPath.startsWith('/assets/') ||
+            urlPath.startsWith('/branding/public/') ||
+            urlPath.startsWith('/media/public/') ||
+            urlPath === '/public' ||
+            urlPath.startsWith('/public/') ||
+            urlPath === '/install' ||
+            urlPath.startsWith('/install/') ||
+            urlPath === '/login' ||
+            urlPath.startsWith('/login/') ||
+            urlPath.startsWith('/auth/') ||
+            urlPath === '/logout' ||
+            urlPath === '/logout-all';
+        if (isExempt)
+            return;
+        const allowed = await enforceAuthenticatedRequestIpPolicy(req, reply, ctx);
+        if (!allowed)
+            return reply;
+    });
+    // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
+    // Notice fastifyStatic serves from paths.publicDir + '/assets/'
+    app.get('/favicon.ico', async (_req, reply) => reply.code(204).send());
+    // Register modular route groups
+    registerInstallerRoutes(app, ctx);
+    registerAuthRoutes(app, ctx);
+    registerDashboardRoutes(app, ctx);
+    registerUpdaterRoutes(app, ctx);
+    registerContextRoutes(app, ctx);
+    registerModuleRoutes(app, ctx);
+    registerGovernanceRoutes(app, ctx);
+    registerMediaRoutes(app, ctx);
+    registerApiRoutes(app, ctx);
+    registerTenantAdminRoutes(app, ctx);
+    registerPublicGatewayRoutes(app, ctx);
+    // 404 handler
+    app.setNotFoundHandler(async (req, reply) => {
+        const accept = String(req.headers.accept || '');
+        if (accept.includes('application/json')) {
+            return reply.code(404).send({ error: 'Not found' });
+        }
+        return reply.code(404).view('errors/error.njk', {
+            title: `Not Found · ${PRODUCT_NAME}`,
+            statusCode: 404,
+            message: 'The page you requested could not be found.',
+        });
+    });
+    // Safe error handler (never expose stack traces in production)
+    app.setErrorHandler(async (err, req, reply) => {
+        const e = err;
+        const status = e.statusCode && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 500;
+        ctx.logger.error('http', `Request failed: ${req.method} ${req.url}`, {
+            status,
+            code: e.code,
+            message: e.message,
+        });
+        const safeMessage = status >= 500 && process.env.NODE_ENV === 'production'
+            ? 'An internal server error occurred. Details have been recorded in the system log.'
+            : e.message || 'An unexpected error occurred.';
+        if (req.headers['hx-request']) {
+            return reply.code(status).type('text/html; charset=utf-8').send(`<div class="bh-alert bh-alert-error" role="alert">${safeMessage.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`);
+        }
+        if (String(req.headers.accept || '').includes('application/json')) {
+            return reply.code(status).send({ error: safeMessage });
+        }
+        return reply.code(status).view('errors/error.njk', {
+            title: `Error ${status} · ${PRODUCT_NAME}`,
+            statusCode: status,
+            message: safeMessage,
+        });
+    });
+    // Fix fastifyStatic mount path carefully: verify files exist under public/assets
+    app.addHook('onClose', async () => {
+        await dbManager.close();
+    });
+    return { app, ctx };
+}
