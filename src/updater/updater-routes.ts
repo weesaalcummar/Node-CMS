@@ -397,10 +397,12 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
 
     try {
       const cancel = body.action === 'cancel';
-      if (body.action === 'schedule' && !body.at) throw new Error('Choose a date and time.');
+      const time = String(body.at ?? '').trim();
+      if (body.action && !['now', 'schedule', 'cancel'].includes(body.action)) throw new Error('Invalid update action.');
+      if (body.action === 'schedule' && !time) throw new Error('Choose a date and time.');
       const release = String(body.release_id || '').trim();
       const plan = queue.submit(release, session.adminId, session.email,
-        body.action === 'schedule' ? body.at : '', body.approve_risky_migrations === 'yes', cancel);
+        body.action === 'schedule' ? time : '', body.approve_risky_migrations === 'yes', cancel);
       await ctx.audit.log({
         eventType: cancel ? 'release.cancelled' : 'release.queued', actorEmail: session.email,
         ipAddress: getClientIp(req), summary: plan ? 'Queued ' + release + ' for ' + plan.at : 'Cancelled ' + release,

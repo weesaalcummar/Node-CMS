@@ -188,6 +188,24 @@ This archive is **precompiled** and includes **production-only \`node_modules/\`
 
 ---
 
+## Automatic downloads and scheduled updates
+
+For a fresh installation using the included systemd units, create shared/logs
+before the first launch. Give the baskethunt user ownership of the application
+and use /var/www/baskethunt-cms or adjust paths and user in both units.
+For an existing private/ installation, keep its storage location. Set
+BH_SHARED_ROOT explicitly for both processes before creating shared/logs.
+
+Configure BH_DEPLOY_KEY_PATH in .env with a dedicated read-only GitHub deploy key.
+Use Node.js 24, npm and git on the system path. Run the CMS as one app.cjs process.
+Test with ./scripts/bhcms download. Copy the two deploy/systemd/baskethunt-updater.*
+units to /etc/systemd/system, run systemctl daemon-reload, then
+systemctl enable --now baskethunt-updater.timer. The timer stages builds every
+five minutes. In /updates, a Super Admin can choose Update now or Schedule for
+later, enter local time and confirm with their password. A pending schedule
+can be cancelled or brought forward. An overdue schedule runs on next startup.
+Verify the running commit after restart, even if the version number is unchanged.
+
 ## Protecting Existing Installations During Upgrades
 - **Never overwrite** an existing live site's \`private/\` (or \`shared/\`) folder or database tables with a fresh archive.
 - For upgrading an already-installed site, use the **Update Center** (\`/updates\`) with a signed Update Package generated via \`npm run update:build\`.
@@ -336,7 +354,7 @@ export async function runReleaseBuild(): Promise<{
       archive.pipe(out);
 
       // Root files (flat extraction into application root)
-      for (const rootFile of ['app.cjs', 'package.json', 'package-lock.json', '.env.example', 'README.md']) {
+      for (const rootFile of ['app.cjs', 'ecosystem.config.cjs', 'package.json', 'package-lock.json', '.env.example', 'README.md']) {
         const full = path.join(ROOT, rootFile);
         if (fs.existsSync(full)) {
           archive.file(full, { name: rootFile });
@@ -344,6 +362,11 @@ export async function runReleaseBuild(): Promise<{
       }
       archive.append(Buffer.from(guideText, 'utf8'), { name: 'INSTALLATION.md' });
 
+      archive.file(path.join(ROOT, 'scripts/bhcms'), {name:'scripts/bhcms', mode:0o755});
+      for (const ext of ['service','timer']) {
+        const name = 'deploy/systemd/baskethunt-updater.' + ext;
+        archive.file(path.join(ROOT, name), {name, mode:0o644});
+      }
       // Directories
       const sections: Array<{ src: string; prefix: string; ignore?: string[] }> = [
         { src: path.join(ROOT, 'bootstrap'), prefix: 'bootstrap' },

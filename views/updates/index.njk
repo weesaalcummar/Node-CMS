@@ -78,7 +78,15 @@
         <h2 class="bh-panel-title">Current Platform Status</h2>
       </div>
       <div class="bh-actions-row">
-        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Platform Up to Date</span>
+        {% if activation.status == 'queued' %}
+        <span class="bh-pill bh-pill-blue">Update scheduled</span>
+        {% elif gitState.pendingReleaseId or gitState.lastCheckStatus == 'update_available' %}
+        <span class="bh-pill bh-pill-blue">Update available</span>
+        {% elif gitState.lastCheckStatus == 'up_to_date' %}
+        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Platform up to date</span>
+        {% else %}
+        <span class="bh-chip-subtle">Check for updates</span>
+        {% endif %}
         <a href="/settings/update-security" class="bh-btn bh-btn-secondary bh-btn-sm">
           {{ icon('key') }}
           <span>Configure Update Keys</span>
