@@ -48,16 +48,16 @@
         </td>
       </tr>
       <tr x-show="editingSlug === '{{ r.slug }}'" x-cloak>
-        <td colspan="4" style="background:var(--bg-subtle); padding:14px;">
+        <td colspan="4" class="bh-perm-edit-cell">
           <form method="post" action="/security/roles/{{ r.slug }}/permissions">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <div style="font-weight:600; font-size:12.5px; margin-bottom:10px;">
               Permissions for <strong>{{ r.name }}</strong> (<span class="mono">{{ r.slug }}</span>, scope: {{ r.scope }})
             </div>
-            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px; margin-bottom:12px;">
+            <div class="bh-perm-grid">
               {% for p in permissions %}
               {% set disabledGlobal = (r.scope == 'tenant' and (p.scope == 'global' or p.code.startsWith('platform:'))) %}
-              <label style="display:flex; align-items:flex-start; gap:7px; font-size:12px; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface); {% if disabledGlobal %}opacity:0.5;{% endif %}">
+              <label class="bh-perm-check-item {% if disabledGlobal %}is-disabled{% endif %}">
                 <input type="checkbox" name="permissions" value="{{ p.code }}" {% if p.code in grantedList %}checked{% endif %} {% if disabledGlobal %}disabled{% endif %} />
                 <span>
                   <span class="mono" style="display:block; font-weight:600;">{{ p.code }}</span>
@@ -102,9 +102,9 @@
         </div>
         <div class="bh-field bh-field-full">
           <label class="bh-label">Initial Permissions</label>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:6px; max-height:190px; overflow-y:auto; padding:8px; border:1px solid var(--border); border-radius:6px;">
+          <div class="bh-perm-grid bh-perm-grid-compact">
             {% for p in permissions %}
-            <label style="display:flex; align-items:center; gap:6px; font-size:12px;">
+            <label class="bh-perm-compact-item">
               <input type="checkbox" name="permissions" value="{{ p.code }}" {% if p.code == 'tenant:app:read' %}checked{% endif %} />
               <span class="mono">{{ p.code }}</span>
             </label>

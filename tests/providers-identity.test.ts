@@ -678,9 +678,9 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
     assert.equal(migrateRes.statusCode, 302);
-    assert.match(String(migrateRes.headers.location), /Copied%201/);
+    assert.match(String(migrateRes.headers.location), /Copied%204%20of%204/);
     const localMediaDir = path.join(sharedRoot, 'storage', 'media', PRIMARY_TENANT_ID);
-    assert.equal(fs.readdirSync(localMediaDir).length, 1, 'Local original must be preserved after migration (PDF Sec 8.2)');
+    assert.equal(fs.readdirSync(localMediaDir).length, 4, 'Local originals (branding, avatar, storage) must be preserved after migration (PDF Sec 8.2)');
 
     // New upload goes directly to mock R2/S3
     const cloudMp = buildMultipart('file', 'cloud-image.png', 'image/png', PNG_1X1);

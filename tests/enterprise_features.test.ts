@@ -453,7 +453,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Verify SAML user sees assigned Directory App in the App Switcher
     const samlTenantView = await app.inject({
       method: 'GET',
-      url: '/tenant',
+      url: '/tenant/users',
       headers: { cookie: buildCookieHeader(samlJar) },
     });
     assert.equal(samlTenantView.statusCode, 200);

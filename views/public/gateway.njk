@@ -65,8 +65,8 @@
         <div class="bh-panel-body bh-grid-2">
           {% for item in pages %}
           <a href="/public/{{ item.app_slug }}/{{ item.slug }}" class="bh-module-card" style="text-decoration:none; color:inherit;">
-            <div class="bh-module-head"><strong>{{ item.title }}</strong><span class="bh-pill bh-pill-ok">Public</span></div>
-            <p class="bh-hint" style="margin:6px 0 0;">{{ item.meta_description or 'Published resource' }}</p>
+            <div class="bh-module-card-top"><strong>{{ item.title }}</strong><span class="bh-pill bh-pill-ok">Public</span></div>
+            <p class="bh-hint" style="margin:0;">{{ item.meta_description or 'Published resource' }}</p>
           </a>
           {% endfor %}
         </div>

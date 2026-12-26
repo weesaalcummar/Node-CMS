@@ -104,12 +104,21 @@ export class SqliteAdapter implements DatabaseAdapter {
 
   public async ping(): Promise<{ ok: boolean; latencyMs: number; version: string }> {
     const start = Date.now();
-    this.db.prepare('SELECT 1 AS ok').all();
-    return {
-      ok: true,
-      latencyMs: Date.now() - start,
-      version: `SQLite ${this.version}`,
-    };
+    try {
+      const row = this.db.prepare('SELECT 1 AS ok').all()[0];
+      const ok = Number(row?.ok || 0) === 1;
+      return {
+        ok,
+        latencyMs: Date.now() - start,
+        version: `SQLite ${this.version}`,
+      };
+    } catch {
+      return {
+        ok: false,
+        latencyMs: Date.now() - start,
+        version: `SQLite ${this.version} (disconnected)`,
+      };
+    }
   }
 
   public async listTables(): Promise<string[]> {

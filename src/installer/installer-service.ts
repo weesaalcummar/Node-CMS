@@ -13,6 +13,8 @@ import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_c
 import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
 import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
 import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
+import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
+import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { CMS_VERSION, PRODUCT_ID, SUPPORTED_LANGUAGES, SUPPORTED_TIMEZONES } from '../core/constants.js';
@@ -183,8 +185,10 @@ export class InstallerService {
         tenantIsolationAndBrandingMigration,
         directoryStorageCommMigration,
         enterpriseRbacSamlIsolationMigration,
+        centralMediaManagementMigration,
+        vpnIpSecurityAndHealthMigration,
       ]);
-      steps.push('Executed database schema migrations (0001 - 0005)');
+      steps.push('Executed database schema migrations (0001 - 0007)');
 
       // 3. Generate secure secrets & installation ID
       const installationId = `bh_${crypto.randomBytes(12).toString('hex')}`;

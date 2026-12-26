@@ -612,6 +612,33 @@ export async function downloadObjectFromCloud(params: {
   };
 }
 
+export async function deleteObjectFromCloud(params: {
+  ctx: AppContext;
+  tenantId: string;
+  storageRef: string;
+  provider: string;
+}): Promise<boolean> {
+  const state = await getStorageState(params.ctx);
+  const cfg = state.config;
+  if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
+    return false;
+  }
+  const { accessKeyId, secretAccessKey } = await resolveStorageCredentials(params.ctx, cfg);
+  const objectKey =
+    params.storageRef.startsWith('tenants/') || (cfg.prefix && params.storageRef.startsWith(`${cfg.prefix}/`))
+      ? params.storageRef
+      : buildTenantObjectKey(cfg, params.tenantId, params.storageRef);
+
+  const res = await signedS3Fetch({
+    cfg,
+    accessKeyId,
+    secretAccessKey,
+    method: 'DELETE',
+    objectKey,
+  });
+  return res.ok || res.status === 404 || res.status === 204;
+}
+
 export async function migrateLocalTenantFilesToCloud(
   ctx: AppContext,
   tenantId: string,

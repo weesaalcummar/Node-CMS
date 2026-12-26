@@ -106,9 +106,11 @@ export class MigrationCenterService {
       archive.append(JSON.stringify(snapshot), { name: 'database/snapshot.json' });
 
       if (params.includeMedia) {
-        const mediaDir = path.join(this.paths.storageDir, 'media');
-        if (fs.existsSync(mediaDir)) {
-          archive.directory(mediaDir, 'media');
+        for (const sub of ['media', 'branding', 'avatars']) {
+          const dir = path.join(this.paths.storageDir, sub);
+          if (fs.existsSync(dir)) {
+            archive.directory(dir, sub);
+          }
         }
       }
 

@@ -4,7 +4,9 @@
 <main class="bh-auth-page">
   <div class="bh-auth-top {% block topClass %}{% endblock %}">
     <a href="/" class="bh-auth-logo-link" aria-label="{{ siteName or productName }}">
-      <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="{{ siteName or productName }}" />
+      <span class="bh-auth-brand-box">
+        <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="{{ siteName or productName }}" />
+      </span>
     </a>
   </div>
   {% block card %}{% endblock %}

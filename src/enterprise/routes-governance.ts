@@ -30,13 +30,7 @@ import {
 } from './rbac-service.js';
 import { isSafeWebhookTargetUrl } from './webhook-service.js';
 
-const BRANDING_SLOT_MAP = {
-  header_logo: 'header_logo_ref',
-  collapse_logo: 'collapse_logo_ref',
-  favicon: 'favicon_ref',
-} as const;
-
-type BrandingSlot = keyof typeof BRANDING_SLOT_MAP;
+import { BRANDING_SLOT_MAP, type BrandingSlot } from './media-service.js';
 
 const EXT_TO_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -46,35 +40,6 @@ const EXT_TO_MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml',
 };
-
-function validateBrandingImageBuffer(filename: string, buf: Buffer): { ok: true; ext: string; mime: string } | { ok: false; reason: string } {
-  if (buf.length === 0) return { ok: false, reason: 'Uploaded image file is empty.' };
-  if (buf.length > 2 * 1024 * 1024) return { ok: false, reason: 'Branding asset must be 2 MB or smaller.' };
-
-  const ext = path.extname(filename).toLowerCase();
-  const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  const isJpg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  const isWebp = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
-  const isIco = buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00;
-
-  if (ext === '.png' && isPng) return { ok: true, ext: '.png', mime: 'image/png' };
-  if ((ext === '.jpg' || ext === '.jpeg') && isJpg) return { ok: true, ext: '.jpg', mime: 'image/jpeg' };
-  if (ext === '.webp' && isWebp) return { ok: true, ext: '.webp', mime: 'image/webp' };
-  if (ext === '.ico' && isIco) return { ok: true, ext: '.ico', mime: 'image/x-icon' };
-
-  if (ext === '.svg') {
-    if (buf.length > 256 * 1024) return { ok: false, reason: 'SVG branding asset must be 256 KB or smaller.' };
-    const text = buf.toString('utf8');
-    if (!/<svg[\s>]/i.test(text)) return { ok: false, reason: 'Invalid SVG file header.' };
-    const dangerousSvgPattern = /<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\bon[a-z]+\s*=|javascript:|vbscript:|data:text\/html/i;
-    if (dangerousSvgPattern.test(text)) {
-      return { ok: false, reason: 'SVG rejected: embedded scripts, event handlers, or active content are prohibited.' };
-    }
-    return { ok: true, ext: '.svg', mime: 'image/svg+xml' };
-  }
-
-  return { ok: false, reason: 'Unsupported or mismatched image format. Allowed: PNG, JPG, WEBP, SVG, ICO.' };
-}
 
 export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext): void {
   // ===== PLUGIN CENTER (9 navigation tabs per PDF Section 19) =====
@@ -454,7 +419,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     return reply.redirect(`${backTo}?status=saved`);
   });
 
-  // Upload custom header logo, collapsed sidebar icon, or site favicon
+  // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
   app.post('/design/branding-asset', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
@@ -467,8 +432,8 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     }
 
     const slot = String(query.slot || '').trim() as BrandingSlot;
-    const colName = BRANDING_SLOT_MAP[slot];
-    if (!colName) {
+    const slotMeta = BRANDING_SLOT_MAP[slot];
+    if (!slotMeta) {
       return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding asset slot.'));
     }
 
@@ -484,51 +449,46 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     }
 
     const buf = await part.toBuffer();
-    const validation = validateBrandingImageBuffer(part.filename || 'asset', buf);
-    if (!validation.ok) {
-      return reply.redirect(`${backTo}?error=` + encodeURIComponent(validation.reason));
+    let mediaItem;
+    try {
+      mediaItem = await ctx.media.uploadMedia({
+        tenantId,
+        appId: DEFAULT_APP_ID,
+        ownerEmail: session.email,
+        originalName: part.filename || `${slot}.png`,
+        mimeType: part.mimetype || 'application/octet-stream',
+        buffer: buf,
+        visibility: 'private',
+        sourceContext: 'branding',
+        title: `${enterprise.activeTenant.name} ${slotMeta.label}`,
+      });
+    } catch (err) {
+      return reply.redirect(
+        `${backTo}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload branding asset.')
+      );
     }
 
-    const brandingRoot = path.resolve(ctx.paths.storageDir, 'branding', tenantId);
-    fs.mkdirSync(brandingRoot, { recursive: true, mode: 0o750 });
-    const fileName = `${slot}_${crypto.randomBytes(8).toString('hex')}${validation.ext}`;
-    const fullPath = path.resolve(brandingRoot, fileName);
-    if (!fullPath.startsWith(brandingRoot + path.sep)) {
-      return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unsafe asset path rejected.'));
-    }
-
-    fs.writeFileSync(fullPath, buf, { mode: 0o640 });
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
-
-    const existing = await db.query<Record<string, unknown>>(
-      `SELECT id, ${colName} AS prev_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
+    const existing = await db.query<{ id: number }>(
+      `SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
       [tenantId]
     );
-    const prevRef = existing.rows[0]?.prev_ref ? String(existing.rows[0].prev_ref) : null;
+
     if (existing.rows[0]) {
       await db.query(
-        `UPDATE ${db.table('tenant_branding')} SET ${colName} = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-        [fileName, session.email, now, existing.rows[0].id]
+        `UPDATE ${db.table('tenant_branding')}
+            SET ${slotMeta.refCol} = ?, ${slotMeta.fileIdCol} = ?, updated_by = ?, updated_at = ?
+          WHERE id = ?`,
+        [mediaItem.file_id, mediaItem.file_id, session.email, now, existing.rows[0].id]
       );
     } else {
       await db.query(
-        `INSERT INTO ${db.table('tenant_branding')} (tenant_id, app_id, theme_slug, primary_color, accent_color, ${colName}, updated_by, updated_at)
-         VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?)`,
-        [tenantId, DEFAULT_APP_ID, fileName, session.email, now]
+        `INSERT INTO ${db.table('tenant_branding')}
+          (tenant_id, app_id, theme_slug, primary_color, accent_color, ${slotMeta.refCol}, ${slotMeta.fileIdCol}, updated_by, updated_at)
+         VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?, ?)`,
+        [tenantId, DEFAULT_APP_ID, mediaItem.file_id, mediaItem.file_id, session.email, now]
       );
-    }
-
-    // Safely remove superseded asset file in the same slot after DB persistence succeeds
-    if (prevRef && prevRef !== fileName) {
-      const prevFullPath = path.resolve(brandingRoot, path.basename(prevRef));
-      if (prevFullPath.startsWith(brandingRoot + path.sep) && fs.existsSync(prevFullPath)) {
-        try {
-          fs.unlinkSync(prevFullPath);
-        } catch {
-          // Non-fatal
-        }
-      }
     }
 
     invalidateBrandingCache(tenantId);
@@ -537,7 +497,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       tenantId,
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: `Uploaded custom ${slot} for ${enterprise.activeTenant.name}`,
+      summary: `Uploaded custom ${slot} for ${enterprise.activeTenant.name} via Media Library (${mediaItem.file_id})`,
     });
     return reply.redirect(`${backTo}?status=asset_uploaded`);
   });
@@ -550,8 +510,8 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const body = (req.body || {}) as Record<string, string>;
     const backTo = body.redirect_to === '/tenant/branding' ? '/tenant/branding' : '/design';
     const slot = String(body.slot || '').trim() as BrandingSlot;
-    const colName = BRANDING_SLOT_MAP[slot];
-    if (!colName) return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
+    const slotMeta = BRANDING_SLOT_MAP[slot];
+    if (!slotMeta) return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
 
     const enterprise = await buildEnterpriseViewData(req, ctx);
     const tenantId = enterprise.activeTenant.tenant_id;
@@ -561,7 +521,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
 
     const db = ctx.dbManager.get();
     await db.query(
-      `UPDATE ${db.table('tenant_branding')} SET ${colName} = NULL, updated_by = ?, updated_at = ? WHERE tenant_id = ?`,
+      `UPDATE ${db.table('tenant_branding')}
+          SET ${slotMeta.refCol} = NULL, ${slotMeta.fileIdCol} = NULL, updated_by = ?, updated_at = ?
+        WHERE tenant_id = ?`,
       [session.email, new Date().toISOString(), tenantId]
     );
     invalidateBrandingCache(tenantId);
@@ -581,15 +543,47 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     isPublicPrimary: boolean,
     reply: import('fastify').FastifyReply
   ) => {
-    const colName = BRANDING_SLOT_MAP[slot as BrandingSlot];
-    if (!colName) return reply.code(404).send({ error: 'Branding slot not found.' });
+    const slotMeta = BRANDING_SLOT_MAP[slot as BrandingSlot];
+    if (!slotMeta) return reply.code(404).send({ error: 'Branding slot not found.' });
 
     const db = ctx.dbManager.get();
-    const res = await db.query<Record<string, string | null>>(
-      `SELECT ${colName} AS asset_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
-      [tenantId]
-    );
-    const assetRef = res.rows[0]?.asset_ref;
+    let assetRef: string | null = null;
+    let fileIdRef: string | null = null;
+    try {
+      const res = await db.query<{ asset_ref: string | null; file_id: string | null }>(
+        `SELECT ${slotMeta.refCol} AS asset_ref, ${slotMeta.fileIdCol} AS file_id
+           FROM ${db.table('tenant_branding')}
+          WHERE tenant_id = ?
+          ORDER BY updated_at DESC, id DESC
+          LIMIT 1`,
+        [tenantId]
+      );
+      assetRef = res.rows[0]?.asset_ref ?? null;
+      fileIdRef = res.rows[0]?.file_id ?? null;
+    } catch {
+      const res = await db.query<{ asset_ref: string | null }>(
+        `SELECT ${slotMeta.refCol} AS asset_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
+        [tenantId]
+      );
+      assetRef = res.rows[0]?.asset_ref ?? null;
+    }
+
+    const mediaFileId = fileIdRef || (assetRef && assetRef.startsWith('fil_') ? assetRef : null);
+    if (mediaFileId) {
+      const item = await ctx.media.getMediaItem(mediaFileId, tenantId);
+      if (item) {
+        const content = await ctx.media.readMediaBytes(item);
+        if (content) {
+          reply.header('X-Content-Type-Options', 'nosniff');
+          reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+          if (content.mimeType === 'image/svg+xml') {
+            reply.header('Content-Security-Policy', 'sandbox');
+          }
+          return reply.type(content.mimeType).send(content.buffer);
+        }
+      }
+    }
+
     if (!assetRef) return reply.code(404).send({ error: 'Custom branding asset not set.' });
 
     const brandingRoot = path.resolve(ctx.paths.storageDir, 'branding', tenantId);

@@ -43,22 +43,42 @@
         <span class="bh-panel-icon bh-text-orange">{{ icon('database') }}</span>
         <h2 class="bh-panel-title">Server Health &amp; Runtime</h2>
       </div>
-      {% if dbHealth.ok %}
-      <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Operational</span>
+      {% if dbHealth.ok and readinessSummary.readiness == 'healthy' %}
+      <span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span>Production Ready</span></span>
       {% else %}
-      <span class="bh-pill bh-pill-err">{{ icon('x-circle') }} Degraded</span>
+      <span class="bh-state bh-state-err">{{ icon('x-circle') }}<span>Unavailable ({{ dbHealth.status }})</span></span>
       {% endif %}
     </div>
     <div class="bh-panel-body">
       <div class="bh-kv-list">
         <div class="bh-kv-row">
-          <span class="bh-kv-key">Database Connection</span>
-          <span class="bh-kv-val mono">{{ dbHealth.driver }} ({{ dbHealth.prefix }}*) · {{ dbHealth.latencyMs }} ms</span>
+          <span class="bh-kv-key">Application Liveness</span>
+          <span class="bh-kv-val">
+            <span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span class="mono">{{ readinessSummary.liveness if readinessSummary else 'alive' }}</span></span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Database Connectivity</span>
+          <span class="bh-kv-val">
+            <span class="bh-state {% if dbHealth.ok %}bh-state-ok{% else %}bh-state-err{% endif %}">
+              {% if dbHealth.ok %}{{ icon('check-circle') }}{% else %}{{ icon('x-circle') }}{% endif %}
+              <span class="mono">{{ dbHealth.status or ('connected' if dbHealth.ok else 'disconnected') }} · {{ dbHealth.driver }} ({{ dbHealth.prefix }}*) · {{ dbHealth.latencyMs }} ms</span>
+            </span>
+          </span>
+        </div>
+        <div class="bh-kv-row">
+          <span class="bh-kv-key">Production Readiness</span>
+          <span class="bh-kv-val">
+            <span class="bh-state {% if readinessSummary and readinessSummary.readiness == 'healthy' %}bh-state-ok{% else %}bh-state-err{% endif %}">
+              {% if readinessSummary and readinessSummary.readiness == 'healthy' %}{{ icon('check-circle') }}{% else %}{{ icon('x-circle') }}{% endif %}
+              <span class="mono">{{ readinessSummary.readiness if readinessSummary else ('healthy' if dbHealth.ok else 'unavailable') }}</span>
+            </span>
+          </span>
         </div>
         <div class="bh-kv-row">
           <span class="bh-kv-key">Operating Mode</span>
           <span class="bh-kv-val">
-            <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
+            <span class="bh-state {% if operatingMode == 'multi_tenant' %}bh-state-ok{% else %}bh-state-muted{% endif %}">
               {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
             </span>
           </span>

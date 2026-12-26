@@ -16,6 +16,7 @@ import { getClientIp } from '../middleware/security.js';
 import { formatBytes, formatUptime, sanitizeSlugUrl } from '../utilities/format.js';
 import { getAvailableDiskBytes } from '../utilities/fs-safe.js';
 import { MigrationEngine } from '../database/migrations.js';
+import { probeFullHealth, probeLiveness } from '../core/health-service.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 
 function computeInitials(name: string): string {
@@ -51,32 +52,33 @@ const settingsSchema = z.object({
 });
 
 export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): void {
-  // Fast unauthenticated health endpoint for load balancers, OLS checks, and update verification
-  app.get('/health', async (_req, reply) => {
-    const installed = ctx.configStore.isInstalled();
-    let dbOk = true;
-    let dbLatencyMs: number | null = null;
-    if (installed && ctx.dbManager.isConnected()) {
-      try {
-        const p = await ctx.dbManager.get().ping();
-        dbOk = p.ok;
-        dbLatencyMs = p.latencyMs;
-      } catch {
-        dbOk = false;
-      }
-    }
-    const status = dbOk ? 'ok' : 'degraded';
-    return reply.code(dbOk ? 200 : 503).send({
-      status,
-      product: PRODUCT_ID,
-      version: ctx.configStore.getCurrentVersion() || CMS_VERSION,
-      installed,
-      maintenance: ctx.maintenance.isActive(),
-      database: installed ? (dbOk ? 'connected' : 'error') : 'not_configured',
-      dbLatencyMs,
-      uptimeSeconds: Math.floor((Date.now() - ctx.bootTime) / 1000),
-      nodeVersion: process.version,
+  // Separated Application Liveness Probe (HTTP 200 whenever HTTP process is responsive)
+  const handleLiveness = async (_req: unknown, reply: import('fastify').FastifyReply) => {
+    return reply.code(200).send(probeLiveness(ctx));
+  };
+  app.get('/health/live', handleLiveness);
+  app.get('/livez', handleLiveness);
+
+  // Separated Production Readiness Probe (HTTP 503 unless installed, DB connected & live, storage writable, and not in maintenance)
+  const handleReadiness = async (_req: unknown, reply: import('fastify').FastifyReply) => {
+    const report = await probeFullHealth(ctx);
+    return reply.code(report.httpStatus).send({
+      status: report.readiness.status,
+      ready: report.readiness.ready,
+      database: report.database,
+      readiness: report.readiness,
+      maintenance: report.maintenance,
+      installed: report.installed,
+      timestamp: report.timestamp,
     });
+  };
+  app.get('/health/ready', handleReadiness);
+  app.get('/readyz', handleReadiness);
+
+  // Combined Health, Liveness, Database Connectivity & Production Readiness endpoint
+  app.get('/health', async (_req, reply) => {
+    const report = await probeFullHealth(ctx);
+    return reply.code(report.httpStatus).send(report);
   });
 
   // Main administration dashboard
@@ -122,13 +124,19 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       installedAt: cfg.installedAt,
       timezone: cfg.timezone,
       language: cfg.language,
-      dbHealth: {
+        dbHealth: {
         ok: ping.ok,
+        status: ping.ok ? 'connected' : 'disconnected',
         driver: db.driver === 'mariadb' ? 'MariaDB / MySQL' : 'SQLite (Local)',
         version: ping.version,
         latencyMs: ping.latencyMs,
         prefix: db.prefix,
         migrationCount: migrationHistory.filter((m) => m.status === 'applied').length,
+      },
+      readinessSummary: {
+        liveness: 'alive',
+        database: ping.ok ? 'connected' : 'disconnected',
+        readiness: ping.ok && !ctx.maintenance.isActive() ? 'healthy' : 'unavailable',
       },
       systemHealth: {
         nodeVersion: process.version,

@@ -57,6 +57,13 @@ export interface DirectoryAppItem {
   role?: string;
 }
 
+export interface TenantAppMenuItem {
+  pluginId: string;
+  name: string;
+  version: string;
+  description: string | null;
+}
+
 export interface EnterpriseLayoutData {
   operatingMode: OperatingMode;
   panelMode: PanelMode;
@@ -64,6 +71,7 @@ export interface EnterpriseLayoutData {
   authorizedTenants: TenantSummary[];
   authorizedApps: AppLauncherItem[];
   directoryApps: DirectoryAppItem[];
+  tenantAppMenus: TenantAppMenuItem[];
   activeApp: AppLauncherItem;
   activeBranding: EnterpriseBrandingState;
   adminInitials: string;
@@ -225,6 +233,12 @@ function brandingFileExists(ctx: AppContext, tenantId: string, ref: string | nul
   return full.startsWith(brandingRoot + path.sep) && fs.existsSync(full);
 }
 
+function brandingSlotActive(ctx: AppContext, tenantId: string, fileId: string | null | undefined, ref: string | null | undefined): boolean {
+  if (fileId && fileId.startsWith('fil_')) return true;
+  if (ref && ref.startsWith('fil_')) return true;
+  return brandingFileExists(ctx, tenantId, ref);
+}
+
 interface BrandingDbRow {
   theme_slug: string;
   primary_color: string;
@@ -233,6 +247,9 @@ interface BrandingDbRow {
   header_logo_ref?: string | null;
   collapse_logo_ref?: string | null;
   favicon_ref?: string | null;
+  header_logo_file_id?: string | null;
+  collapse_logo_file_id?: string | null;
+  favicon_file_id?: string | null;
   updated_at: string;
 }
 
@@ -246,7 +263,9 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
   let row: BrandingDbRow | undefined;
   try {
     const brandingRes = await db.query<BrandingDbRow>(
-      `SELECT theme_slug, primary_color, accent_color, logo_file_id, header_logo_ref, collapse_logo_ref, favicon_ref, updated_at
+      `SELECT theme_slug, primary_color, accent_color, logo_file_id,
+              header_logo_ref, collapse_logo_ref, favicon_ref,
+              header_logo_file_id, collapse_logo_file_id, favicon_file_id, updated_at
          FROM ${db.table('tenant_branding')}
         WHERE tenant_id = ?
         ORDER BY updated_at DESC, id DESC
@@ -255,15 +274,27 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
     );
     row = brandingRes.rows[0];
   } catch {
-    const fallbackRes = await db.query<BrandingDbRow>(
-      `SELECT theme_slug, primary_color, accent_color, logo_file_id, updated_at
-         FROM ${db.table('tenant_branding')}
-        WHERE tenant_id = ?
-        ORDER BY updated_at DESC, id DESC
-        LIMIT 1`,
-      [tenantId]
-    );
-    row = fallbackRes.rows[0];
+    try {
+      const midRes = await db.query<BrandingDbRow>(
+        `SELECT theme_slug, primary_color, accent_color, logo_file_id, header_logo_ref, collapse_logo_ref, favicon_ref, updated_at
+           FROM ${db.table('tenant_branding')}
+          WHERE tenant_id = ?
+          ORDER BY updated_at DESC, id DESC
+          LIMIT 1`,
+        [tenantId]
+      );
+      row = midRes.rows[0];
+    } catch {
+      const fallbackRes = await db.query<BrandingDbRow>(
+        `SELECT theme_slug, primary_color, accent_color, logo_file_id, updated_at
+           FROM ${db.table('tenant_branding')}
+          WHERE tenant_id = ?
+          ORDER BY updated_at DESC, id DESC
+          LIMIT 1`,
+        [tenantId]
+      );
+      row = fallbackRes.rows[0];
+    }
   }
   brandingRowCache.set(cacheKey, { row, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
   return row;
@@ -291,9 +322,12 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
   const row = await resolveTenantBrandingRow(ctx, PRIMARY_TENANT_ID);
   if (!row) return defaultState;
   const versionTag = encodeURIComponent(row.updated_at || '1');
-  const headerRef = brandingFileExists(ctx, PRIMARY_TENANT_ID, row.header_logo_ref) ? row.header_logo_ref ?? null : null;
-  const collapseRef = brandingFileExists(ctx, PRIMARY_TENANT_ID, row.collapse_logo_ref) ? row.collapse_logo_ref ?? null : null;
-  const faviconRef = brandingFileExists(ctx, PRIMARY_TENANT_ID, row.favicon_ref) ? row.favicon_ref ?? null : null;
+  const hasHeader = brandingSlotActive(ctx, PRIMARY_TENANT_ID, row.header_logo_file_id, row.header_logo_ref);
+  const hasCollapse = brandingSlotActive(ctx, PRIMARY_TENANT_ID, row.collapse_logo_file_id, row.collapse_logo_ref);
+  const hasFavicon = brandingSlotActive(ctx, PRIMARY_TENANT_ID, row.favicon_file_id, row.favicon_ref);
+  const headerRef = hasHeader ? (row.header_logo_file_id || row.header_logo_ref || null) : null;
+  const collapseRef = hasCollapse ? (row.collapse_logo_file_id || row.collapse_logo_ref || null) : null;
+  const faviconRef = hasFavicon ? (row.favicon_file_id || row.favicon_ref || null) : null;
   return {
     theme_slug: row.theme_slug || 'baskethunt-enterprise',
     primary_color: row.primary_color || '#FF6B00',
@@ -302,12 +336,12 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     header_logo_ref: headerRef,
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
-    headerLogoUrl: headerRef ? `/branding/public/header_logo?v=${versionTag}` : '/assets/images/baskethunt-wordmark.svg',
-    collapseLogoUrl: collapseRef ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
-    faviconUrl: faviconRef ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/logo-mark.svg',
-    hasCustomHeaderLogo: Boolean(headerRef),
-    hasCustomCollapseLogo: Boolean(collapseRef),
-    hasCustomFavicon: Boolean(faviconRef),
+    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : '/assets/images/baskethunt-wordmark.svg',
+    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
+    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/logo-mark.svg',
+    hasCustomHeaderLogo: hasHeader,
+    hasCustomCollapseLogo: hasCollapse,
+    hasCustomFavicon: hasFavicon,
   };
 }
 
@@ -348,15 +382,12 @@ export async function buildEnterpriseViewData(
   const brandingRow = await resolveTenantBrandingRow(ctx, activeTenantId);
   const versionTag = encodeURIComponent(brandingRow?.updated_at || '1');
   const encodedTenant = encodeURIComponent(activeTenantId);
-  const headerRef = brandingRow && brandingFileExists(ctx, activeTenantId, brandingRow.header_logo_ref)
-    ? brandingRow.header_logo_ref ?? null
-    : null;
-  const collapseRef = brandingRow && brandingFileExists(ctx, activeTenantId, brandingRow.collapse_logo_ref)
-    ? brandingRow.collapse_logo_ref ?? null
-    : null;
-  const faviconRef = brandingRow && brandingFileExists(ctx, activeTenantId, brandingRow.favicon_ref)
-    ? brandingRow.favicon_ref ?? null
-    : null;
+  const hasHeader = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.header_logo_file_id, brandingRow.header_logo_ref));
+  const hasCollapse = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.collapse_logo_file_id, brandingRow.collapse_logo_ref));
+  const hasFavicon = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.favicon_file_id, brandingRow.favicon_ref));
+  const headerRef = hasHeader ? (brandingRow?.header_logo_file_id || brandingRow?.header_logo_ref || null) : null;
+  const collapseRef = hasCollapse ? (brandingRow?.collapse_logo_file_id || brandingRow?.collapse_logo_ref || null) : null;
+  const faviconRef = hasFavicon ? (brandingRow?.favicon_file_id || brandingRow?.favicon_ref || null) : null;
 
   const activeBranding: EnterpriseBrandingState = {
     theme_slug: brandingRow?.theme_slug || 'baskethunt-enterprise',
@@ -366,18 +397,18 @@ export async function buildEnterpriseViewData(
     header_logo_ref: headerRef,
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
-    headerLogoUrl: headerRef
+    headerLogoUrl: hasHeader
       ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}`
       : '/assets/images/baskethunt-wordmark.svg',
-    collapseLogoUrl: collapseRef
+    collapseLogoUrl: hasCollapse
       ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}`
       : '/assets/images/logo-mark.svg',
-    faviconUrl: faviconRef
+    faviconUrl: hasFavicon
       ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
       : '/assets/images/logo-mark.svg',
-    hasCustomHeaderLogo: Boolean(headerRef),
-    hasCustomCollapseLogo: Boolean(collapseRef),
-    hasCustomFavicon: Boolean(faviconRef),
+    hasCustomHeaderLogo: hasHeader,
+    hasCustomCollapseLogo: hasCollapse,
+    hasCustomFavicon: hasFavicon,
   };
 
   let adminAvatarUrl: string | null = null;
@@ -388,6 +419,7 @@ export async function buildEnterpriseViewData(
     let meta:
       | {
           avatar_ref: string | null;
+          avatar_file_id?: string | null;
           mfa_enabled: number;
           oidc_provider: string | null;
           directory_apps_json?: string | null;
@@ -397,12 +429,13 @@ export async function buildEnterpriseViewData(
     try {
       const adminMeta = await db.query<{
         avatar_ref: string | null;
+        avatar_file_id: string | null;
         mfa_enabled: number;
         oidc_provider: string | null;
         directory_apps_json: string | null;
         updated_at: string;
       }>(
-        `SELECT avatar_ref, mfa_enabled, oidc_provider, directory_apps_json, updated_at
+        `SELECT avatar_ref, avatar_file_id, mfa_enabled, oidc_provider, directory_apps_json, updated_at
            FROM ${db.table('administrators')}
           WHERE id = ?
           LIMIT 1`,
@@ -410,19 +443,36 @@ export async function buildEnterpriseViewData(
       );
       meta = adminMeta.rows[0];
     } catch {
-      const adminMeta = await db.query<{
-        avatar_ref: string | null;
-        mfa_enabled: number;
-        oidc_provider: string | null;
-        updated_at: string;
-      }>(
-        `SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
-           FROM ${db.table('administrators')}
-          WHERE id = ?
-          LIMIT 1`,
-        [session.adminId]
-      );
-      meta = adminMeta.rows[0];
+      try {
+        const adminMeta = await db.query<{
+          avatar_ref: string | null;
+          mfa_enabled: number;
+          oidc_provider: string | null;
+          directory_apps_json: string | null;
+          updated_at: string;
+        }>(
+          `SELECT avatar_ref, mfa_enabled, oidc_provider, directory_apps_json, updated_at
+             FROM ${db.table('administrators')}
+            WHERE id = ?
+            LIMIT 1`,
+          [session.adminId]
+        );
+        meta = adminMeta.rows[0];
+      } catch {
+        const adminMeta = await db.query<{
+          avatar_ref: string | null;
+          mfa_enabled: number;
+          oidc_provider: string | null;
+          updated_at: string;
+        }>(
+          `SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
+             FROM ${db.table('administrators')}
+            WHERE id = ?
+            LIMIT 1`,
+          [session.adminId]
+        );
+        meta = adminMeta.rows[0];
+      }
     }
     if (meta) {
       adminMfaEnabled = Boolean(meta.mfa_enabled);
@@ -444,7 +494,9 @@ export async function buildEnterpriseViewData(
           directoryApps = [];
         }
       }
-      if (meta.avatar_ref) {
+      if (meta.avatar_file_id || (meta.avatar_ref && meta.avatar_ref.startsWith('fil_'))) {
+        adminAvatarUrl = `/profile/avatar/${session.adminId}?v=${encodeURIComponent(meta.updated_at || '1')}`;
+      } else if (meta.avatar_ref) {
         const avatarRoot = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
         const avatarFile = path.resolve(avatarRoot, path.basename(meta.avatar_ref));
         if (avatarFile.startsWith(avatarRoot + path.sep) && fs.existsSync(avatarFile)) {
@@ -453,7 +505,30 @@ export async function buildEnterpriseViewData(
       }
     }
   } catch {
-    // Migration 0004/0005 may not yet be present in early bootstrap tests
+    // Migration 0004/0005/0006 may not yet be present in early bootstrap tests
+  }
+
+  let tenantAppMenus: TenantAppMenuItem[] = [];
+  try {
+    const plugRes = await db.query<{
+      plugin_id: string;
+      name: string;
+      version: string;
+      description: string | null;
+    }>(
+      `SELECT plugin_id, name, version, description
+         FROM ${db.table('plugins')}
+        WHERE status = 'active' AND compliance_status = 'verified'
+        ORDER BY name ASC`
+    );
+    tenantAppMenus = plugRes.rows.map((p) => ({
+      pluginId: p.plugin_id,
+      name: p.name,
+      version: p.version,
+      description: p.description,
+    }));
+  } catch {
+    tenantAppMenus = [];
   }
 
   return {
@@ -463,6 +538,7 @@ export async function buildEnterpriseViewData(
     authorizedTenants: tenantInfo.authorizedTenants,
     authorizedApps: [singleApp],
     directoryApps,
+    tenantAppMenus,
     activeApp: singleApp,
     activeBranding,
     adminInitials: computeInitials(session.fullName),

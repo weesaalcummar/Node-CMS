@@ -5,26 +5,44 @@
   <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
 
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
-    <a href="{% if panelMode == 'tenant_admin' %}/tenant{% else %}/{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
-      <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
-      <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" />
+    <a href="{% if panelMode == 'tenant_admin' %}/tenant/users{% else %}/{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
+      <span class="bh-brand-box bh-brand-box-expanded">
+        <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
+      </span>
+      <span class="bh-brand-box bh-brand-box-mini">
+        <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" />
+      </span>
     </a>
 
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
       <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head open" @click="toggleGroup('tenant')" :class="{ open: openGroup === 'tenant' }">
+        <button type="button" class="bh-nav-group-head open" @click="toggleGroup('apps')" :class="{ open: openGroup === 'apps' || openGroup === 'tenant' }">
+          <span class="bh-nav-group-icon">{{ icon('grid') }}</span>
+          <span class="bh-nav-group-label">Applications</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items">
+          {% if tenantAppMenus and tenantAppMenus.length %}
+            {% for appMenu in tenantAppMenus %}
+            <a href="/tenant/app/{{ appMenu.pluginId }}" class="bh-nav-link {% if activeNav == ('tenant-app-' + appMenu.pluginId) %}active{% endif %}">{{ icon('grid') }}<span>{{ appMenu.name }}</span></a>
+            {% endfor %}
+          {% else %}
+            <div class="bh-nav-empty-note">No active applications installed.</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head open" @click="toggleGroup('tenant')" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
           <span class="bh-nav-group-icon">{{ icon('building') }}</span>
           <span class="bh-nav-group-label">Application Admin</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items">
-          <a href="/tenant" class="bh-nav-link {% if activeNav == 'tenant-dashboard' %}active{% endif %}">{{ icon('dashboard') }}<span>Tenant Dashboard</span></a>
-          <a href="/tenant/application" class="bh-nav-link {% if activeNav == 'tenant-app' %}active{% endif %}">{{ icon('grid') }}<span>Application Workspace</span></a>
           <a href="/tenant/users" class="bh-nav-link {% if activeNav == 'tenant-users' %}active{% endif %}">{{ icon('users') }}<span>Users and Roles</span></a>
           <a href="/tenant/branding" class="bh-nav-link {% if activeNav == 'tenant-branding' %}active{% endif %}">{{ icon('palette') }}<span>Theme and Branding</span></a>
-          <a href="/tenant/ip-security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP Security</span></a>
-          <a href="/tenant/usage" class="bh-nav-link {% if activeNav == 'tenant-usage' %}active{% endif %}">{{ icon('gauge') }}<span>Usage &amp; Entitlements</span></a>
+          <a href="/tenant/ip-security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
           <a href="/tenant/audit" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
           <a href="/tenant/settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
         </div>
@@ -118,8 +136,9 @@
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'services' || sidebarCollapsed" x-cloak>
+          <a href="/media" class="bh-nav-link {% if activeNav == 'media-library' %}active{% endif %}">{{ icon('image') }}<span>Media Library</span></a>
           <a href="/modules/storage" class="bh-nav-link {% if activeNav == 'mod-storage' %}active{% endif %}">{{ icon('hard-drive') }}<span>Storage Management</span></a>
-          <a href="/modules/media" class="bh-nav-link {% if activeNav == 'mod-media' %}active{% endif %}">{{ icon('image') }}<span>Media Optimization</span></a>
+          <a href="/modules/media" class="bh-nav-link {% if activeNav == 'mod-media' %}active{% endif %}">{{ icon('video') }}<span>Media Optimization</span></a>
           <a href="/modules/communication" class="bh-nav-link {% if activeNav == 'mod-communication' %}active{% endif %}">{{ icon('mail') }}<span>Communication Center</span></a>
           <a href="/modules/tenants" class="bh-nav-link {% if activeNav == 'mod-tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenant Sync (Mod 2)</span></a>
         </div>

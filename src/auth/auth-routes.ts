@@ -18,7 +18,8 @@ import {
   verifyPreAuthCsrf,
 } from '../middleware/security.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
-import { buildEnterpriseViewData, getPublicPrimaryBranding } from '../enterprise/enterprise-context.js';
+import { buildEnterpriseViewData, getPublicPrimaryBranding, resolveActiveTenant } from '../enterprise/enterprise-context.js';
+import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from '../enterprise/bootstrap.js';
 import {
   createAuthorizationRequest,
   getOidcState,
@@ -772,50 +773,40 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       return reply.redirect('/profile?error=' + encodeURIComponent('Select a PNG, JPEG, or WebP photo (max 2 MB).'));
     }
     const buf = await part.toBuffer();
-    if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
-      return reply.redirect('/profile?error=' + encodeURIComponent('Photo must be between 1 byte and 2 MB.'));
-    }
-    const sig = detectImageExt(buf);
-    if (!sig) {
-      return reply.redirect('/profile?error=' + encodeURIComponent('Unsupported image format. Upload PNG, JPG, or WebP.'));
-    }
+    const tenantInfo = await resolveActiveTenant(req, ctx);
+    const tenantId = tenantInfo.activeTenant.tenant_id || PRIMARY_TENANT_ID;
 
-    const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
-    fs.mkdirSync(avatarDir, { recursive: true, mode: 0o750 });
-    const fileName = `avatar_${crypto.randomBytes(8).toString('hex')}${sig.ext}`;
-    const fullPath = path.resolve(avatarDir, fileName);
-    if (!fullPath.startsWith(avatarDir + path.sep)) {
-      return reply.redirect('/profile?error=' + encodeURIComponent('Invalid file path.'));
+    let mediaItem;
+    try {
+      mediaItem = await ctx.media.uploadMedia({
+        tenantId,
+        appId: DEFAULT_APP_ID,
+        ownerEmail: session.email,
+        originalName: part.filename || 'avatar.png',
+        mimeType: part.mimetype || 'application/octet-stream',
+        buffer: buf,
+        visibility: 'private',
+        sourceContext: 'avatar',
+        title: `${session.fullName} Profile Photo`,
+      });
+    } catch (err) {
+      return reply.redirect(
+        '/profile?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload profile avatar.')
+      );
     }
 
     const db = ctx.dbManager.get();
-    const prev = await db.query<{ avatar_ref: string | null }>(
-      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
-      [session.adminId]
-    );
-    fs.writeFileSync(fullPath, buf, { mode: 0o640 });
     await db.query(
-      `UPDATE ${db.table('administrators')} SET avatar_ref = ?, updated_at = ? WHERE id = ?`,
-      [fileName, new Date().toISOString(), session.adminId]
+      `UPDATE ${db.table('administrators')} SET avatar_file_id = ?, avatar_ref = ?, updated_at = ? WHERE id = ?`,
+      [mediaItem.file_id, mediaItem.file_id, new Date().toISOString(), session.adminId]
     );
-
-    const prevRef = prev.rows[0]?.avatar_ref;
-    if (prevRef && prevRef !== fileName) {
-      const prevPath = path.resolve(avatarDir, path.basename(prevRef));
-      if (prevPath.startsWith(avatarDir + path.sep) && fs.existsSync(prevPath)) {
-        try {
-          fs.unlinkSync(prevPath);
-        } catch {
-          // Non-fatal
-        }
-      }
-    }
 
     await ctx.audit.log({
       eventType: 'profile.avatar_updated',
+      tenantId,
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: 'Updated profile avatar photo',
+      summary: `Updated profile avatar photo via Media Library (${mediaItem.file_id})`,
     });
     return reply.redirect('/profile?status=avatar_saved#photo');
   });
@@ -826,26 +817,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     requireValidCsrf(req, session.csrfToken);
 
     const db = ctx.dbManager.get();
-    const prev = await db.query<{ avatar_ref: string | null }>(
-      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
-      [session.adminId]
-    );
-    const prevRef = prev.rows[0]?.avatar_ref;
     await db.query(
-      `UPDATE ${db.table('administrators')} SET avatar_ref = NULL, updated_at = ? WHERE id = ?`,
+      `UPDATE ${db.table('administrators')} SET avatar_file_id = NULL, avatar_ref = NULL, updated_at = ? WHERE id = ?`,
       [new Date().toISOString(), session.adminId]
     );
-    if (prevRef) {
-      const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
-      const fullPath = path.resolve(avatarDir, path.basename(prevRef));
-      if (fullPath.startsWith(avatarDir + path.sep) && fs.existsSync(fullPath)) {
-        try {
-          fs.unlinkSync(fullPath);
-        } catch {
-          // Non-fatal
-        }
-      }
-    }
     return reply.redirect('/profile?status=avatar_reset#photo');
   });
 
@@ -861,11 +836,36 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       return reply.code(403).send({ error: 'Forbidden' });
     }
     const db = ctx.dbManager.get();
-    const res = await db.query<{ avatar_ref: string | null }>(
-      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
-      [idNum]
-    );
-    const ref = res.rows[0]?.avatar_ref;
+    let ref: string | null = null;
+    let fileId: string | null = null;
+    try {
+      const res = await db.query<{ avatar_ref: string | null; avatar_file_id: string | null }>(
+        `SELECT avatar_ref, avatar_file_id FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+        [idNum]
+      );
+      ref = res.rows[0]?.avatar_ref ?? null;
+      fileId = res.rows[0]?.avatar_file_id ?? null;
+    } catch {
+      const res = await db.query<{ avatar_ref: string | null }>(
+        `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+        [idNum]
+      );
+      ref = res.rows[0]?.avatar_ref ?? null;
+    }
+
+    const mediaId = fileId || (ref && ref.startsWith('fil_') ? ref : null);
+    if (mediaId) {
+      const item = await ctx.media.getMediaItem(mediaId);
+      if (item) {
+        const content = await ctx.media.readMediaBytes(item);
+        if (content) {
+          reply.header('X-Content-Type-Options', 'nosniff');
+          reply.header('Cache-Control', 'private, max-age=300');
+          return reply.type(content.mimeType).send(content.buffer);
+        }
+      }
+    }
+
     if (!ref) return reply.code(404).send();
     const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(idNum));
     const full = path.resolve(avatarDir, path.basename(ref));
@@ -874,6 +874,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
     const ext = path.extname(full).toLowerCase();
     const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+    reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Cache-Control', 'private, max-age=300');
     return reply.type(mime).send(fs.createReadStream(full));
   });

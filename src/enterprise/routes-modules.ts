@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { PRODUCT_NAME } from '../core/constants.js';
@@ -8,10 +6,17 @@ import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { formatBytes } from '../utilities/format.js';
-import { PRIMARY_TENANT_ID } from './bootstrap.js';
+import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
 import { DETACHABLE_MODULE_MAP, DETACHABLE_MODULE_SPECS, MODULE_STATUS_LABELS } from './module-contracts.js';
 import { assertTenantAccess, buildEnterpriseViewData, getOperatingMode, requireSuperAdmin } from './enterprise-context.js';
-import { isValidCidrOrIp } from './ip-policy.js';
+import { parseIpRuleInput } from './ip-policy.js';
+import {
+  createTenantVpnConnection,
+  deleteTenantVpnConnection,
+  listTenantVpnConnections,
+  toggleTenantVpnConnection,
+  verifyTenantVpnConnection,
+} from './vpn-service.js';
 import {
   activateCentralIdentity,
   getOidcState,
@@ -23,13 +28,11 @@ import {
 } from './oidc-service.js';
 import {
   activateCloudStorage,
-  downloadObjectFromCloud,
   getStorageState,
   migrateLocalTenantFilesToCloud,
   resetToLocalStorage,
   saveStorageConfiguration,
   testStorageConnection,
-  uploadObjectToCloud,
 } from './s3-storage-service.js';
 import {
   activateEmailChannelMode,
@@ -252,7 +255,12 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         ? String(query.tab)
         : 'providers';
     } else if (moduleKey === 'ip-security') {
-      extra.rules = (await db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [activeTenantId])).rows;
+      const [rulesRes, vpns] = await Promise.all([
+        db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [activeTenantId]),
+        listTenantVpnConnections(ctx, activeTenantId),
+      ]);
+      extra.rules = rulesRes.rows;
+      extra.vpnConnections = vpns;
       extra.cacheSize = ctx.ipPolicy.getCacheSize();
       extra.clientIp = getClientIp(req);
       extra.ipTestResult = query.ip_result || null;
@@ -826,60 +834,23 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       return reply.redirect('/modules/storage?error=' + encodeURIComponent('Select a file to upload.'));
     }
 
-    const originalName = path.basename(part.filename || 'file.bin');
-    const fileId = `fil_${crypto.randomBytes(8).toString('hex')}`;
-    const storedName = `${fileId}_${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const buf = await part.toBuffer();
-    const checksum = crypto.createHash('sha256').update(buf).digest('hex');
-    const mime = part.mimetype || 'application/octet-stream';
-    const category = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'document';
-    const db = ctx.dbManager.get();
-    const now = new Date().toISOString();
-
-    const storageState = await getStorageState(ctx);
-    let usedProvider = 'local';
-    let bucket: string | null = null;
-    let etag: string | null = null;
-    let storageRef = `${tenantId}/${storedName}`;
-
-    if (storageState.activeProvider !== 'local' && storageState.centralStatus === 'verified') {
-      try {
-        const uploaded = await uploadObjectToCloud({
-          ctx,
-          tenantId,
-          storedRef: storedName,
-          data: buf,
-          contentType: mime,
-        });
-        usedProvider = storageState.activeProvider;
-        bucket = uploaded.bucket;
-        etag = uploaded.etag;
-        storageRef = uploaded.objectKey;
-      } catch (err) {
-        return reply.redirect('/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Cloud upload failed.'));
-      }
-    } else {
-      const tenantDir = path.join(ctx.paths.storageDir, 'media', tenantId);
-      fs.mkdirSync(tenantDir, { recursive: true, mode: 0o750 });
-      const fullPath = path.resolve(tenantDir, storedName);
-      if (!fullPath.startsWith(tenantDir + path.sep)) {
-        return reply.redirect('/modules/storage?error=' + encodeURIComponent('Unsafe filename rejected.'));
-      }
-      fs.writeFileSync(fullPath, buf, { mode: 0o640 });
+    try {
+      await ctx.media.uploadMedia({
+        tenantId,
+        appId: DEFAULT_APP_ID,
+        ownerEmail: session.email,
+        originalName: part.filename || 'file.bin',
+        mimeType: part.mimetype || 'application/octet-stream',
+        buffer: buf,
+        visibility: 'private',
+        sourceContext: 'storage',
+      });
+    } catch (err) {
+      return reply.redirect(
+        '/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Upload failed.')
+      );
     }
-
-    await db.query(
-      `INSERT INTO ${db.table('storage_files')}
-        (file_id, tenant_id, app_id, owner_email, original_name, storage_ref, provider, bucket, etag, mime_type, size_bytes, checksum_sha256, visibility, category, created_at)
-       VALUES (?, ?, 'app_central_cms', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'private', ?, ?)`,
-      [fileId, tenantId, session.email, originalName, storageRef, usedProvider, bucket, etag, mime, buf.length, checksum, category, now]
-    );
-
-    await db.query(
-      `INSERT INTO ${db.table('analytics_events')} (event_id, event_name, tenant_id, app_id, actor_ref, payload_json, created_at)
-       VALUES (?, 'file_uploaded', ?, 'app_central_cms', ?, ?, ?)`,
-      [`evt_${crypto.randomBytes(8).toString('hex')}`, tenantId, session.email, JSON.stringify({ category, sizeBytes: buf.length, provider: usedProvider }), now]
-    );
 
     return reply.redirect('/modules/storage?status=file_uploaded');
   });
@@ -892,45 +863,19 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, enterprise.activeTenant.tenant_id))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
     }
-    const db = ctx.dbManager.get();
 
-    const res = await db.query<{
-      file_id: string;
-      tenant_id: string;
-      original_name: string;
-      storage_ref: string;
-      provider: string;
-      mime_type: string;
-    }>(
-      `SELECT file_id, tenant_id, original_name, storage_ref, provider, mime_type
-         FROM ${db.table('storage_files')}
-        WHERE file_id = ? AND tenant_id = ?
-        LIMIT 1`,
-      [fileId, enterprise.activeTenant.tenant_id]
-    );
-    const row = res.rows[0];
-    if (!row) return reply.code(404).send({ error: 'File not found in active tenant scope.' });
+    const item = await ctx.media.getMediaItem(fileId, enterprise.activeTenant.tenant_id);
+    if (!item) return reply.code(404).send({ error: 'File not found in active tenant scope.' });
 
-    reply.header('Content-Disposition', `attachment; filename="${row.original_name.replace(/"/g, '')}"`);
+    const content = await ctx.media.readMediaBytes(item);
+    if (!content) return reply.code(404).send({ error: 'File object unavailable.' });
 
-    if (row.provider !== 'local') {
-      const cloudObj = await downloadObjectFromCloud({
-        ctx,
-        tenantId: row.tenant_id,
-        storageRef: row.storage_ref,
-        provider: row.provider,
-      });
-      if (cloudObj) {
-        return reply.type(row.mime_type || cloudObj.contentType || 'application/octet-stream').send(cloudObj.body);
-      }
+    reply.header('X-Content-Type-Options', 'nosniff');
+    if (item.mime_type === 'image/svg+xml' || item.mime_type === 'application/pdf') {
+      reply.header('Content-Security-Policy', 'sandbox');
     }
-
-    const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
-    const resolved = path.resolve(mediaRoot, row.storage_ref);
-    if (!resolved.startsWith(mediaRoot + path.sep) || !fs.existsSync(resolved)) {
-      return reply.code(404).send({ error: 'File object unavailable.' });
-    }
-    return reply.type(row.mime_type || 'application/octet-stream').send(fs.createReadStream(resolved));
+    reply.header('Content-Disposition', `attachment; filename="${item.original_name.replace(/["\r\n\\]/g, '_')}"`);
+    return reply.type(content.mimeType || 'application/octet-stream').send(content.buffer);
   });
 
   // --- Module 4: Universal Search & Indexing ---
@@ -1423,25 +1368,44 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued`);
   });
 
-  // --- Module 9: Application IP Security (IPv4/IPv6/CIDR + cache invalidation + fail closed) ---
+  // --- Module 9: Application IP & Site-to-Site VPN Security (Static IP + CIDR + VPN + fail closed) ---
   app.post('/modules/ip-security/rules', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     const body = (req.body || {}) as Record<string, string>;
-    const cidr = String(body.cidr_rule || '').trim();
+    const rawValue = body.rule_type === 'static_ip'
+      ? (body.static_ip || body.cidr_rule || '')
+      : body.rule_type === 'cidr'
+        ? (body.cidr_range || body.cidr_rule || '')
+        : (body.cidr_rule || body.static_ip || body.cidr_range || '');
+
+    const parsed = parseIpRuleInput(body.rule_type, rawValue);
+    if (!parsed.valid) {
+      return reply.redirect('/modules/ip-security?error=' + encodeURIComponent(parsed.error));
+    }
+
     const action = body.action === 'deny' ? 'deny' : 'allow';
     const scope = body.scope === 'application' ? 'application' : 'tenant';
     const appId = scope === 'application' ? String(body.app_id || 'app_central_cms') : null;
-    if (!isValidCidrOrIp(cidr)) {
-      return reply.redirect('/modules/ip-security?error=' + encodeURIComponent('Enter a valid IPv4, IPv6, or CIDR range (e.g., 10.0.0.0/8 or 2001:db8::/32).'));
-    }
     const db = ctx.dbManager.get();
     await db.query(
-      `INSERT INTO ${db.table('ip_policies')} (policy_id, tenant_id, app_id, scope, action, cidr_rule, label, enabled, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      [`ip_${crypto.randomBytes(6).toString('hex')}`, enterprise.activeTenant.tenant_id, appId, scope, action, cidr, String(body.label || '').slice(0, 120) || null, session.email, new Date().toISOString()]
+      `INSERT INTO ${db.table('ip_policies')} (policy_id, tenant_id, app_id, scope, rule_type, action, cidr_rule, label, enabled, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [
+        `ip_${crypto.randomBytes(6).toString('hex')}`,
+        enterprise.activeTenant.tenant_id,
+        appId,
+        scope,
+        parsed.ruleType,
+        action,
+        parsed.normalized,
+        String(body.label || '').slice(0, 120) || null,
+        session.email,
+        new Date().toISOString(),
+      ]
     );
     ctx.ipPolicy.invalidateTenant(enterprise.activeTenant.tenant_id);
     await ctx.audit.log({
@@ -1449,13 +1413,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       tenantId: enterprise.activeTenant.tenant_id,
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: `Added ${scope} ${action} rule ${cidr}`,
+      summary: `Added ${scope} ${parsed.ruleType} ${action} rule ${parsed.normalized}`,
     });
     return reply.redirect('/modules/ip-security?status=rule_added');
   });
 
   app.post('/modules/ip-security/rules/:policyId/toggle', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { policyId } = req.params as { policyId: string };
@@ -1486,6 +1451,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/ip-security/rules/:policyId/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { policyId } = req.params as { policyId: string };
@@ -1499,8 +1465,85 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     return reply.redirect('/modules/ip-security?status=rule_removed');
   });
 
+  app.post('/modules/ip-security/vpn', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const body = (req.body || {}) as Record<string, string>;
+
+    const created = await createTenantVpnConnection(ctx, {
+      tenantId,
+      actorEmail: session.email,
+      name: body.name || '',
+      protocol: body.protocol || 'ipsec_ikev2',
+      remoteGatewayIp: body.remote_gateway_ip || '',
+      localGatewayIp: body.local_gateway_ip || '',
+      remoteSubnets: body.remote_subnets || '',
+      enforcementMode: body.enforcement_mode || 'allow_tunnel_traffic',
+      ikeCipherSuite: body.ike_cipher_suite || '',
+      keepaliveSeconds: body.keepalive_seconds ? Number(body.keepalive_seconds) : 25,
+      pfsEnabled: body.pfs_enabled === '1' || body.pfs_enabled === 'on' || body.pfs_enabled === 'true',
+      pskOrPrivateKey: body.psk_secret || '',
+    });
+
+    if (!created.ok) {
+      return reply.redirect('/modules/ip-security?error=' + encodeURIComponent(created.error));
+    }
+
+    await ctx.audit.log({
+      eventType: 'vpn.created',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Configured Site-to-Site VPN "${created.name}" (${created.vpnId})`,
+    });
+    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN "${created.name}" configured and credentials encrypted in Secrets Vault.`));
+  });
+
+  app.post('/modules/ip-security/vpn/:vpnId/verify', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const { vpnId } = req.params as { vpnId: string };
+    const result = await verifyTenantVpnConnection(ctx, vpnId, tenantId);
+    return reply.redirect(
+      `/modules/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
+    );
+  });
+
+  app.post('/modules/ip-security/vpn/:vpnId/toggle', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const { vpnId } = req.params as { vpnId: string };
+    const next = await toggleTenantVpnConnection(ctx, vpnId, tenantId);
+    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN ${vpnId} is now ${next || 'updated'}.`));
+  });
+
+  app.post('/modules/ip-security/vpn/:vpnId/delete', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const { vpnId } = req.params as { vpnId: string };
+    await deleteTenantVpnConnection(ctx, vpnId, tenantId);
+    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent('Site-to-Site VPN connection removed and secret revoked.'));
+  });
+
   app.post('/modules/ip-security/test', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');

@@ -16,6 +16,7 @@ import type { IpPolicyService } from '../enterprise/ip-policy.js';
 import type { JobsAndCacheService } from '../enterprise/jobs-cache.js';
 import type { WebhookService } from '../enterprise/webhook-service.js';
 import type { MigrationCenterService } from '../enterprise/migration-service.js';
+import type { MediaService } from '../enterprise/media-service.js';
 
 export interface AppContext {
   paths: AppPaths;
@@ -35,6 +36,7 @@ export interface AppContext {
   jobsCache: JobsAndCacheService;
   webhooks: WebhookService;
   migrationCenter: MigrationCenterService;
+  media: MediaService;
   bootTime: number;
 }
 

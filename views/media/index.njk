@@ -1,0 +1,410 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% from "components/upload-dropzone.njk" import uploadDropzone %}
+{% block topbarTitle %}Media Library{% if panelMode == 'tenant_admin' %} · {{ activeTenant.name }}{% endif %}{% endblock %}
+{% block content %}
+<div
+  x-data="{
+    showUpload: {{ 'true' if (items | length) == 0 and not error else 'false' }},
+    confirmDelete: false,
+    copiedKey: '',
+    copyRoute(key, path) {
+      var full = window.location.origin + path;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(full).catch(function(){});
+      }
+      this.copiedKey = key;
+      var self = this;
+      setTimeout(function() { if (self.copiedKey === key) self.copiedKey = ''; }, 1800);
+    }
+  }"
+>
+  <div class="bh-page-head">
+    <div>
+      <div class="bh-hint" style="margin-bottom:2px;">
+        {% if panelMode == 'tenant_admin' %}Application Admin{% else %}<a href="/modules/storage" class="bh-link-orange">Storage &amp; Comms</a>{% endif %}
+        · Isolated Tenant Scope: <strong>{{ activeTenant.name }}</strong>
+      </div>
+      <h1 class="bh-page-title">Media Library</h1>
+      <p class="bh-page-subtitle">WordPress-style central media repository for images, videos, documents, branding logos, and profile assets served exclusively through protected CMS media routes.</p>
+    </div>
+    <div class="bh-actions-row">
+      <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="showUpload = !showUpload">
+        {{ icon('plus') }}
+        <span x-text="showUpload ? 'Hide Uploader' : 'Add Media File'">Add Media File</span>
+      </button>
+      {% if panelMode != 'tenant_admin' %}
+      <a href="/modules/storage" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('hard-drive') }}<span>Storage Backend</span></a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+  {% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+  {# Zero-Pill Summary Metadata Strip #}
+  <div class="bh-summary-bar">
+    <span class="bh-summary-item">{{ icon('layers') }}Total Items: <strong>{{ stats.totalFiles }}</strong></span>
+    <span class="bh-meta-sep" aria-hidden="true">·</span>
+    <span class="bh-summary-item">{{ icon('database') }}Storage Used: <strong>{{ stats.totalFormatted }}</strong></span>
+    <span class="bh-meta-sep" aria-hidden="true">·</span>
+    <span class="bh-summary-item">
+      <strong>{{ stats.imageCount }}</strong> Images ·
+      <strong>{{ stats.videoCount }}</strong> Videos ·
+      <strong>{{ stats.documentCount }}</strong> Docs ·
+      <strong>{{ stats.archiveCount }}</strong> Archives
+    </span>
+    <span class="bh-meta-sep" aria-hidden="true">·</span>
+    <span class="bh-summary-item">
+      {{ icon('hard-drive') }}
+      Active Backend:
+      <strong>
+        {% if storageState.activeProvider == 'cloudflare_r2' %}Cloudflare R2 ({{ storageState.config.bucket }})
+        {% elif storageState.activeProvider == 'amazon_s3' %}Amazon S3 ({{ storageState.config.bucket }})
+        {% elif storageState.activeProvider == 's3_compatible' %}S3 Compatible ({{ storageState.config.bucket }})
+        {% else %}Local Tenant Storage{% endif %}
+      </strong>
+    </span>
+  </div>
+
+  {# Collapsible Upload Panel #}
+  <section class="bh-panel" x-show="showUpload" x-cloak style="margin-bottom:14px;">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">{{ icon('cloud-upload') }}<span>Upload New Media to {{ activeTenant.name }}</span></h2>
+      <span class="bh-hint">Max 25 MB · Images, Video, PDF, Docs, Archives</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="{{ mediaBasePath }}/upload?_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        <div class="bh-form-grid" style="margin-bottom:12px;">
+          <div class="bh-field">
+            <label class="bh-label">Title (Optional)</label>
+            <input type="text" name="title" class="bh-input" placeholder="Auto-filled from filename if blank" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Alt Text (Accessibility / SEO)</label>
+            <input type="text" name="alt_text" class="bh-input" placeholder="Describe image content concisely" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Delivery Visibility</label>
+            <select name="visibility" class="bh-select">
+              <option value="private" selected>Private (Authenticated Tenant + IP Policy)</option>
+              <option value="public">Public (Allowed via /media/public/:id)</option>
+            </select>
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Caption / Notes (Optional)</label>
+            <input type="text" name="caption" class="bh-input" placeholder="Short asset description" />
+          </div>
+        </div>
+        {{ uploadDropzone(
+          name='file',
+          accept='*',
+          prompt='Drag & drop any permitted media file here, or click to browse',
+          hint='Stored securely via active Cloud Bucket (R2/S3) or Local Tenant Partition and cataloged in Media Library.',
+          submitLabel='Upload to Media Library',
+          compact=false
+        ) }}
+      </form>
+    </div>
+  </section>
+
+  {# Filter & View Toolbar #}
+  <section class="bh-panel" style="margin-bottom:14px;">
+    <div class="bh-media-toolbar">
+      <div class="bh-media-cat-tabs" role="tablist" aria-label="Media category filter">
+        {% set cats = [
+          { key: 'all', label: 'All Media' },
+          { key: 'image', label: 'Images' },
+          { key: 'video', label: 'Videos' },
+          { key: 'document', label: 'Documents' },
+          { key: 'archive', label: 'Archives' }
+        ] %}
+        {% for c in cats %}
+        <a
+          href="{{ mediaBasePath }}?type={{ c.key }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}"
+          class="bh-media-cat-tab {% if filters.type == c.key %}active{% endif %}"
+        >{{ c.label }}</a>
+        {% endfor %}
+      </div>
+
+      <form method="get" action="{{ mediaBasePath }}" class="bh-media-filter-form">
+        <input type="hidden" name="type" value="{{ filters.type }}" />
+        <input type="hidden" name="view" value="{{ viewMode }}" />
+        <select name="source" class="bh-select bh-select-compact" aria-label="Filter by source" onchange="this.form.submit()">
+          <option value="all" {% if filters.source == 'all' %}selected{% endif %}>All Sources</option>
+          <option value="library" {% if filters.source == 'library' %}selected{% endif %}>Media Library</option>
+          <option value="branding" {% if filters.source == 'branding' %}selected{% endif %}>Branding Logos</option>
+          <option value="avatar" {% if filters.source == 'avatar' %}selected{% endif %}>Profile Avatars</option>
+          <option value="storage" {% if filters.source == 'storage' %}selected{% endif %}>Storage Uploads</option>
+          <option value="api" {% if filters.source == 'api' %}selected{% endif %}>REST API</option>
+        </select>
+        <select name="provider" class="bh-select bh-select-compact" aria-label="Filter by storage provider" onchange="this.form.submit()">
+          <option value="all" {% if filters.provider == 'all' %}selected{% endif %}>All Backends</option>
+          <option value="cloud" {% if filters.provider == 'cloud' %}selected{% endif %}>Cloud (R2 / S3)</option>
+          <option value="local" {% if filters.provider == 'local' %}selected{% endif %}>Local Disk</option>
+        </select>
+        <input type="search" name="q" value="{{ filters.q }}" class="bh-input bh-select-compact" placeholder="Search title, filename, MIME..." style="min-width:190px;" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('search') }}<span>Filter</span></button>
+        {% if filters.q or filters.source != 'all' or filters.provider != 'all' or filters.type != 'all' %}
+        <a href="{{ mediaBasePath }}?view={{ viewMode }}" class="bh-btn bh-btn-soft bh-btn-sm">Clear</a>
+        {% endif %}
+      </form>
+
+      <div class="bh-media-view-toggle" role="group" aria-label="View mode">
+        <a
+          href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=grid{% if selectedItem %}&selected={{ selectedItem.file_id }}{% endif %}"
+          class="bh-btn bh-btn-sm {% if viewMode == 'grid' %}bh-btn-primary{% else %}bh-btn-soft{% endif %}"
+          title="Grid View"
+          aria-label="Grid View"
+        >{{ icon('grid') }}</a>
+        <a
+          href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list{% if selectedItem %}&selected={{ selectedItem.file_id }}{% endif %}"
+          class="bh-btn bh-btn-sm {% if viewMode == 'list' %}bh-btn-primary{% else %}bh-btn-soft{% endif %}"
+          title="List View"
+          aria-label="List View"
+        >{{ icon('list') }}</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="{% if selectedItem %}bh-media-workspace{% endif %}">
+    {# Main Grid or List View #}
+    <div class="bh-media-main">
+      {% if items and items.length %}
+        {% if viewMode == 'list' %}
+        <section class="bh-panel">
+          <div class="bh-table-wrap">
+            <table class="bh-table">
+              <thead>
+                <tr>
+                  <th>Asset</th>
+                  <th>Source</th>
+                  <th>Backend</th>
+                  <th>Visibility</th>
+                  <th class="num">Size</th>
+                  <th class="num">Uploaded</th>
+                  <th class="num">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in items %}
+                <tr class="{% if selectedItem and selectedItem.file_id == item.file_id %}bh-row-selected{% endif %}">
+                  <td>
+                    <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" class="bh-media-list-asset">
+                      <span class="bh-media-list-thumb">
+                        {% if item.isImage %}
+                        <img src="{{ item.previewUrl }}" alt="{{ item.alt_text or item.title }}" loading="lazy" />
+                        {% elif item.isVideo %}
+                        {{ icon('video') }}
+                        {% elif item.category == 'archive' %}
+                        {{ icon('archive') }}
+                        {% else %}
+                        {{ icon('file-text') }}
+                        {% endif %}
+                      </span>
+                      <span>
+                        <strong style="display:block; color:var(--text-primary);">{{ item.title }}</strong>
+                        <span class="mono" style="font-size:11px; color:var(--text-muted);">{{ item.original_name }} · {{ item.mime_type }}</span>
+                      </span>
+                    </a>
+                  </td>
+                  <td><span class="bh-chip-subtle">{{ item.source_context }}</span></td>
+                  <td>
+                    <span class="bh-state {% if item.provider == 'local' %}bh-state-muted{% else %}bh-state-ok{% endif %}">
+                      {{ 'Local' if item.provider == 'local' else item.provider }}
+                    </span>
+                  </td>
+                  <td><span class="bh-pill {% if item.visibility == 'public' %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ item.visibility }}</span></td>
+                  <td class="num tabular">{{ item.sizeFormatted }}</td>
+                  <td class="num mono">{{ item.created_at | datefmt(timezone) }}</td>
+                  <td class="num">
+                    <div class="bh-actions-row" style="justify-content:flex-end; gap:6px;">
+                      <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('eye') }}<span>Inspect</span></a>
+                      <a href="{{ item.deliveryUrl }}?download=1" class="bh-btn bh-btn-soft bh-btn-sm" title="Download">{{ icon('download') }}</a>
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        {% else %}
+        <div class="bh-media-grid">
+          {% for item in items %}
+          <a
+            href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=grid&selected={{ item.file_id }}"
+            class="bh-media-card {% if selectedItem and selectedItem.file_id == item.file_id %}selected{% endif %}"
+          >
+            <div class="bh-media-thumb-box">
+              {% if item.isImage %}
+              <img src="{{ item.previewUrl }}" alt="{{ item.alt_text or item.title }}" loading="lazy" />
+              {% elif item.isVideo %}
+              <div class="bh-media-thumb-icon">{{ icon('video') }}<span>VIDEO</span></div>
+              {% elif item.category == 'archive' %}
+              <div class="bh-media-thumb-icon">{{ icon('archive') }}<span>ARCHIVE</span></div>
+              {% elif item.isPdf %}
+              <div class="bh-media-thumb-icon">{{ icon('file-text') }}<span>PDF</span></div>
+              {% else %}
+              <div class="bh-media-thumb-icon">{{ icon('file') }}<span>{{ item.category | upper }}</span></div>
+              {% endif %}
+              <span class="bh-media-vis-dot {% if item.visibility == 'public' %}public{% endif %}" title="Visibility: {{ item.visibility }}"></span>
+            </div>
+            <div class="bh-media-card-body">
+              <div class="bh-media-card-title" title="{{ item.title }}">{{ item.title }}</div>
+              <div class="bh-media-card-meta tabular">
+                <span>{{ item.sizeFormatted }}</span>
+                <span class="bh-meta-sep">·</span>
+                <span>{{ item.source_context }}</span>
+                <span class="bh-meta-sep">·</span>
+                <span>{{ 'Local' if item.provider == 'local' else 'Cloud' }}</span>
+              </div>
+            </div>
+          </a>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% else %}
+      <section class="bh-panel">
+        <div class="bh-empty">
+          No media files matched your filter for <strong>{{ activeTenant.name }}</strong>. Click <strong>Add Media File</strong> to upload images, videos, documents, or archives.
+        </div>
+      </section>
+      {% endif %}
+    </div>
+
+    {# Sticky WordPress-Style Attachment Details Inspector #}
+    {% if selectedItem %}
+    <aside class="bh-media-inspector bh-panel" aria-label="Attachment details">
+      <div class="bh-panel-header">
+        <h2 class="bh-panel-title">{{ icon('eye') }}<span>Attachment Details</span></h2>
+        <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}" class="bh-btn bh-btn-soft bh-btn-sm" aria-label="Close details">{{ icon('x') }}</a>
+      </div>
+
+      <div class="bh-panel-body">
+        {# Preview Stage #}
+        <div class="bh-media-preview-stage">
+          {% if selectedItem.isImage %}
+          <img src="{{ selectedItem.previewUrl }}" alt="{{ selectedItem.alt_text or selectedItem.title }}" />
+          {% elif selectedItem.isVideo %}
+          <video controls preload="metadata" src="{{ selectedItem.previewUrl }}"></video>
+          {% elif selectedItem.isAudio %}
+          <audio controls preload="metadata" src="{{ selectedItem.previewUrl }}" style="width:100%;"></audio>
+          {% else %}
+          <div class="bh-media-thumb-icon">
+            {{ icon('file-text') }}
+            <span>{{ selectedItem.mime_type }}</span>
+          </div>
+          {% endif %}
+        </div>
+
+        {# Protected CMS Media Route Copy Rows #}
+        <div class="bh-form-stack" style="gap:8px; margin-bottom:14px;">
+          <div>
+            <label class="bh-label">Protected CMS Media Route</label>
+            <div class="bh-copy-row">
+              <input type="text" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.deliveryUrl }}" />
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="copyRoute('priv', '{{ selectedItem.deliveryUrl }}')">
+                {{ icon('copy') }}
+                <span x-text="copiedKey === 'priv' ? 'Copied' : 'Copy'">Copy</span>
+              </button>
+            </div>
+          </div>
+          {% if selectedItem.publicUrl %}
+          <div>
+            <label class="bh-label">Public CDN/Gateway Route</label>
+            <div class="bh-copy-row">
+              <input type="text" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.publicUrl }}" />
+              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="copyRoute('pub', '{{ selectedItem.publicUrl }}')">
+                {{ icon('copy') }}
+                <span x-text="copiedKey === 'pub' ? 'Copied' : 'Copy'">Copy</span>
+              </button>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+        {# Editable Metadata Form #}
+        <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/update" class="bh-form-stack" style="gap:10px; margin-bottom:14px;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <div class="bh-field">
+            <label class="bh-label">Title</label>
+            <input type="text" name="title" class="bh-input" value="{{ selectedItem.title }}" required />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Alternative Text</label>
+            <input type="text" name="alt_text" class="bh-input" value="{{ selectedItem.alt_text }}" placeholder="Describe image for screen readers" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Visibility</label>
+            <select name="visibility" class="bh-select">
+              <option value="private" {% if selectedItem.visibility != 'public' %}selected{% endif %}>Private (Tenant &amp; IP Restricted)</option>
+              <option value="public" {% if selectedItem.visibility == 'public' %}selected{% endif %}>Public (/media/public/:id)</option>
+            </select>
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Caption</label>
+            <textarea name="caption" class="bh-textarea" rows="2">{{ selectedItem.caption }}</textarea>
+          </div>
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Media Details</span></button>
+        </form>
+
+        {# Assign Image to Tenant Branding Slot #}
+        {% if selectedItem.isImage %}
+        <div class="bh-inspector-section">
+          <div class="bh-label" style="margin-bottom:6px;">Use as Tenant Branding</div>
+          <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/use-branding" class="bh-actions-row">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="redirect_to" value="{{ mediaBasePath }}" />
+            <select name="slot" class="bh-select bh-select-compact" style="flex:1;">
+              <option value="header_logo">Top-Left Header Logo</option>
+              <option value="collapse_logo">Collapsed Sidebar Icon</option>
+              <option value="favicon">Site Icon (Favicon)</option>
+            </select>
+            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('palette') }}<span>Apply</span></button>
+          </form>
+        </div>
+        {% endif %}
+
+        {# Technical Details #}
+        <div class="bh-inspector-section">
+          <div class="bh-kv-list">
+            <div class="bh-kv-row"><span class="bh-kv-key">File ID</span><span class="bh-kv-val mono">{{ selectedItem.file_id }}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">Filename</span><span class="bh-kv-val mono">{{ selectedItem.original_name }}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">MIME / Size</span><span class="bh-kv-val mono">{{ selectedItem.mime_type }} · {{ selectedItem.sizeFormatted }}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">Backend</span><span class="bh-kv-val mono">{{ selectedItem.provider }}{% if selectedItem.bucket %} ({{ selectedItem.bucket }}){% endif %}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">Source Context</span><span class="bh-kv-val">{{ selectedItem.source_context }}</span></div>
+            {% if selectedItem.processing_status %}
+            <div class="bh-kv-row"><span class="bh-kv-key">Optimization Policy</span><span class="bh-kv-val mono">{{ selectedItem.processing_status }}</span></div>
+            {% endif %}
+            <div class="bh-kv-row"><span class="bh-kv-key">SHA-256</span><span class="bh-kv-val mono">{{ selectedItem.checksum_sha256 | shortid(18) }}…</span></div>
+          </div>
+        </div>
+
+        {# Action Footer #}
+        <div class="bh-inspector-footer">
+          <div class="bh-actions-row">
+            <a href="{{ selectedItem.deliveryUrl }}?download=1" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('download') }}<span>Download</span></a>
+            {% if selectedItem.isImage or selectedItem.isVideo or selectedItem.isPdf %}
+            <a href="{{ selectedItem.previewUrl }}" target="_blank" rel="noopener" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('external-link') }}<span>Open</span></a>
+            {% endif %}
+          </div>
+          <div style="margin-top:10px;">
+            <template x-if="!confirmDelete">
+              <button type="button" class="bh-btn bh-btn-danger bh-btn-sm" style="width:100%;" @click="confirmDelete = true">{{ icon('trash') }}<span>Delete Permanently</span></button>
+            </template>
+            <template x-if="confirmDelete">
+              <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/delete" class="bh-actions-row" style="margin:0;">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm" style="flex:1;">Confirm Delete</button>
+                <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="confirmDelete = false">Cancel</button>
+              </form>
+            </template>
+          </div>
+        </div>
+      </div>
+    </aside>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

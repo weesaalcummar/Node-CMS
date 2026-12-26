@@ -5,50 +5,105 @@
 {% block content %}
 <div class="bh-page-head">
   <div>
-    <div class="bh-hint" style="margin-bottom:3px;">Application Admin · Isolated Tenant Context: <strong>{{ activeTenant.name }}</strong></div>
     <h1 class="bh-page-title">
-      {% if section == 'dashboard' %}Tenant Dashboard
-      {% elif section == 'application' %}Application Workspace
+      {% if section == 'app' %}{{ currentAppPlugin.name if currentAppPlugin else 'Application Workspace' }}
       {% elif section == 'users' %}Users and Roles
       {% elif section == 'branding' %}Theme and Branding
-      {% elif section == 'ip' %}IP Security
-      {% elif section == 'usage' %}Usage and Entitlements
+      {% elif section == 'ip' %}IP &amp; VPN Security
       {% elif section == 'audit' %}Audit History
       {% else %}Application Settings{% endif %}
     </h1>
+    <div class="bh-head-meta">
+      <span>Tenant Scope: <strong>{{ activeTenant.name }}</strong></span>
+      <span class="bh-meta-sep">·</span>
+      <span class="mono">{{ activeTenant.slug }}</span>
+      <span class="bh-meta-sep">·</span>
+      <span class="bh-state bh-state-ok">{{ icon('shield-check') }}<span>Isolated Workspace</span></span>
+    </div>
   </div>
-  <span class="bh-pill bh-pill-blue">{{ activeTenant.slug }}</span>
 </div>
 
 {% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
 {% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
 
-{% if section == 'dashboard' %}
-  <div class="bh-kpi-grid" style="margin-bottom:16px;">
-    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-violet">{{ icon('grid') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">APPLICATION WORKSPACE</div><div class="bh-kpi-value">{{ activeApp.name if activeApp else siteName }}</div></div></div>
-    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('users') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">TENANT USERS</div><div class="bh-kpi-value tabular">{{ tenantUsers.length }}</div></div></div>
-    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('shield-check') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">IP POLICIES</div><div class="bh-kpi-value tabular">{{ ipRules.length }}</div></div></div>
-    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-sky">{{ icon('gauge') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">ENTITLEMENTS</div><div class="bh-kpi-value tabular">{{ entitlements.length }}</div></div></div>
+{% if section == 'app' and currentAppPlugin %}
+  <div class="bh-summary-bar">
+    <span class="bh-summary-item">{{ icon('grid') }} Application <strong>{{ currentAppPlugin.name }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">{{ icon('code') }} Version <strong class="mono">v{{ currentAppPlugin.version }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">{{ icon('shield-check') }} Compliance <strong class="bh-state bh-state-ok">{{ currentAppPlugin.compliance_status }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">{{ icon('layers') }} Tenant Records <strong class="tabular">{{ appRecords.length if appRecords else 0 }}</strong></span>
   </div>
-  <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Scope &amp; Isolation</h2><span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Enforced</span></div>
-    <div class="bh-panel-body">
-      <p style="margin:0; color:var(--text-secondary); font-size:13px;">You are operating inside the strictly isolated tenant boundary for <strong>{{ activeTenant.name }}</strong> (<span class="mono">{{ activeTenant.tenant_id }}</span>). Files, branding, users, IP security rules, caches, usage events, and audit logs never cross tenant boundaries. Central infrastructure providers remain governed by BasketHunt Super Admin.</p>
-    </div>
-  </section>
 
-{% elif section == 'application' %}
-  <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Standalone Application Installation</h2><span class="bh-pill bh-pill-ok">Active</span></div>
-    <div class="bh-panel-body">
-      <div class="bh-kv-list">
-        <div class="bh-kv-row"><span>Application Name</span><strong>{{ activeApp.name if activeApp else siteName }}</strong></div>
-        <div class="bh-kv-row"><span>Application Identifier</span><span class="mono">{{ activeApp.app_id if activeApp else 'app_central_cms' }}</span></div>
-        <div class="bh-kv-row"><span>Tenant Organization</span><strong>{{ activeTenant.name }} (<span class="mono">{{ activeTenant.tenant_id }}</span>)</strong></div>
-        <div class="bh-kv-row"><span>Active Theme</span><span class="mono">{{ activeBranding.theme_slug }}</span></div>
-        <div class="bh-kv-row"><span>Public SEO Gateway</span><a href="/public/central-cms" target="_blank" rel="noopener" class="bh-link-orange">/public/central-cms →</a></div>
+  <div class="bh-dashboard-split">
+    <section class="bh-panel">
+      <div class="bh-panel-header">
+        <div class="bh-panel-title-wrap">
+          <span class="bh-panel-icon bh-text-orange">{{ icon('grid') }}</span>
+          <h2 class="bh-panel-title">Create Tenant Record in {{ currentAppPlugin.name }}</h2>
+        </div>
+        <span class="bh-state bh-state-ok">{{ icon('check-circle') }} Active Menu</span>
       </div>
-    </div>
+      <div class="bh-panel-body">
+        {% if currentAppPlugin.description %}<p class="bh-hint" style="margin-top:0; margin-bottom:12px;">{{ currentAppPlugin.description }}</p>{% endif %}
+        <form method="post" action="/tenant/app/{{ currentAppPlugin.plugin_id }}/action" class="bh-form-grid">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <input type="hidden" name="method" value="POST" />
+          <input type="hidden" name="operation" value="create" />
+          <div class="bh-field bh-field-full">
+            <label class="bh-label">Entry Title</label>
+            <input type="text" name="title" class="bh-input" placeholder="e.g., Seasonal Catalog Entry or Regional Page" required />
+          </div>
+          <div class="bh-field bh-field-full">
+            <label class="bh-label">Payload / Content Summary</label>
+            <textarea name="body_text" rows="3" class="bh-input" placeholder="Structured record content stored strictly inside {{ activeTenant.name }}..."></textarea>
+          </div>
+          <div class="bh-field-full">
+            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Execute &amp; Save Entry</span></button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="bh-panel">
+      <div class="bh-panel-header">
+        <div class="bh-panel-title-wrap">
+          <span class="bh-panel-icon bh-text-orange">{{ icon('code') }}</span>
+          <h2 class="bh-panel-title">Governed Operations</h2>
+        </div>
+        <span class="bh-chip-subtle">{{ appOperations.length if appOperations else 0 }} ops</span>
+      </div>
+      {% if appOperations and appOperations.length %}
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Method</th><th>Path</th><th>Permission</th><th>State</th></tr></thead><tbody>
+        {% for op in appOperations %}
+        <tr>
+          <td class="mono">{{ op.method }}</td>
+          <td class="mono">{{ op.path }}</td>
+          <td class="mono">{{ op.permission_code }}</td>
+          <td><span class="bh-state {% if op.enabled %}bh-state-ok{% else %}bh-state-muted{% endif %}">{{ 'Active' if op.enabled else 'Disabled' }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="bh-empty">No API operations registered for this application yet.</div>{% endif %}
+    </section>
+  </div>
+
+  <section class="bh-panel" style="margin-top:16px;">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Records for {{ activeTenant.name }} ({{ appRecords.length if appRecords else 0 }})</h2></div>
+    {% if appRecords and appRecords.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Type</th><th>Title</th><th>Summary</th><th>Updated</th></tr></thead><tbody>
+      {% for rec in appRecords %}
+      <tr>
+        <td class="mono">{{ rec.resource_type }}</td>
+        <td style="font-weight:600;">{{ rec.title }}</td>
+        <td>{{ rec.body_text }}</td>
+        <td class="mono">{{ rec.updated_at | datefmt(timezone) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No tenant records created for this application yet.</div>{% endif %}
   </section>
 
 {% elif section == 'users' %}
@@ -77,7 +132,7 @@
     {% if tenantUsers and tenantUsers.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Tenant Role</th><th>Status</th></tr></thead><tbody>
       {% for u in tenantUsers %}
-      <tr><td style="font-weight:600;">{{ u.full_name }}</td><td class="mono">{{ u.email }}</td><td><span class="bh-chip-subtle">{{ u.role_slug }}</span></td><td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td></tr>
+      <tr><td style="font-weight:600;">{{ u.full_name }}</td><td class="mono">{{ u.email }}</td><td><span class="bh-chip-subtle">{{ u.role_slug }}</span></td><td><span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span>{{ u.status }}</span></span></td></tr>
       {% endfor %}
     </tbody></table></div>
     {% else %}<div class="bh-empty">No members assigned to this tenant.</div>{% endif %}
@@ -96,15 +151,30 @@
             {% for t in themes %}<option value="{{ t.slug }}" {% if activeBranding and activeBranding.theme_slug == t.slug %}selected{% endif %}>{{ t.name }} (v{{ t.version }})</option>{% endfor %}
           </select>
         </div>
-        <div class="bh-field"><label class="bh-label">Primary Color</label><input name="primary_color" type="color" class="bh-color-swatch" value="{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}" /></div>
-        <div class="bh-field"><label class="bh-label">Accent Color</label><input name="accent_color" type="color" class="bh-color-swatch" value="{{ activeBranding.accent_color if activeBranding else '#111318' }}" /></div>
-        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Save Colors</button></div>
+        <div class="bh-field">
+          <label class="bh-label">Primary Color</label>
+          <div class="bh-color-row">
+            <input name="primary_color" type="color" class="bh-color-swatch" value="{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}" />
+            <span class="mono">{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}</span>
+          </div>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Accent Color</label>
+          <div class="bh-color-row">
+            <input name="accent_color" type="color" class="bh-color-swatch" value="{{ activeBranding.accent_color if activeBranding else '#111318' }}" />
+            <span class="mono">{{ activeBranding.accent_color if activeBranding else '#111318' }}</span>
+          </div>
+        </div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Colors</span></button></div>
       </form>
     </div>
   </section>
 
   <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Brand Logos &amp; Site Icon</h2><span class="bh-hint">PNG, JPG, WEBP, SVG, ICO · Max 2 MB</span></div>
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Brand Logos &amp; Site Icon</h2>
+      <span class="bh-hint">PNG, JPG, WEBP, SVG, ICO · Max 2 MB</span>
+    </div>
     <div class="bh-panel-body">
       <div class="bh-grid-3">
         <div class="bh-brand-slot-card">
@@ -148,55 +218,196 @@
   </section>
 
 {% elif section == 'ip' %}
-  <section class="bh-panel" style="margin-bottom:16px;">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Add Tenant IP Security Rule</h2></div>
-    <div class="bh-panel-body">
-      <form method="post" action="/tenant/ip-security/rules" class="bh-form-grid">
-        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-        <div class="bh-field"><label class="bh-label">CIDR / IP Address</label><input name="cidr_rule" class="bh-input mono" placeholder="e.g., 10.0.0.0/8" required /></div>
-        <div class="bh-field"><label class="bh-label">Action</label><select name="action" class="bh-select"><option value="allow">Allow</option><option value="deny">Deny</option></select></div>
-        <div class="bh-field"><label class="bh-label">Scope</label><select name="scope" class="bh-select"><option value="tenant">Tenant Default</option><option value="application">Application Rule</option></select></div>
-        <div class="bh-field"><label class="bh-label">Label</label><input name="label" class="bh-input" placeholder="Office VPN" /></div>
-        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Add IP Rule</button></div>
-      </form>
-    </div>
-  </section>
-  <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Active IP Rules ({{ activeTenant.name }})</h2></div>
-    {% if ipRules and ipRules.length %}
-    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Scope</th><th>Action</th><th>CIDR</th><th>Label</th><th class="num">Remove</th></tr></thead><tbody>
-      {% for r in ipRules %}
-      <tr>
-        <td><span class="bh-chip-subtle">{{ r.scope }}</span></td>
-        <td><span class="bh-pill {% if r.action == 'allow' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.action }}</span></td>
-        <td class="mono">{{ r.cidr_rule }}</td>
-        <td>{{ r.label or '—' }}</td>
-        <td class="num"><form method="post" action="/tenant/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form></td>
-      </tr>
-      {% endfor %}
-    </tbody></table></div>
-    {% else %}<div class="bh-empty">No IP rules configured for this tenant. Policy evaluation fails closed on error.</div>{% endif %}
-  </section>
+  <div class="bh-summary-bar">
+    <span class="bh-summary-item">{{ icon('shield-check') }} IP Rules <strong class="tabular">{{ ipRules.length if ipRules else 0 }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">{{ icon('lock') }} Site-to-Site VPN Tunnels <strong class="tabular">{{ vpnConnections.length if vpnConnections else 0 }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">{{ icon('globe') }} Detected Client IP <strong class="mono">{{ clientIp }}</strong></span>
+    <span class="bh-meta-sep">·</span>
+    <span class="bh-summary-item">Policy Mode <strong>Fail-Closed</strong></span>
+  </div>
 
-{% elif section == 'usage' %}
-  <div class="bh-grid-2">
-    <section class="bh-panel">
-      <div class="bh-panel-header"><h2 class="bh-panel-title">Feature Entitlements</h2></div>
-      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Feature</th><th>Status</th></tr></thead><tbody>
-        {% for e in entitlements %}
-        <tr><td class="mono">{{ e.feature_key }}</td><td><span class="bh-pill {% if e.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Enabled' if e.enabled else 'Disabled' }}</span></td></tr>
-        {% endfor %}
-      </tbody></table></div>
+  <div class="bh-dashboard-split">
+    <section class="bh-panel" x-data="{ ruleType: 'static_ip' }">
+      <div class="bh-panel-header">
+        <div class="bh-panel-title-wrap">
+          <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
+          <h2 class="bh-panel-title">Static IP &amp; CIDR Rules ({{ activeTenant.name }})</h2>
+        </div>
+        <div class="bh-seg-switch" role="tablist" aria-label="IP rule type">
+          <button type="button" class="bh-seg-btn" :class="{ active: ruleType === 'static_ip' }" @click="ruleType = 'static_ip'">Static IP</button>
+          <button type="button" class="bh-seg-btn" :class="{ active: ruleType === 'cidr' }" @click="ruleType = 'cidr'">CIDR Range</button>
+        </div>
+      </div>
+      <div class="bh-panel-body">
+        <form method="post" action="/tenant/ip-security/rules" class="bh-form-grid" style="margin-bottom:16px;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <input type="hidden" name="rule_type" :value="ruleType" />
+          <div class="bh-field" x-show="ruleType === 'static_ip'">
+            <label class="bh-label">Static IPv4 / IPv6 Address</label>
+            <input name="static_ip" class="bh-input mono" placeholder="e.g., 203.0.113.10 or 2001:db8::1" :required="ruleType === 'static_ip'" :disabled="ruleType !== 'static_ip'" />
+          </div>
+          <div class="bh-field" x-show="ruleType === 'cidr'" x-cloak>
+            <label class="bh-label">CIDR Subnet Range</label>
+            <input name="cidr_range" class="bh-input mono" placeholder="e.g., 10.0.0.0/8 or 2001:db8::/32" :required="ruleType === 'cidr'" :disabled="ruleType !== 'cidr'" />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label">Action &amp; Scope</label>
+            <div class="bh-actions-row">
+              <select name="action" class="bh-select"><option value="allow">Allow</option><option value="deny">Deny</option></select>
+              <select name="scope" class="bh-select"><option value="tenant">Tenant Default</option><option value="application">Application Rule</option></select>
+            </div>
+          </div>
+          <div class="bh-field bh-field-full">
+            <label class="bh-label">Connection Label</label>
+            <input name="label" class="bh-input" placeholder="e.g., HQ Static Egress IP or Partner Subnet" />
+          </div>
+          <div class="bh-field-full">
+            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span x-text="ruleType === 'static_ip' ? 'Add Static IP Rule' : 'Add CIDR Rule'"></span></button>
+          </div>
+        </form>
+
+        {% if ipRules and ipRules.length %}
+        <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Type</th><th>Scope</th><th>Action</th><th>Address / CIDR</th><th>Label</th><th>State</th><th class="num">Actions</th></tr></thead><tbody>
+          {% for r in ipRules %}
+          <tr>
+            <td><span class="bh-chip-subtle">{{ 'Static IP' if r.rule_type == 'static_ip' else 'CIDR' }}</span></td>
+            <td class="mono">{{ r.scope }}</td>
+            <td><span class="bh-state {% if r.action == 'allow' %}bh-state-ok{% else %}bh-state-err{% endif %}">{{ r.action | upper }}</span></td>
+            <td class="mono">{{ r.cidr_rule }}</td>
+            <td>{{ r.label or '—' }}</td>
+            <td><span class="bh-state {% if r.enabled %}bh-state-ok{% else %}bh-state-muted{% endif %}">{{ 'Active' if r.enabled else 'Paused' }}</span></td>
+            <td class="num">
+              <div class="bh-actions-row" style="justify-content:flex-end;">
+                <form method="post" action="/tenant/ip-security/rules/{{ r.policy_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Pause' if r.enabled else 'Enable' }}</button></form>
+                <form method="post" action="/tenant/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody></table></div>
+        {% else %}<div class="bh-empty">No Static IP or CIDR rules configured for this tenant. Policy evaluation fails closed on error.</div>{% endif %}
+      </div>
     </section>
+
     <section class="bh-panel">
-      <div class="bh-panel-header"><h2 class="bh-panel-title">Quota Policies &amp; Current Usage</h2></div>
-      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Resource</th><th>Policy</th><th class="num">Used</th></tr></thead><tbody>
-        {% for q in quotas %}
-        <tr><td class="mono">{{ q.resource_key }}</td><td><span class="bh-chip-subtle">{{ q.policy_mode }}</span></td><td class="num tabular">{{ usageTotals[q.resource_key] or 0 }}</td></tr>
-        {% endfor %}
-      </tbody></table></div>
+      <div class="bh-panel-header">
+        <div class="bh-panel-title-wrap">
+          <span class="bh-panel-icon bh-text-orange">{{ icon('activity') }}</span>
+          <h2 class="bh-panel-title">Live Policy Evaluator</h2>
+        </div>
+      </div>
+      <div class="bh-panel-body">
+        <p class="bh-hint" style="margin-top:0; margin-bottom:10px;">Tests a Static IP against all Static IP rules, CIDR subnets, and Site-to-Site VPN policies for <strong>{{ activeTenant.name }}</strong>.</p>
+        <form method="post" action="/tenant/ip-security/test" class="bh-actions-row">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <input name="test_ip" class="bh-input mono" value="{{ clientIp }}" placeholder="Test IPv4 or IPv6" required />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Evaluate IP</button>
+        </form>
+        {% if ipTestResult %}
+        <div class="bh-alert {% if ipTestResult.indexOf('ALLOWED') == 0 %}bh-alert-ok{% else %}bh-alert-error{% endif %}" style="margin-top:12px; margin-bottom:0;">{{ ipTestResult }}</div>
+        {% endif %}
+      </div>
     </section>
   </div>
+
+  <section class="bh-panel" style="margin-top:16px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('lock') }}</span>
+        <h2 class="bh-panel-title">Site-to-Site VPN Connections &amp; Security</h2>
+      </div>
+      <span class="bh-hint">Vault-encrypted pre-shared keys · IPsec IKEv2 / WireGuard / OpenVPN</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/tenant/ip-security/vpn" class="bh-form-grid" style="margin-bottom:16px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Tunnel Name</label>
+          <input name="name" class="bh-input" placeholder="e.g., AWS VPC Tokyo S2S" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">VPN Protocol</label>
+          <select name="protocol" class="bh-select">
+            <option value="ipsec_ikev2">IPsec / IKEv2</option>
+            <option value="wireguard">WireGuard Site-to-Site</option>
+            <option value="openvpn_s2s">OpenVPN Site-to-Site</option>
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Remote Peer Gateway Static IP</label>
+          <input name="remote_gateway_ip" class="bh-input mono" placeholder="e.g., 198.51.100.24" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Local Endpoint IP (Optional)</label>
+          <input name="local_gateway_ip" class="bh-input mono" placeholder="e.g., 203.0.113.5" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Remote Protected Subnets (CIDR, comma-separated)</label>
+          <input name="remote_subnets" class="bh-input mono" placeholder="e.g., 10.20.0.0/16, 192.168.50.0/24" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Security Enforcement Policy</label>
+          <select name="enforcement_mode" class="bh-select">
+            <option value="allow_tunnel_traffic">Allow Tunnel Subnets &amp; Peer</option>
+            <option value="require_vpn_only">Require VPN Only (Strict Zero-Trust)</option>
+            <option value="monitor_only">Audit / Monitor Only</option>
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Pre-Shared Key / Tunnel Secret</label>
+          <input type="password" name="psk_secret" class="bh-input mono" placeholder="Min 12 characters (stored in Secrets Vault)" autocomplete="new-password" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Encryption Cipher Suite &amp; DPD Keepalive</label>
+          <div class="bh-actions-row">
+            <select name="ike_cipher_suite" class="bh-select">
+              <option value="AES-256-GCM / SHA-384 / DH-14">AES-256-GCM / SHA-384 / DH-14</option>
+              <option value="ChaCha20-Poly1305 / Curve25519">ChaCha20-Poly1305 / Curve25519</option>
+              <option value="AES-256-CBC / SHA-256 / DH-20">AES-256-CBC / SHA-256 / DH-20</option>
+            </select>
+            <input type="number" name="keepalive_seconds" class="bh-input tabular" value="25" min="5" max="300" style="max-width:96px;" title="Keepalive seconds" />
+          </div>
+          <label class="bh-check-inline">
+            <input type="checkbox" name="pfs_enabled" value="1" checked />
+            <span>Enforce Perfect Forward Secrecy (PFS) &amp; Dead Peer Detection</span>
+          </label>
+        </div>
+        <div class="bh-field-full">
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('lock') }}<span>Configure Site-to-Site VPN</span></button>
+        </div>
+      </form>
+
+      {% if vpnConnections and vpnConnections.length %}
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Tunnel</th><th>Protocol</th><th>Peer Gateway</th><th>Protected Subnets</th><th>Security Policy</th><th>Status</th><th class="num">Actions</th></tr></thead><tbody>
+        {% for v in vpnConnections %}
+        <tr>
+          <td>
+            <div style="font-weight:600;">{{ v.name }}</div>
+            <div class="bh-hint mono">{{ v.ike_cipher_suite }} · DPD {{ v.keepalive_seconds }}s{% if v.pfs_enabled %} · PFS{% endif %}</div>
+          </td>
+          <td><span class="bh-chip-subtle">{{ v.protocolLabel }}</span></td>
+          <td class="mono">{{ v.remote_gateway_ip }}</td>
+          <td class="mono">{{ v.remote_subnets }}</td>
+          <td class="mono">{{ v.enforcement_mode }}</td>
+          <td>
+            <span class="bh-state {% if v.status == 'active' %}bh-state-ok{% elif v.status == 'disabled' %}bh-state-muted{% else %}bh-state-warn{% endif %}">{{ v.status }}</span>
+            {% if v.last_check_result %}<div class="bh-hint">{{ v.last_check_result }}</div>{% endif %}
+          </td>
+          <td class="num">
+            <div class="bh-actions-row" style="justify-content:flex-end;">
+              <form method="post" action="/tenant/ip-security/vpn/{{ v.vpn_id }}/verify" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Verify</button></form>
+              <form method="post" action="/tenant/ip-security/vpn/{{ v.vpn_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if v.status == 'active' else 'Enable' }}</button></form>
+              <form method="post" action="/tenant/ip-security/vpn/{{ v.vpn_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="bh-empty">No Site-to-Site VPN tunnels configured for {{ activeTenant.name }}.</div>{% endif %}
+    </div>
+  </section>
 
 {% elif section == 'audit' %}
   <section class="bh-panel">
@@ -215,10 +426,10 @@
     <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant-Scoped Application Settings</h2></div>
     <div class="bh-panel-body">
       <div class="bh-kv-list">
-        <div class="bh-kv-row"><span>Organization Name</span><strong>{{ activeTenant.name }}</strong></div>
-        <div class="bh-kv-row"><span>Stable Tenant ID</span><span class="mono">{{ activeTenant.tenant_id }}</span></div>
-        <div class="bh-kv-row"><span>Operating Mode</span><span>{{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></div>
-        <div class="bh-kv-row"><span>Central Provider Access</span><span class="bh-pill bh-pill-slate">{{ icon('lock') }} Super Admin Only</span></div>
+        <div class="bh-kv-row"><span class="bh-kv-key">Organization Name</span><span class="bh-kv-val">{{ activeTenant.name }}</span></div>
+        <div class="bh-kv-row"><span class="bh-kv-key">Stable Tenant ID</span><span class="bh-kv-val mono">{{ activeTenant.tenant_id }}</span></div>
+        <div class="bh-kv-row"><span class="bh-kv-key">Operating Mode</span><span class="bh-kv-val">{{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></div>
+        <div class="bh-kv-row"><span class="bh-kv-key">Central Provider Access</span><span class="bh-kv-val"><span class="bh-state bh-state-muted">{{ icon('lock') }}<span>Super Admin Only</span></span></span></div>
       </div>
     </div>
   </section>

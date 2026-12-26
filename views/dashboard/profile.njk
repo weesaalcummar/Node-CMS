@@ -8,12 +8,13 @@
     <h1 class="bh-page-title">My Account</h1>
     <p class="bh-page-subtitle">Manage your directory identity, profile photo, security &amp; privacy preferences, password, TOTP MFA, and active sessions.</p>
   </div>
-  <div class="bh-actions-row">
-    <span class="bh-pill {% if adminProfile and adminProfile.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
+  <div class="bh-head-meta">
+    <span class="bh-state {% if adminProfile and adminProfile.mfa_enabled %}bh-state-ok{% else %}bh-state-muted{% endif %}">
       {{ icon('fingerprint') }}
       <span>MFA {{ 'Enabled' if adminProfile and adminProfile.mfa_enabled else 'Off' }}</span>
     </span>
-    <span class="bh-pill bh-pill-blue">{{ adminProfile.oidc_provider if adminProfile and adminProfile.oidc_provider else 'Local Directory' }}</span>
+    <span class="bh-meta-sep" aria-hidden="true">·</span>
+    <span>{{ adminProfile.oidc_provider if adminProfile and adminProfile.oidc_provider else 'Local Directory' }}</span>
   </div>
 </div>
 

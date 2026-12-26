@@ -1,0 +1,479 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { AppContext } from '../core/app-context.js';
+import { PRODUCT_NAME } from '../core/constants.js';
+import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
+import { DEFAULT_APP_ID } from './bootstrap.js';
+import {
+  assertTenantAccess,
+  buildEnterpriseViewData,
+  invalidateBrandingCache,
+  type PanelMode,
+} from './enterprise-context.js';
+import {
+  BRANDING_SLOT_MAP,
+  isInlinePreviewSafeMime,
+  validateBrandingImageBuffer,
+  type BrandingSlot,
+  type MediaVisibility,
+} from './media-service.js';
+import { getStorageState } from './s3-storage-service.js';
+
+function extractFieldValue(fields: Record<string, unknown> | undefined, key: string): string {
+  if (!fields || !(key in fields)) return '';
+  const entry = fields[key];
+  if (Array.isArray(entry)) {
+    const first = entry[0] as { value?: unknown } | undefined;
+    return first && typeof first === 'object' && 'value' in first ? String(first.value ?? '') : '';
+  }
+  if (entry && typeof entry === 'object' && 'value' in entry) {
+    return String((entry as { value?: unknown }).value ?? '');
+  }
+  return '';
+}
+
+function safeMediaRedirect(candidate: string | undefined, fallback: string): string {
+  if (
+    candidate &&
+    ['/media', '/design', '/tenant/branding', '/modules/media', '/modules/storage'].includes(candidate)
+  ) {
+    return candidate;
+  }
+  return fallback;
+}
+
+async function renderMediaLibraryPage(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  panelMode: PanelMode
+) {
+  if (!requireAuth(req, reply, ctx)) return;
+  const session = req.cmsSession!;
+  const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+  const tenantId = enterprise.activeTenant.tenant_id;
+
+  if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+    return reply.code(403).view('errors/error.njk', {
+      title: 'Access Denied',
+      statusCode: 403,
+      message: 'You are not authorized to access media for this tenant.',
+    });
+  }
+
+  if (panelMode === 'tenant_admin' && session.role !== 'super_admin') {
+    const ipEval = await ctx.ipPolicy.evaluate(tenantId, DEFAULT_APP_ID, getClientIp(req));
+    if (!ipEval.allowed) {
+      return reply.code(403).view('errors/error.njk', {
+        title: 'Access Restricted',
+        statusCode: 403,
+        message: 'Access to this protected application resource is restricted by IP security policy.',
+      });
+    }
+  }
+
+  const query = req.query as {
+    type?: string;
+    source?: string;
+    provider?: string;
+    q?: string;
+    view?: string;
+    selected?: string;
+    status?: string;
+    msg?: string;
+    error?: string;
+  };
+
+  const typeFilter = ['all', 'image', 'video', 'document', 'archive', 'other'].includes(String(query.type || ''))
+    ? String(query.type)
+    : 'all';
+  const sourceFilter = ['all', 'library', 'branding', 'avatar', 'storage', 'api'].includes(String(query.source || ''))
+    ? String(query.source)
+    : 'all';
+  const providerFilter = ['all', 'cloud', 'local'].includes(String(query.provider || ''))
+    ? String(query.provider)
+    : 'all';
+  const searchQuery = String(query.q || '').trim();
+  const viewMode = query.view === 'list' ? 'list' : 'grid';
+
+  const [items, stats, storageState] = await Promise.all([
+    ctx.media.listTenantMedia({
+      tenantId,
+      type: typeFilter,
+      source: sourceFilter,
+      provider: providerFilter,
+      q: searchQuery,
+      limit: 120,
+    }),
+    ctx.media.getTenantMediaStats(tenantId),
+    getStorageState(ctx),
+  ]);
+
+  const selectedId = String(query.selected || '').trim();
+  const selectedItem =
+    (selectedId ? items.find((i) => i.file_id === selectedId) || (await ctx.media.getMediaItem(selectedId, tenantId)) : null) ||
+    null;
+
+  const statusMessages: Record<string, string> = {
+    uploaded: 'Media uploaded through central Media Management and synced with active storage.',
+    updated: 'Media metadata and visibility updated.',
+    deleted: 'Media item permanently deleted from storage and Media Library.',
+    branding_updated: 'Media asset assigned to tenant branding slot.',
+  };
+
+  const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+
+  return reply.view('media/index.njk', {
+    title: `Media Library · ${panelMode === 'tenant_admin' ? 'Application Admin' : PRODUCT_NAME}`,
+    activeNav: panelMode === 'tenant_admin' ? 'tenant-media' : 'media-library',
+    session,
+    ...enterprise,
+    items,
+    stats,
+    storageState,
+    selectedItem,
+    viewMode,
+    filters: {
+      type: typeFilter,
+      source: sourceFilter,
+      provider: providerFilter,
+      q: searchQuery,
+    },
+    mediaBasePath,
+    brandingRedirect: panelMode === 'tenant_admin' ? '/tenant/branding' : '/design',
+    notice: query.msg || (query.status ? statusMessages[query.status] || 'Media operation completed.' : null),
+    error: query.error || null,
+  });
+}
+
+async function handleMediaUpload(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  panelMode: PanelMode
+) {
+  if (!requireAuth(req, reply, ctx)) return;
+  const session = req.cmsSession!;
+  const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+  const query = req.query as { _csrf?: string };
+  const headerCsrf = req.headers['x-csrf-token'];
+  const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
+  if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
+    return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
+  }
+
+  const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+  const tenantId = enterprise.activeTenant.tenant_id;
+  if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+    return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+  }
+
+  const part = await req.file({ limits: { fileSize: 25 * 1024 * 1024, files: 1 } });
+  if (!part) {
+    return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Select a file to upload to the Media Library.'));
+  }
+
+  const fields = part.fields as Record<string, unknown> | undefined;
+  const title = extractFieldValue(fields, 'title');
+  const altText = extractFieldValue(fields, 'alt_text');
+  const caption = extractFieldValue(fields, 'caption');
+  const visibility: MediaVisibility = extractFieldValue(fields, 'visibility') === 'public' ? 'public' : 'private';
+  const buf = await part.toBuffer();
+
+  try {
+    const item = await ctx.media.uploadMedia({
+      tenantId,
+      appId: DEFAULT_APP_ID,
+      ownerEmail: session.email,
+      originalName: part.filename || 'media.bin',
+      mimeType: part.mimetype || 'application/octet-stream',
+      buffer: buf,
+      visibility,
+      sourceContext: 'library',
+      title,
+      altText,
+      caption,
+    });
+
+    await ctx.audit.log({
+      eventType: 'media.uploaded',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Uploaded "${item.original_name}" (${item.sizeFormatted}) via Media Library [${item.provider}]`,
+    });
+
+    return reply.redirect(`${mediaBasePath}?status=uploaded&selected=${encodeURIComponent(item.file_id)}`);
+  } catch (err) {
+    return reply.redirect(
+      `${mediaBasePath}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Media upload failed.')
+    );
+  }
+}
+
+async function handleMediaMetadataUpdate(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  panelMode: PanelMode
+) {
+  if (!requireAuth(req, reply, ctx)) return;
+  const session = req.cmsSession!;
+  requireValidCsrf(req, session.csrfToken);
+
+  const { fileId } = req.params as { fileId: string };
+  const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+  const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+  const tenantId = enterprise.activeTenant.tenant_id;
+
+  if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+    return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+  }
+
+  const body = (req.body || {}) as Record<string, string>;
+  const updated = await ctx.media.updateMediaMetadata({
+    fileId,
+    tenantId,
+    title: body.title,
+    altText: body.alt_text,
+    caption: body.caption,
+    visibility: body.visibility === 'public' ? 'public' : 'private',
+  });
+  if (!updated) {
+    return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Media item not found in active tenant.'));
+  }
+
+  await ctx.audit.log({
+    eventType: 'media.metadata_updated',
+    tenantId,
+    actorEmail: session.email,
+    ipAddress: getClientIp(req),
+    summary: `Updated Media metadata for ${updated.original_name} (visibility: ${updated.visibility})`,
+  });
+
+  return reply.redirect(`${mediaBasePath}?status=updated&selected=${encodeURIComponent(updated.file_id)}`);
+}
+
+async function handleMediaDelete(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  panelMode: PanelMode
+) {
+  if (!requireAuth(req, reply, ctx)) return;
+  const session = req.cmsSession!;
+  requireValidCsrf(req, session.csrfToken);
+
+  const { fileId } = req.params as { fileId: string };
+  const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+  const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+  const tenantId = enterprise.activeTenant.tenant_id;
+
+  if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+    return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+  }
+
+  const res = await ctx.media.deleteMediaItem({ fileId, tenantId });
+  if (!res.deleted) {
+    return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Media item not found in active tenant.'));
+  }
+
+  invalidateBrandingCache(tenantId);
+  await ctx.audit.log({
+    eventType: 'media.deleted',
+    tenantId,
+    actorEmail: session.email,
+    ipAddress: getClientIp(req),
+    summary: `Deleted media asset "${res.item?.original_name || fileId}" from ${res.item?.provider || 'storage'}`,
+  });
+
+  return reply.redirect(`${mediaBasePath}?status=deleted`);
+}
+
+async function handleUseMediaForBranding(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  panelMode: PanelMode
+) {
+  if (!requireAuth(req, reply, ctx)) return;
+  const session = req.cmsSession!;
+  requireValidCsrf(req, session.csrfToken);
+
+  const { fileId } = req.params as { fileId: string };
+  const body = (req.body || {}) as Record<string, string>;
+  const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+  const redirectTarget = safeMediaRedirect(body.redirect_to, mediaBasePath);
+  const slot = String(body.slot || '').trim() as BrandingSlot;
+  const slotMeta = BRANDING_SLOT_MAP[slot];
+  if (!slotMeta) {
+    return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent('Invalid branding slot.'));
+  }
+
+  const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+  const tenantId = enterprise.activeTenant.tenant_id;
+  if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+    return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+  }
+
+  const item = await ctx.media.getMediaItem(fileId, tenantId);
+  if (!item) {
+    return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent('Media item not found in active tenant.'));
+  }
+  const content = await ctx.media.readMediaBytes(item);
+  if (!content) {
+    return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent('Unable to read media file from storage.'));
+  }
+
+  const check = validateBrandingImageBuffer(item.original_name, content.buffer);
+  if (!check.ok) {
+    return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent(check.reason));
+  }
+
+  const db = ctx.dbManager.get();
+  const now = new Date().toISOString();
+  const existing = await db.query<{ id: number }>(
+    `SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
+    [tenantId]
+  );
+
+  if (existing.rows[0]) {
+    await db.query(
+      `UPDATE ${db.table('tenant_branding')}
+          SET ${slotMeta.refCol} = ?, ${slotMeta.fileIdCol} = ?, updated_by = ?, updated_at = ?
+        WHERE id = ?`,
+      [fileId, fileId, session.email, now, existing.rows[0].id]
+    );
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('tenant_branding')}
+        (tenant_id, app_id, theme_slug, primary_color, accent_color, ${slotMeta.refCol}, ${slotMeta.fileIdCol}, updated_by, updated_at)
+       VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?, ?)`,
+      [tenantId, DEFAULT_APP_ID, fileId, fileId, session.email, now]
+    );
+  }
+
+  invalidateBrandingCache(tenantId);
+  await ctx.audit.log({
+    eventType: 'branding.media_assigned',
+    tenantId,
+    actorEmail: session.email,
+    ipAddress: getClientIp(req),
+    summary: `Assigned media "${item.original_name}" (${fileId}) to ${slotMeta.label}`,
+  });
+
+  const sep = redirectTarget.includes('?') ? '&' : '?';
+  const suffix =
+    redirectTarget === '/media' || redirectTarget === '/tenant/media'
+      ? `status=branding_updated&selected=${encodeURIComponent(fileId)}`
+      : `status=asset_uploaded`;
+  return reply.redirect(`${redirectTarget}${sep}${suffix}`);
+}
+
+async function serveMediaFile(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  options: { previewMode: boolean; publicOnly: boolean }
+) {
+  const { fileId } = req.params as { fileId: string };
+  const query = req.query as { download?: string };
+
+  if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
+    return reply.code(404).send({ error: 'Media asset unavailable.' });
+  }
+
+  const item = await ctx.media.getMediaItem(fileId);
+  if (!item) {
+    return reply.code(404).send({ error: 'Media asset not found.' });
+  }
+
+  if (options.publicOnly && item.visibility !== 'public') {
+    return reply.code(404).send({ error: 'Public media asset not found.' });
+  }
+
+  const isPublic = item.visibility === 'public';
+  if (!isPublic) {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, item.tenant_id))) {
+      return reply.code(404).send({ error: 'Media asset not found in authorized tenant scope.' });
+    }
+    if (session.role !== 'super_admin') {
+      const ipEval = await ctx.ipPolicy.evaluate(item.tenant_id, item.app_id, getClientIp(req));
+      if (!ipEval.allowed) {
+        return reply.code(403).send({ error: 'Access restricted by tenant IP security policy.' });
+      }
+    }
+  }
+
+  const content = await ctx.media.readMediaBytes(item);
+  if (!content) {
+    return reply.code(404).send({ error: 'Media object bytes unavailable in active storage.' });
+  }
+
+  const forceDownload = query.download === '1' || (!options.previewMode && !isInlinePreviewSafeMime(item.mime_type)) || !isInlinePreviewSafeMime(item.mime_type);
+  const safeName = item.original_name.replace(/["\r\n\\]/g, '_');
+
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Cache-Control', isPublic ? 'public, max-age=300' : 'private, no-store');
+
+  if (item.mime_type === 'image/svg+xml' || item.mime_type === 'application/pdf') {
+    reply.header('Content-Security-Policy', 'sandbox');
+  }
+
+  if (forceDownload) {
+    reply.header('Content-Disposition', `attachment; filename="${safeName}"`);
+  } else {
+    reply.header('Content-Disposition', `inline; filename="${safeName}"`);
+  }
+
+  return reply.type(content.mimeType || 'application/octet-stream').send(content.buffer);
+}
+
+/**
+ * Registers Central Media Management UI, tenant-scoped media views,
+ * branding assignment, and protected CMS media delivery routes.
+ */
+export function registerMediaRoutes(app: FastifyInstance, ctx: AppContext): void {
+  // Super Admin Central Media Library
+  app.get('/media', (req, reply) => renderMediaLibraryPage(req, reply, ctx, 'super_admin'));
+  app.post('/media/upload', (req, reply) => handleMediaUpload(req, reply, ctx, 'super_admin'));
+  app.post('/media/:fileId/update', (req, reply) => handleMediaMetadataUpdate(req, reply, ctx, 'super_admin'));
+  app.post('/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
+  app.post('/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
+
+  // Media Picker JSON endpoint (used by Super Admin Design picker modal)
+  app.get('/media/picker', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const enterprise = await buildEnterpriseViewData(req, ctx);
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    const items = await ctx.media.listTenantMedia({
+      tenantId,
+      type: 'image',
+      limit: 60,
+    });
+    return reply.send({
+      ok: true,
+      tenantId,
+      items: items.map((i) => ({
+        file_id: i.file_id,
+        title: i.title,
+        original_name: i.original_name,
+        mime_type: i.mime_type,
+        sizeFormatted: i.sizeFormatted,
+        provider: i.provider,
+        previewUrl: i.previewUrl,
+      })),
+    });
+  });
+
+  // Canonical CMS Media Delivery Routes (forced CMS routing instead of raw bucket URLs)
+  app.get('/media/file/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: false, publicOnly: false }));
+  app.get('/media/preview/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: true, publicOnly: false }));
+  app.get('/media/public/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: true, publicOnly: true }));
+}

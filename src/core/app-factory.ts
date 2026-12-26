@@ -31,18 +31,22 @@ import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_c
 import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
 import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
 import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
+import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
+import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { SecretsVaultService } from '../enterprise/crypto-vault.js';
 import { IpPolicyService } from '../enterprise/ip-policy.js';
 import { JobsAndCacheService } from '../enterprise/jobs-cache.js';
 import { WebhookService } from '../enterprise/webhook-service.js';
 import { MigrationCenterService } from '../enterprise/migration-service.js';
+import { MediaService } from '../enterprise/media-service.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
 import { registerGovernanceRoutes } from '../enterprise/routes-governance.js';
 import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
+import { registerMediaRoutes } from '../enterprise/routes-media.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
 import type { TrustedPublicKey } from '../updater/crypto.js';
@@ -99,10 +103,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
         tenantIsolationAndBrandingMigration,
         directoryStorageCommMigration,
         enterpriseRbacSamlIsolationMigration,
+        centralMediaManagementMigration,
+        vpnIpSecurityAndHealthMigration,
       ]);
       await seedEnterpriseBaseline(dbManager.get(), existingConfig.siteName);
       logger.info('enterprise', 'Enterprise schema and baseline verified.');
     } catch (err) {
+      await dbManager.close().catch(() => {});
       logger.error('database', 'Failed to connect using stored configuration', {
         error: err instanceof Error ? err.message : String(err),
       });
@@ -165,8 +172,10 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     jobsCache,
     webhooks,
     migrationCenter,
+    media: undefined as unknown as MediaService,
     bootTime: Date.now(),
   };
+  ctx.media = new MediaService(ctx);
 
   const app = Fastify({
     logger: false,
@@ -290,12 +299,20 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       reply.header('Pragma', 'no-cache');
     }
 
-    // Controlled maintenance mode gate (allow health, assets, public branding, and update job polling)
+    const isHealthProbe =
+      urlPath === '/health' ||
+      urlPath.startsWith('/health/') ||
+      urlPath === '/livez' ||
+      urlPath === '/readyz' ||
+      urlPath === '/api/v1/health';
+
+    // Controlled maintenance mode gate (allow health probes, assets, public branding/media, and update job polling)
     if (
       ctx.maintenance.isActive() &&
-      !urlPath.startsWith('/health') &&
+      !isHealthProbe &&
       !urlPath.startsWith('/assets/') &&
       !urlPath.startsWith('/branding/public/') &&
+      !urlPath.startsWith('/media/public/') &&
       !urlPath.startsWith('/updates/jobs/')
     ) {
       const state = ctx.maintenance.getState();
@@ -306,7 +323,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
     }
 
-    if (!urlPath.startsWith('/assets/') && !urlPath.startsWith('/branding/public/') && urlPath !== '/health') {
+    if (
+      !urlPath.startsWith('/assets/') &&
+      !urlPath.startsWith('/branding/public/') &&
+      !urlPath.startsWith('/media/public/') &&
+      !isHealthProbe
+    ) {
       await attachSessionIfPresent(req, ctx);
     }
   });
@@ -323,6 +345,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerContextRoutes(app, ctx);
   registerModuleRoutes(app, ctx);
   registerGovernanceRoutes(app, ctx);
+  registerMediaRoutes(app, ctx);
   registerApiRoutes(app, ctx);
   registerTenantAdminRoutes(app, ctx);
   registerPublicGatewayRoutes(app, ctx);

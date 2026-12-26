@@ -6,11 +6,21 @@ import { PRODUCT_NAME } from '../core/constants.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp } from '../middleware/security.js';
 import { assertTenantAccess, buildEnterpriseViewData } from './enterprise-context.js';
-import { isValidCidrOrIp } from './ip-policy.js';
+import { parseIpRuleInput } from './ip-policy.js';
+import { executeGovernedPluginOperation } from './plugin-sdk.js';
 import { requirePermission } from './rbac-service.js';
+import {
+  createTenantVpnConnection,
+  deleteTenantVpnConnection,
+  listTenantVpnConnections,
+  toggleTenantVpnConnection,
+  verifyTenantVpnConnection,
+} from './vpn-service.js';
 
 /**
  * Isolated Tenant Administrator / Application Admin panel.
+ * Exposes only dynamically created/installed application menus plus core per-tenant
+ * governance (Users & Roles, Theme & Branding, IP & VPN Security, Audit History, Settings).
  * Every view and mutation is strictly scoped & verified against activeTenant.tenant_id.
  */
 export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -19,7 +29,8 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     reply: FastifyReply,
     section: string,
     activeNav: string,
-    title: string
+    title: string,
+    extra: Record<string, unknown> = {}
   ) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
@@ -36,17 +47,18 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
 
     const db = ctx.dbManager.get();
 
-    // Enforce tenant IP policy (fail closed on policy evaluation error, PDF Sec 14.2)
-    const ipEval = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', getClientIp(req));
+    // Enforce tenant IP + Site-to-Site VPN policy (fail closed on policy evaluation error)
+    const clientIp = getClientIp(req);
+    const ipEval = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', clientIp);
     if (!ipEval.allowed && session.role !== 'super_admin') {
       return reply.code(403).view('errors/error.njk', {
         title: 'Access Restricted',
         statusCode: 403,
-        message: 'Access to this protected application resource is restricted by IP security policy.',
+        message: ipEval.reason || 'Access to this protected application resource is restricted by IP/VPN security policy.',
       });
     }
 
-    const [usersRes, themesRes, rulesRes, quotasRes, entsRes, usageRes, auditsRes] = await Promise.all([
+    const [usersRes, themesRes, rulesRes, vpnConnections, auditsRes] = await Promise.all([
       db.query(
         `SELECT a.id, a.full_name, a.email, a.status, tm.role_slug
            FROM ${db.table('tenant_memberships')} tm
@@ -57,50 +69,165 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ),
       db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC`),
       db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [tenantId]),
-      db.query(`SELECT * FROM ${db.table('quota_policies')} WHERE tenant_id = ? ORDER BY resource_key ASC`, [tenantId]),
-      db.query(`SELECT * FROM ${db.table('entitlements')} WHERE tenant_id = ? ORDER BY feature_key ASC`, [tenantId]),
-      db.query<{ resource_key: string; total: number }>(
-        `SELECT resource_key, SUM(amount) AS total FROM ${db.table('usage_events')} WHERE tenant_id = ? GROUP BY resource_key`,
-        [tenantId]
-      ),
+      listTenantVpnConnections(ctx, tenantId),
       ctx.audit.listRecentForTenant(tenantId, 30),
     ]);
 
-    const query = req.query as { status?: string; error?: string };
+    const query = req.query as { status?: string; error?: string; msg?: string; ip_result?: string };
     const statusMessages: Record<string, string> = {
       saved: 'Settings saved.',
       asset_uploaded: 'Branding logo/icon updated.',
       asset_reset: 'Branding asset reset to default.',
       user_added: 'Tenant member provisioned with isolated scope.',
-      rule_added: 'Tenant IP security rule added and cache invalidated.',
-      rule_removed: 'Tenant IP security rule removed.',
+      rule_added: 'IP security rule added and policy cache invalidated.',
+      rule_toggled: 'IP security rule status updated and cache invalidated.',
+      rule_removed: 'IP security rule removed.',
+      vpn_added: 'Site-to-Site VPN connection configured with Vault-encrypted credentials.',
+      vpn_toggled: 'Site-to-Site VPN connection status updated.',
+      vpn_removed: 'Site-to-Site VPN connection deleted and secret revoked.',
+      action_executed: 'Application operation executed inside isolated tenant boundary.',
     };
+
     return reply.view('enterprise/tenant-panel.njk', {
       title: `${title} · Application Admin · ${PRODUCT_NAME}`,
       activeNav,
       section,
       session,
       ...enterprise,
+      ...extra,
+      clientIp,
+      ipTestResult: query.ip_result || null,
       tenantUsers: usersRes.rows,
       themes: themesRes.rows,
       ipRules: rulesRes.rows,
-      quotas: quotasRes.rows,
-      entitlements: entsRes.rows,
-      usageTotals: Object.fromEntries(usageRes.rows.map((u) => [u.resource_key, Number(u.total || 0)])),
+      vpnConnections,
       auditLogs: auditsRes,
-      notice: query.status ? (statusMessages[query.status] || 'Changes saved.') : null,
+      notice: query.msg || (query.status ? (statusMessages[query.status] || 'Changes saved.') : null),
       error: query.error || null,
     });
   };
 
-  app.get('/tenant', (req, reply) => renderTenantSection(req, reply, 'dashboard', 'tenant-dashboard', 'Tenant Dashboard'));
-  app.get('/tenant/application', (req, reply) => renderTenantSection(req, reply, 'application', 'tenant-app', 'Application Workspace'));
+  // Redirect base /tenant entry to Users & Roles (Tenant Dashboard removed per tenant-admin cleanup)
+  app.get('/tenant', (_req, reply) => reply.redirect('/tenant/users'));
   app.get('/tenant/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
   app.get('/tenant/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));
-  app.get('/tenant/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP Security'));
-  app.get('/tenant/usage', (req, reply) => renderTenantSection(req, reply, 'usage', 'tenant-usage', 'Usage and Entitlements'));
+  app.get('/tenant/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP & VPN Security'));
   app.get('/tenant/audit', (req, reply) => renderTenantSection(req, reply, 'audit', 'tenant-audit', 'Audit History'));
   app.get('/tenant/settings', (req, reply) => renderTenantSection(req, reply, 'settings', 'tenant-settings', 'Application Settings'));
+
+  // Dynamic Installed Application Menu Workspaces (per active verified application/plugin)
+  app.get('/tenant/app/:pluginId', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const { pluginId } = req.params as { pluginId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const db = ctx.dbManager.get();
+
+    const plugRes = await db.query<{
+      plugin_id: string;
+      name: string;
+      version: string;
+      description: string | null;
+      status: string;
+      compliance_status: string;
+      services_used_json: string | null;
+      permissions_json: string | null;
+    }>(
+      `SELECT plugin_id, name, version, description, status, compliance_status, services_used_json, permissions_json
+         FROM ${db.table('plugins')}
+        WHERE plugin_id = ? AND status = 'active' AND compliance_status = 'verified'
+        LIMIT 1`,
+      [pluginId]
+    );
+    const appPlugin = plugRes.rows[0];
+    if (!appPlugin) {
+      return reply.code(404).view('errors/error.njk', {
+        title: 'Application Not Found',
+        statusCode: 404,
+        message: 'This application menu is either not installed or currently inactive.',
+      });
+    }
+
+    const [opsRes, entriesRes] = await Promise.all([
+      db.query(
+        `SELECT operation_id, method, path, permission_code, enabled, description
+           FROM ${db.table('api_operations')}
+          WHERE plugin_id = ?
+          ORDER BY id ASC`,
+        [pluginId]
+      ),
+      db.query(
+        `SELECT entry_id, resource_type, title, body_text, visibility, updated_at
+           FROM ${db.table('search_index_entries')}
+          WHERE tenant_id = ?
+          ORDER BY id DESC
+          LIMIT 25`,
+        [tenantId]
+      ),
+    ]);
+
+    return renderTenantSection(req, reply, 'app', `tenant-app-${pluginId}`, appPlugin.name, {
+      currentAppPlugin: appPlugin,
+      appOperations: opsRes.rows,
+      appRecords: entriesRes.rows,
+    });
+  });
+
+  app.post('/tenant/app/:pluginId/action', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const { pluginId } = req.params as { pluginId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+
+    const body = (req.body || {}) as Record<string, string>;
+    const operationSegment = String(body.operation || 'list').trim();
+    const title = String(body.title || '').trim();
+    const bodyText = String(body.body_text || '').trim();
+    const method = body.method === 'POST' ? 'POST' : 'GET';
+
+    const outcome = await executeGovernedPluginOperation(ctx, {
+      pluginId,
+      operationSegment,
+      method,
+      caller: {
+        tenantId,
+        authType: 'session',
+        actor: session.email,
+        adminId: session.adminId,
+        role: session.role,
+      },
+      payload: title || bodyText ? { title, bodyText } : {},
+    });
+
+    if (!outcome.ok) {
+      return reply.redirect(`/tenant/app/${encodeURIComponent(pluginId)}?error=` + encodeURIComponent(outcome.error));
+    }
+
+    if (method === 'POST' && title) {
+      const db = ctx.dbManager.get();
+      await db.query(
+        `INSERT INTO ${db.table('search_index_entries')} (entry_id, tenant_id, app_id, resource_type, resource_id, title, body_text, visibility, updated_at)
+         VALUES (?, ?, 'app_central_cms', ?, ?, ?, ?, 'private', ?)`,
+        [
+          `srch_${crypto.randomBytes(6).toString('hex')}`,
+          tenantId,
+          pluginId.slice(0, 32),
+          `rec_${crypto.randomBytes(4).toString('hex')}`,
+          title.slice(0, 160),
+          bodyText.slice(0, 1000) || `Created inside ${pluginId}`,
+          new Date().toISOString(),
+        ]
+      );
+    }
+
+    return reply.redirect(`/tenant/app/${encodeURIComponent(pluginId)}?status=action_executed`);
+  });
 
   // Provision a tenant-scoped member (never grants super_admin)
   app.post('/tenant/users/create', async (req, reply) => {
@@ -182,7 +309,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     return reply.redirect('/tenant/users?status=user_added');
   });
 
-  // Tenant-scoped IP security rule creation & deletion
+  // Tenant-scoped Static IP / CIDR Security rules
   app.post('/tenant/ip-security/rules', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
@@ -198,18 +325,36 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     }
 
     const body = (req.body || {}) as Record<string, string>;
-    const cidr = String(body.cidr_rule || '').trim();
+    const rawValue = body.rule_type === 'static_ip'
+      ? (body.static_ip || body.cidr_rule || '')
+      : body.rule_type === 'cidr'
+        ? (body.cidr_range || body.cidr_rule || '')
+        : (body.cidr_rule || body.static_ip || body.cidr_range || '');
+
+    const parsed = parseIpRuleInput(body.rule_type, rawValue);
+    if (!parsed.valid) {
+      return reply.redirect('/tenant/ip-security?error=' + encodeURIComponent(parsed.error));
+    }
+
     const action = body.action === 'deny' ? 'deny' : 'allow';
     const scope = body.scope === 'application' ? 'application' : 'tenant';
-    if (!isValidCidrOrIp(cidr)) {
-      return reply.redirect('/tenant/ip-security?error=' + encodeURIComponent('Enter a valid IPv4, IPv6, or CIDR range.'));
-    }
 
     const db = ctx.dbManager.get();
     await db.query(
-      `INSERT INTO ${db.table('ip_policies')} (policy_id, tenant_id, app_id, scope, action, cidr_rule, label, enabled, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      [`ip_${crypto.randomBytes(6).toString('hex')}`, tenantId, scope === 'application' ? 'app_central_cms' : null, scope, action, cidr, String(body.label || '').slice(0, 120) || null, session.email, new Date().toISOString()]
+      `INSERT INTO ${db.table('ip_policies')} (policy_id, tenant_id, app_id, scope, rule_type, action, cidr_rule, label, enabled, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [
+        `ip_${crypto.randomBytes(6).toString('hex')}`,
+        tenantId,
+        scope === 'application' ? 'app_central_cms' : null,
+        scope,
+        parsed.ruleType,
+        action,
+        parsed.normalized,
+        String(body.label || '').slice(0, 120) || null,
+        session.email,
+        new Date().toISOString(),
+      ]
     );
     ctx.ipPolicy.invalidateTenant(tenantId);
     await ctx.audit.log({
@@ -217,9 +362,47 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       tenantId,
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: `Added tenant ${scope} ${action} IP rule ${cidr}`,
+      summary: `Added tenant ${scope} ${parsed.ruleType} ${action} rule ${parsed.normalized}`,
     });
     return reply.redirect('/tenant/ip-security?status=rule_added');
+  });
+
+  app.post('/tenant/ip-security/rules/:policyId/toggle', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
+
+    const { policyId } = req.params as { policyId: string };
+    const db = ctx.dbManager.get();
+    const cur = await db.query<{ enabled: number }>(
+      `SELECT enabled FROM ${db.table('ip_policies')} WHERE policy_id = ? AND tenant_id = ? LIMIT 1`,
+      [policyId, tenantId]
+    );
+    if (cur.rows[0]) {
+      const next = cur.rows[0].enabled ? 0 : 1;
+      await db.query(
+        `UPDATE ${db.table('ip_policies')} SET enabled = ? WHERE policy_id = ? AND tenant_id = ?`,
+        [next, policyId, tenantId]
+      );
+      ctx.ipPolicy.invalidateTenant(tenantId);
+      await ctx.audit.log({
+        eventType: 'ip_policy.toggled',
+        tenantId,
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `${next ? 'Enabled' : 'Disabled'} tenant IP rule ${policyId}`,
+      });
+    }
+    return reply.redirect('/tenant/ip-security?status=rule_toggled');
   });
 
   app.post('/tenant/ip-security/rules/:policyId/delete', async (req, reply) => {
@@ -251,5 +434,150 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       summary: `Removed IP rule ${policyId}`,
     });
     return reply.redirect('/tenant/ip-security?status=rule_removed');
+  });
+
+  // Tenant-scoped Site-to-Site VPN Connections & Security
+  app.post('/tenant/ip-security/vpn', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, string>;
+    const created = await createTenantVpnConnection(ctx, {
+      tenantId,
+      actorEmail: session.email,
+      name: body.name || '',
+      protocol: body.protocol || 'ipsec_ikev2',
+      remoteGatewayIp: body.remote_gateway_ip || '',
+      localGatewayIp: body.local_gateway_ip || '',
+      remoteSubnets: body.remote_subnets || '',
+      enforcementMode: body.enforcement_mode || 'allow_tunnel_traffic',
+      ikeCipherSuite: body.ike_cipher_suite || '',
+      keepaliveSeconds: body.keepalive_seconds ? Number(body.keepalive_seconds) : 25,
+      pfsEnabled: body.pfs_enabled === '1' || body.pfs_enabled === 'on' || body.pfs_enabled === 'true',
+      pskOrPrivateKey: body.psk_secret || '',
+    });
+
+    if (!created.ok) {
+      return reply.redirect('/tenant/ip-security?error=' + encodeURIComponent(created.error));
+    }
+
+    await ctx.audit.log({
+      eventType: 'vpn.created',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Configured Site-to-Site VPN tunnel "${created.name}" (${created.vpnId})`,
+    });
+    return reply.redirect('/tenant/ip-security?status=vpn_added');
+  });
+
+  app.post('/tenant/ip-security/vpn/:vpnId/verify', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
+
+    const { vpnId } = req.params as { vpnId: string };
+    const result = await verifyTenantVpnConnection(ctx, vpnId, tenantId);
+    await ctx.audit.log({
+      eventType: 'vpn.verified',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `${result.ok ? 'Verified' : 'VPN verification issue'} (${vpnId}): ${result.summary}`,
+    });
+    return reply.redirect(
+      `/tenant/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
+    );
+  });
+
+  app.post('/tenant/ip-security/vpn/:vpnId/toggle', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
+
+    const { vpnId } = req.params as { vpnId: string };
+    const next = await toggleTenantVpnConnection(ctx, vpnId, tenantId);
+    if (next) {
+      await ctx.audit.log({
+        eventType: 'vpn.toggled',
+        tenantId,
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Changed Site-to-Site VPN ${vpnId} status to ${next}`,
+      });
+    }
+    return reply.redirect('/tenant/ip-security?status=vpn_toggled');
+  });
+
+  app.post('/tenant/ip-security/vpn/:vpnId/delete', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
+
+    const { vpnId } = req.params as { vpnId: string };
+    await deleteTenantVpnConnection(ctx, vpnId, tenantId);
+    await ctx.audit.log({
+      eventType: 'vpn.deleted',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Deleted Site-to-Site VPN connection ${vpnId}`,
+    });
+    return reply.redirect('/tenant/ip-security?status=vpn_removed');
+  });
+
+  app.post('/tenant/ip-security/test', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+
+    const body = (req.body || {}) as Record<string, string>;
+    const testIp = String(body.test_ip || getClientIp(req)).trim();
+    const evalRes = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', testIp);
+    const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
+    return reply.redirect('/tenant/ip-security?ip_result=' + encodeURIComponent(summary));
   });
 }

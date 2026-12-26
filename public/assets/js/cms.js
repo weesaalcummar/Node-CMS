@@ -85,14 +85,19 @@
         else if (path.startsWith('/themes') || path.startsWith('/design')) initialGroup = 'design';
         else if (path.startsWith('/security') || path.startsWith('/modules/identity') || path.startsWith('/modules/ip-security') || path.startsWith('/profile')) initialGroup = 'identity';
         else if (path.startsWith('/modules/search') || path.startsWith('/modules/analytics') || path.startsWith('/modules/quota') || path.startsWith('/audit')) initialGroup = 'telemetry';
-        else if (path.startsWith('/modules/storage') || path.startsWith('/modules/media') || path.startsWith('/modules/communication') || path.startsWith('/modules/tenants')) initialGroup = 'services';
+        else if (path.startsWith('/media') || path.startsWith('/modules/storage') || path.startsWith('/modules/media') || path.startsWith('/modules/communication') || path.startsWith('/modules/tenants')) initialGroup = 'services';
         else if (path.startsWith('/developer') || path.startsWith('/operations') || path.startsWith('/settings')) initialGroup = 'ops';
         else if (path.startsWith('/tenant')) initialGroup = 'tenant';
       } catch (e) {}
 
+      var initialCollapsed = false;
+      try {
+        initialCollapsed = localStorage.getItem('bh_sidebar_collapsed') === '1';
+      } catch (e) {}
+
       return {
         sidebarOpen: false,
-        sidebarCollapsed: false,
+        sidebarCollapsed: initialCollapsed,
         openGroup: initialGroup,
         orgMenuOpen: false,
         panelMenuOpen: false,
@@ -103,6 +108,11 @@
         dark: document.documentElement.classList.contains('dark'),
         init: function () {
           var self = this;
+          self.$watch('sidebarCollapsed', function (val) {
+            try {
+              localStorage.setItem('bh_sidebar_collapsed', val ? '1' : '0');
+            } catch (e) {}
+          });
           window.addEventListener('bh-theme-change', function (e) {
             self.dark = Boolean(e.detail && e.detail.dark);
           });
@@ -325,6 +335,60 @@
           this.rollbackBackupId = '';
           this.rollbackVersion = '';
         }
+      };
+    });
+
+    window.Alpine.data('bhMediaPicker', function (mediaBasePath, redirectTo) {
+      return {
+        open: false,
+        slot: 'header_logo',
+        slotLabel: 'Header Logo',
+        loading: false,
+        error: '',
+        search: '',
+        items: [],
+        openFor: function (slot, slotLabel) {
+          this.slot = slot;
+          this.slotLabel = slotLabel || slot;
+          this.open = true;
+          this.error = '';
+          this.loadItems();
+        },
+        close: function () {
+          this.open = false;
+        },
+        loadItems: function () {
+          var self = this;
+          self.loading = true;
+          self.error = '';
+          fetch('/media/picker', { headers: { Accept: 'application/json' } })
+            .then(function (r) {
+              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+            })
+            .then(function (res) {
+              self.loading = false;
+              if (!res.ok || !res.d.ok) {
+                self.error = (res.d && res.d.error) || 'Failed to load Media Library items.';
+                return;
+              }
+              self.items = res.d.items || [];
+            })
+            .catch(function () {
+              self.loading = false;
+              self.error = 'Network error loading Media Library.';
+            });
+        },
+        filteredItems: function () {
+          var q = (this.search || '').trim().toLowerCase();
+          if (!q) return this.items;
+          return this.items.filter(function (i) {
+            return (i.title || '').toLowerCase().indexOf(q) !== -1 || (i.original_name || '').toLowerCase().indexOf(q) !== -1;
+          });
+        },
+        actionFor: function (fileId) {
+          return (mediaBasePath || '/media') + '/' + encodeURIComponent(fileId) + '/use-branding';
+        },
+        redirectTo: redirectTo || '/design'
       };
     });
   });

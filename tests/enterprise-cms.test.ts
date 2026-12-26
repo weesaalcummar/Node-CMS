@@ -309,12 +309,9 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       '/audit',
       '/migrations',
       '/updates',
-      '/tenant',
-      '/tenant/application',
       '/tenant/users',
       '/tenant/branding',
       '/tenant/ip-security',
-      '/tenant/usage',
       '/tenant/audit',
       '/tenant/settings',
     ];
@@ -333,6 +330,26 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }
     }
     assert.ok(sessionCsrf);
+
+    // Tenant Admin cleanup assertions:
+    // - /tenant redirects to /tenant/users
+    // - /tenant/application, /tenant/usage, and /tenant/media are completely removed (404)
+    const tenantRootRedirect = await app.inject({
+      method: 'GET',
+      url: '/tenant',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
+    });
+    assert.equal(tenantRootRedirect.statusCode, 302);
+    assert.equal(tenantRootRedirect.headers.location, '/tenant/users');
+
+    for (const removedTenantRoute of ['/tenant/application', '/tenant/usage', '/tenant/media']) {
+      const removedRes = await app.inject({
+        method: 'GET',
+        url: removedTenantRoute,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
+      });
+      assert.equal(removedRes.statusCode, 404, `Expected ${removedTenantRoute} to be 404`);
+    }
 
     // 7. Module 2 Central config is blocked in single-tenant mode
     const mod2Block = await app.inject({
@@ -601,6 +618,111 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}` },
     });
     assert.equal(fileBlocked.statusCode, 404);
+
+    // 14. Per-Tenant Static IP + CIDR + Site-to-Site VPN Security (isolated to Tenant B)
+    const addStaticIp = await app.inject({
+      method: 'POST',
+      url: '/tenant/ip-security/rules',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({
+        _csrf: csrfB,
+        rule_type: 'static_ip',
+        static_ip: '203.0.113.42',
+        action: 'allow',
+        scope: 'tenant',
+        label: 'HQ Static Exit',
+      }).toString(),
+    });
+    assert.equal(addStaticIp.statusCode, 302);
+    assert.match(String(addStaticIp.headers.location), /status=rule_added/);
+
+    const addVpnRes = await app.inject({
+      method: 'POST',
+      url: '/tenant/ip-security/vpn',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({
+        _csrf: csrfB,
+        name: 'Beta Tokyo IPsec S2S',
+        protocol: 'ipsec_ikev2',
+        remote_gateway_ip: '198.51.100.88',
+        local_gateway_ip: '203.0.113.5',
+        remote_subnets: '10.88.0.0/16',
+        enforcement_mode: 'allow_tunnel_traffic',
+        ike_cipher_suite: 'AES-256-GCM / SHA-384 / DH-14',
+        keepalive_seconds: '20',
+        pfs_enabled: '1',
+        psk_secret: 'BetaVpnSharedSecretKey2026!',
+      }).toString(),
+    });
+    assert.equal(addVpnRes.statusCode, 302);
+    assert.match(String(addVpnRes.headers.location), /status=vpn_added/);
+
+    // Verify PSK stored encrypted in Secrets Vault (never plaintext in vpn_connections table)
+    const vpnRows = await ctx.dbManager.get().query<{ vpn_id: string; psk_secret_id: string }>(
+      `SELECT vpn_id, psk_secret_id FROM ${ctx.dbManager.get().table('vpn_connections')} WHERE tenant_id = ? LIMIT 1`,
+      [tenantBId]
+    );
+    assert.ok(vpnRows.rows[0]?.vpn_id);
+    assert.ok(vpnRows.rows[0]?.psk_secret_id);
+    assert.equal(await ctx.vault.getPlaintextForService(vpnRows.rows[0]!.psk_secret_id), 'BetaVpnSharedSecretKey2026!');
+
+    // Policy evaluation in Tenant B: static IP + VPN protected subnet allowed, random IP blocked
+    const allowStaticEval = await ctx.ipPolicy.evaluate(tenantBId, 'app_central_cms', '203.0.113.42');
+    assert.equal(allowStaticEval.allowed, true);
+    const allowVpnEval = await ctx.ipPolicy.evaluate(tenantBId, 'app_central_cms', '10.88.12.5');
+    assert.equal(allowVpnEval.allowed, true);
+    const denyOutsideEval = await ctx.ipPolicy.evaluate(tenantBId, 'app_central_cms', '192.0.2.99');
+    assert.equal(denyOutsideEval.allowed, false);
+
+    // Tenant A remains unaffected by Tenant B's static IP / VPN policies
+    const tenantAEval = await ctx.ipPolicy.evaluate('tn_primary_001', 'app_central_cms', '192.0.2.99');
+    assert.equal(tenantAEval.allowed, true);
+
+    // Verify and toggle VPN in Tenant B
+    const verifyVpnRes = await app.inject({
+      method: 'POST',
+      url: `/tenant/ip-security/vpn/${vpnRows.rows[0]!.vpn_id}/verify`,
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({ _csrf: csrfB }).toString(),
+    });
+    assert.equal(verifyVpnRes.statusCode, 302);
+    assert.match(String(verifyVpnRes.headers.location), /msg=/);
+
+    // 15. Separated Liveness, Database Connectivity, and Production Readiness (Bug 01 fix):
+    // When an installed application loses database connectivity, liveness stays 200 (alive),
+    // while /health, /health/ready, /readyz, and /api/v1/health return HTTP 503 + Disconnected + Unavailable.
+    const healthyLive = await app.inject({ method: 'GET', url: '/health/live' });
+    assert.equal(healthyLive.statusCode, 200);
+    assert.equal(healthyLive.json().status, 'alive');
+
+    const healthyReady = await app.inject({ method: 'GET', url: '/health/ready' });
+    assert.equal(healthyReady.statusCode, 200);
+    assert.equal(healthyReady.json().database.status, 'connected');
+    assert.equal(healthyReady.json().readiness.status, 'healthy');
+
+    await ctx.dbManager.close();
+
+    const deadLive = await app.inject({ method: 'GET', url: '/health/live' });
+    assert.equal(deadLive.statusCode, 200);
+    assert.equal(deadLive.json().status, 'alive');
+
+    for (const probePath of ['/health', '/health/ready', '/readyz', '/api/v1/health']) {
+      const deadProbe = await app.inject({ method: 'GET', url: probePath });
+      assert.equal(deadProbe.statusCode, 503, `Expected HTTP 503 on ${probePath} when DB is disconnected`);
+      const bodyJson = deadProbe.json();
+      assert.equal(bodyJson.database.status, 'disconnected');
+      assert.equal(bodyJson.readiness.status, 'unavailable');
+      assert.equal(bodyJson.readiness.ready, false);
+    }
   } finally {
     if (prevAllowSqlite === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
     else process.env.BH_ALLOW_SQLITE_TEST = prevAllowSqlite;

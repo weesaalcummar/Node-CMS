@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
-import { CMS_VERSION, PRODUCT_ID } from '../core/constants.js';
-import { getOperatingMode, resolveActiveTenant } from './enterprise-context.js';
+import { resolveActiveTenant } from './enterprise-context.js';
+import { probeFullHealth } from '../core/health-service.js';
+import { verifyCsrfToken } from '../middleware/security.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
 import { hasPermission } from './rbac-service.js';
 
@@ -81,14 +82,8 @@ async function callerCanAccess(ctx: AppContext, caller: ApiCaller, permissionCod
  */
 export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/health', async (_req, reply) => {
-    const mode = await getOperatingMode(ctx);
-    return reply.send({
-      ok: true,
-      product: PRODUCT_ID,
-      version: ctx.configStore.getCurrentVersion() || CMS_VERSION,
-      operatingMode: mode,
-      timestamp: new Date().toISOString(),
-    });
+    const report = await probeFullHealth(ctx);
+    return reply.code(report.httpStatus).send(report);
   });
 
   app.get('/api/v1/tenant', async (req, reply) => {
@@ -160,15 +155,155 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
-    const db = ctx.dbManager.get();
-    const res = await db.query(
-      `SELECT file_id, original_name, mime_type, size_bytes, checksum_sha256, visibility, category, created_at
-         FROM ${db.table('storage_files')}
-        WHERE tenant_id = ?
-        ORDER BY id DESC LIMIT 50`,
-      [caller.tenantId]
-    );
-    return reply.send({ ok: true, tenantId: caller.tenantId, data: res.rows });
+    const items = await ctx.media.listTenantMedia({ tenantId: caller.tenantId, limit: 50 });
+    return reply.send({
+      ok: true,
+      tenantId: caller.tenantId,
+      data: items.map((i) => ({
+        file_id: i.file_id,
+        original_name: i.original_name,
+        title: i.title,
+        mime_type: i.mime_type,
+        size_bytes: i.size_bytes,
+        checksum_sha256: i.checksum_sha256,
+        visibility: i.visibility,
+        category: i.category,
+        provider: i.provider,
+        delivery_url: i.deliveryUrl,
+        preview_url: i.previewUrl,
+        created_at: i.created_at,
+      })),
+    });
+  });
+
+  // Central Media Management REST API (WordPress-style central media pipeline)
+  app.get('/api/v1/media', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
+    const query = req.query as { type?: string; source?: string; q?: string; limit?: string };
+    const [items, stats] = await Promise.all([
+      ctx.media.listTenantMedia({
+        tenantId: caller.tenantId,
+        type: query.type,
+        source: query.source,
+        q: query.q,
+        limit: query.limit ? Number(query.limit) : 50,
+      }),
+      ctx.media.getTenantMediaStats(caller.tenantId),
+    ]);
+    return reply.send({ ok: true, tenantId: caller.tenantId, stats, data: items });
+  });
+
+  app.post('/api/v1/media/upload', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    if (caller.authType === 'session' && req.cmsSession) {
+      const hdr = req.headers['x-csrf-token'];
+      if (!verifyCsrfToken(req.cmsSession.csrfToken, typeof hdr === 'string' ? hdr : undefined)) {
+        return reply.code(403).send({ error: 'Invalid security token (CSRF).' });
+      }
+    }
+
+    const part = await req.file({ limits: { fileSize: 25 * 1024 * 1024, files: 1 } });
+    if (!part) {
+      return reply.code(400).send({ error: 'Multipart file upload required.' });
+    }
+    const buf = await part.toBuffer();
+    const fields = part.fields as Record<string, { value?: unknown } | undefined> | undefined;
+    const visibility = fields?.visibility?.value === 'public' ? 'public' : 'private';
+    const title = fields?.title?.value ? String(fields.title.value) : undefined;
+    const altText = fields?.alt_text?.value ? String(fields.alt_text.value) : undefined;
+    const caption = fields?.caption?.value ? String(fields.caption.value) : undefined;
+
+    try {
+      const item = await ctx.media.uploadMedia({
+        tenantId: caller.tenantId,
+        ownerEmail: caller.actor,
+        originalName: part.filename || 'upload.bin',
+        mimeType: part.mimetype || 'application/octet-stream',
+        buffer: buf,
+        visibility,
+        sourceContext: 'api',
+        title,
+        altText,
+        caption,
+      });
+      return reply.code(201).send({ ok: true, tenantId: caller.tenantId, data: item });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Media upload rejected.' });
+    }
+  });
+
+  app.get('/api/v1/media/:fileId', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    const { fileId } = req.params as { fileId: string };
+    const query = req.query as { download?: string };
+    const item = await ctx.media.getMediaItem(fileId, caller.tenantId);
+    if (!item) return reply.code(404).send({ error: 'Media item not found in tenant scope.' });
+
+    if (query.download === '1') {
+      const content = await ctx.media.readMediaBytes(item);
+      if (!content) return reply.code(404).send({ error: 'Media bytes unavailable.' });
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Content-Disposition', `attachment; filename="${item.original_name.replace(/["\r\n\\]/g, '_')}"`);
+      return reply.type(content.mimeType || 'application/octet-stream').send(content.buffer);
+    }
+
+    return reply.send({ ok: true, tenantId: caller.tenantId, data: item });
+  });
+
+  app.patch('/api/v1/media/:fileId', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    if (caller.authType === 'session' && req.cmsSession) {
+      const hdr = req.headers['x-csrf-token'];
+      if (!verifyCsrfToken(req.cmsSession.csrfToken, typeof hdr === 'string' ? hdr : undefined)) {
+        return reply.code(403).send({ error: 'Invalid security token (CSRF).' });
+      }
+    }
+    const { fileId } = req.params as { fileId: string };
+    const body = (req.body || {}) as Record<string, string>;
+    const updated = await ctx.media.updateMediaMetadata({
+      fileId,
+      tenantId: caller.tenantId,
+      title: body.title,
+      altText: body.alt_text,
+      caption: body.caption,
+      visibility: body.visibility === 'public' ? 'public' : body.visibility === 'private' ? 'private' : undefined,
+    });
+    if (!updated) return reply.code(404).send({ error: 'Media item not found in tenant scope.' });
+    return reply.send({ ok: true, tenantId: caller.tenantId, data: updated });
+  });
+
+  app.delete('/api/v1/media/:fileId', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    if (caller.authType === 'session' && req.cmsSession) {
+      const hdr = req.headers['x-csrf-token'];
+      if (!verifyCsrfToken(req.cmsSession.csrfToken, typeof hdr === 'string' ? hdr : undefined)) {
+        return reply.code(403).send({ error: 'Invalid security token (CSRF).' });
+      }
+    }
+    const { fileId } = req.params as { fileId: string };
+    const del = await ctx.media.deleteMediaItem({ fileId, tenantId: caller.tenantId });
+    if (!del.deleted) return reply.code(404).send({ error: 'Media item not found in tenant scope.' });
+    return reply.send({ ok: true, deleted: fileId });
   });
 
   app.post('/api/v1/analytics/events', async (req, reply) => {

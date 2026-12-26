@@ -16,47 +16,47 @@
 {% if notice %}<div class="bh-alert bh-alert-ok" role="status">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
 {% if error %}<div class="bh-alert bh-alert-error" role="alert">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
 
-{# 9 Navigation Tabs per PDF Section 19 #}
-<div class="bh-subnav-pills" role="tablist" aria-label="Plugin Center Navigation" style="margin-bottom:18px;">
-  <a href="/plugins?tab=overview" class="bh-subnav-pill {% if tab == 'overview' %}active{% endif %}">Overview</a>
-  <a href="/plugins?tab=installed" class="bh-subnav-pill {% if tab == 'installed' %}active{% endif %}">Installed Plugins ({{ plugins.length }})</a>
-  <a href="/plugins?tab=catalog" class="bh-subnav-pill {% if tab == 'catalog' %}active{% endif %}">Approved Catalog</a>
-  <a href="/plugins?tab=upload" class="bh-subnav-pill {% if tab == 'upload' %}active{% endif %}">Upload Plugin</a>
-  <a href="/plugins?tab=details" class="bh-subnav-pill {% if tab == 'details' %}active{% endif %}">Plugin Details</a>
-  <a href="/plugins?tab=api" class="bh-subnav-pill {% if tab == 'api' %}active{% endif %}">API Capabilities</a>
-  <a href="/plugins?tab=compliance" class="bh-subnav-pill {% if tab == 'compliance' %}active{% endif %}">Compliance Reports ({{ reports.length }})</a>
-  <a href="/plugins?tab=updates" class="bh-subnav-pill {% if tab == 'updates' %}active{% endif %}">Updates</a>
-  <a href="/plugins?tab=logs" class="bh-subnav-pill {% if tab == 'logs' %}active{% endif %}">Activity &amp; Logs</a>
+{# Horizontal Tabs matching Update Center, Identity & Communication Center #}
+<div class="bh-tabs-bar" role="tablist" aria-label="Plugin Center Navigation">
+  <a href="/plugins?tab=overview" class="bh-tab-btn {% if tab == 'overview' %}active{% endif %}">{{ icon('dashboard') }}<span>Overview</span></a>
+  <a href="/plugins?tab=installed" class="bh-tab-btn {% if tab == 'installed' %}active{% endif %}">{{ icon('puzzle') }}<span>Installed</span><span class="bh-tab-count">{{ plugins.length }}</span></a>
+  <a href="/plugins?tab=catalog" class="bh-tab-btn {% if tab == 'catalog' %}active{% endif %}">{{ icon('grid') }}<span>Approved Catalog</span></a>
+  <a href="/plugins?tab=upload" class="bh-tab-btn {% if tab == 'upload' %}active{% endif %}">{{ icon('upload') }}<span>Upload Plugin</span></a>
+  <a href="/plugins?tab=details" class="bh-tab-btn {% if tab == 'details' %}active{% endif %}">{{ icon('file-text') }}<span>Details</span></a>
+  <a href="/plugins?tab=api" class="bh-tab-btn {% if tab == 'api' %}active{% endif %}">{{ icon('code') }}<span>API Capabilities</span></a>
+  <a href="/plugins?tab=compliance" class="bh-tab-btn {% if tab == 'compliance' %}active{% endif %}">{{ icon('shield-check') }}<span>Compliance</span><span class="bh-tab-count">{{ reports.length }}</span></a>
+  <a href="/plugins?tab=updates" class="bh-tab-btn {% if tab == 'updates' %}active{% endif %}">{{ icon('update') }}<span>Updates</span></a>
+  <a href="/plugins?tab=logs" class="bh-tab-btn {% if tab == 'logs' %}active{% endif %}">{{ icon('terminal') }}<span>Activity</span></a>
 </div>
 
 {% if tab == 'overview' %}
-  <div class="bh-kpi-grid" style="margin-bottom:20px;">
+  <div class="bh-kpi-grid" style="margin-bottom:14px;">
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-blue">{{ icon('puzzle') }}</div>
-      <div class="bh-kpi-meta">
-        <span class="bh-kpi-label">INSTALLED PLUGINS</span>
-        <span class="bh-kpi-val tabular">{{ plugins.length }}</span>
+      <div class="bh-kpi-icon bh-kpi-icon-sky">{{ icon('puzzle') }}</div>
+      <div class="bh-kpi-body">
+        <div class="bh-kpi-label">Installed Plugins</div>
+        <div class="bh-kpi-value tabular">{{ plugins.length }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-green">{{ icon('check-circle') }}</div>
-      <div class="bh-kpi-meta">
-        <span class="bh-kpi-label">COMPLIANCE CHECKS</span>
-        <span class="bh-kpi-val tabular">{{ reports.length }}</span>
+      <div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('check-circle') }}</div>
+      <div class="bh-kpi-body">
+        <div class="bh-kpi-label">Compliance Checks</div>
+        <div class="bh-kpi-value tabular">{{ reports.length }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-orange">{{ icon('code') }}</div>
-      <div class="bh-kpi-meta">
-        <span class="bh-kpi-label">EXPOSED PLUGIN APIS</span>
-        <span class="bh-kpi-val tabular">{{ pluginOps.length }}</span>
+      <div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('code') }}</div>
+      <div class="bh-kpi-body">
+        <div class="bh-kpi-label">Exposed Plugin APIs</div>
+        <div class="bh-kpi-value tabular">{{ pluginOps.length }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-slate">{{ icon('shield') }}</div>
-      <div class="bh-kpi-meta">
-        <span class="bh-kpi-label">GOVERNANCE POLICY</span>
-        <span class="bh-kpi-val" style="font-size:15px;">BasketHunt-Only</span>
+      <div class="bh-kpi-icon bh-kpi-icon-violet">{{ icon('shield') }}</div>
+      <div class="bh-kpi-body">
+        <div class="bh-kpi-label">Governance Policy</div>
+        <div class="bh-kpi-value">BasketHunt-Only</div>
       </div>
     </div>
   </div>
@@ -205,7 +205,7 @@
         <td>
           <div style="font-size:12.5px;">{{ r.remediation }}</div>
           {% if r.violations and r.violations.length %}
-          <ul style="margin:6px 0 0; padding-left:16px; color:var(--err-text); font-size:12px;">
+          <ul style="margin:6px 0 0; padding-left:16px; color:var(--error); font-size:12px;">
             {% for v in r.violations %}<li><span class="mono">[{{ v.rule }}]</span> {{ v.message }}</li>{% endfor %}
           </ul>
           {% endif %}

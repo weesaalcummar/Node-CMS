@@ -99,7 +99,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
     }
 
     setPanelCookie(req, reply, 'tenant_admin');
-    return reply.redirect('/tenant');
+    return reply.redirect('/tenant/users');
   });
 
   // Global Sign Out Everywhere
