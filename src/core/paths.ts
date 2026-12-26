@@ -19,8 +19,12 @@ export interface AppPaths {
   backupsDir: string;
   updatesDir: string;
   tempDir: string;
+  tmpDir: string;
+  cacheDir: string;
   migrationsDir: string;
   updateStateDir: string;
+  rootLogDir: string;
+  stderrLogFile: string;
   configFile: string;
   sqliteDbFile: string;
   updateLockFile: string;
@@ -85,8 +89,12 @@ export function createAppPaths(overrides?: {
   const backupsDir = path.join(sharedRoot, 'backups');
   const updatesDir = path.join(sharedRoot, 'updates');
   const tempDir = path.join(sharedRoot, 'temporary');
+  const tmpDir = path.join(sharedRoot, 'tmp');
+  const cacheDir = path.join(sharedRoot, 'cache');
   const migrationsDir = path.join(sharedRoot, 'migrations');
   const updateStateDir = path.join(sharedRoot, 'update-state');
+  const rootLogDir = path.join(appRoot, 'log');
+  const stderrLogFile = path.join(rootLogDir, 'stderr.log');
 
   return {
     appRoot,
@@ -102,8 +110,12 @@ export function createAppPaths(overrides?: {
     backupsDir,
     updatesDir,
     tempDir,
+    tmpDir,
+    cacheDir,
     migrationsDir,
     updateStateDir,
+    rootLogDir,
+    stderrLogFile,
     configFile: path.join(configDir, 'app.json'),
     sqliteDbFile: path.join(storageDir, 'baskethunt.sqlite'),
     updateLockFile: path.join(updateStateDir, 'update.lock'),
@@ -123,10 +135,22 @@ export function ensurePrivateDirectories(paths: AppPaths): void {
     paths.backupsDir,
     paths.updatesDir,
     paths.tempDir,
+    paths.tmpDir,
+    paths.cacheDir,
     paths.migrationsDir,
     paths.updateStateDir,
+    paths.rootLogDir,
   ];
   for (const dir of dirs) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+  }
+  // Ensure log/stderr.log exists without ever truncating existing logs
+  try {
+    if (!fs.existsSync(paths.stderrLogFile)) {
+      const fd = fs.openSync(paths.stderrLogFile, 'a', 0o640);
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Non-fatal if hosting restricts root-level log file creation
   }
 }

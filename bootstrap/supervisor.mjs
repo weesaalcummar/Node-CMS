@@ -33,13 +33,58 @@ const POINTER_FILE = path.join(ROOT_DIR, 'current-release.json');
 const RESTART_MARKER = path.join(SHARED_ROOT, 'update-state', 'restart.request');
 const BOOT_LOG_FILE = path.join(SHARED_ROOT, 'logs', 'bootstrap.log');
 
+function sanitizeBootstrapText(input) {
+  let out = String(input || '');
+  out = out.replace(/(password|passwd|secret|token|cookie|authorization)\s*[:=]\s*(['"]?)[^'"\s,;]+(\2)/gi, '$1=[REDACTED]');
+  out = out.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
+  return out;
+}
+
+function ensureRuntimeDirs() {
+  const dirs = [
+    path.join(ROOT_DIR, 'log'),
+    RELEASES_ROOT,
+    SHARED_ROOT,
+    path.join(SHARED_ROOT, 'config'),
+    path.join(SHARED_ROOT, 'storage'),
+    path.join(SHARED_ROOT, 'logs'),
+    path.join(SHARED_ROOT, 'cache'),
+    path.join(SHARED_ROOT, 'tmp'),
+    path.join(SHARED_ROOT, 'temporary'),
+    path.join(SHARED_ROOT, 'backups'),
+    path.join(SHARED_ROOT, 'updates'),
+    path.join(SHARED_ROOT, 'migrations'),
+    path.join(SHARED_ROOT, 'update-state'),
+  ];
+  for (const dir of dirs) {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+    } catch {
+      // Non-fatal if host pre-created read-only parent mount
+    }
+  }
+  const stderrPath = path.join(ROOT_DIR, 'log', 'stderr.log');
+  try {
+    if (!fs.existsSync(stderrPath)) {
+      const fd = fs.openSync(stderrPath, 'a', 0o640);
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 function logBootstrap(level, message, meta = {}) {
+  const safeMeta = {};
+  for (const [k, v] of Object.entries(meta)) {
+    safeMeta[k] = typeof v === 'string' ? sanitizeBootstrapText(v) : v;
+  }
   const entry = JSON.stringify({
     ts: new Date().toISOString(),
     scope: 'bootstrap',
     level,
-    message,
-    ...meta,
+    message: sanitizeBootstrapText(message),
+    ...safeMeta,
   });
   if (level === 'error') {
     console.error(entry);
@@ -47,12 +92,14 @@ function logBootstrap(level, message, meta = {}) {
     console.log(entry);
   }
   try {
-    fs.mkdirSync(path.dirname(BOOT_LOG_FILE), { recursive: true });
-    fs.appendFileSync(BOOT_LOG_FILE, entry + '\n', { mode: 0o600 });
+    fs.mkdirSync(path.dirname(BOOT_LOG_FILE), { recursive: true, mode: 0o750 });
+    fs.appendFileSync(BOOT_LOG_FILE, entry + '\n', { mode: 0o640 });
   } catch {
     // Do not crash bootstrap on log write error
   }
 }
+
+ensureRuntimeDirs();
 
 function readPointer() {
   if (!fs.existsSync(POINTER_FILE)) return null;

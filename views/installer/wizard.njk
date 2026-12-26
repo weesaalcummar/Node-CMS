@@ -197,6 +197,12 @@
               <template x-if="installDiagnostic.remediation">
                 <div style="margin-top:4px;"><strong>Recommended action:</strong> <span x-text="installDiagnostic.remediation"></span></div>
               </template>
+              <template x-if="existingConflictDetected">
+                <label class="bh-checkbox-row" style="margin-top:10px; font-weight:600;">
+                  <input type="checkbox" x-model="allowExistingOverwrite" />
+                  <span>Authorize re-linking / updating the existing BasketHunt installation on prefix <span class="mono" x-text="dbPrefix || 'bh_'"></span> (preserves existing tenants and data).</span>
+                </label>
+              </template>
             </div>
           </template>
         </div>

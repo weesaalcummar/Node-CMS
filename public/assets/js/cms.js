@@ -219,6 +219,8 @@
         installing: false,
         installError: '',
         installDiagnostic: null,
+        existingConflictDetected: false,
+        allowExistingOverwrite: false,
         init: function () {
           var self = this;
           var el = self.$el;
@@ -227,13 +229,21 @@
           }
           self.$watch('dbDriver', function (val) {
             window.__bhInstallerDriver = val;
+            self.existingConflictDetected = false;
+            self.allowExistingOverwrite = false;
             var box = document.getElementById('db-test-result');
             if (box) box.innerHTML = '';
+          });
+          self.$watch('dbPrefix', function () {
+            self.existingConflictDetected = false;
+            self.allowExistingOverwrite = false;
           });
         },
         goStep: function (n) {
           this.installError = '';
           this.installDiagnostic = null;
+          this.existingConflictDetected = false;
+          this.allowExistingOverwrite = false;
           this.step = n;
         },
         submitInstall: function () {
@@ -274,6 +284,7 @@
               db_password: self.dbPassword,
               db_prefix: self.dbPrefix,
               db_tls: self.dbTls,
+              allowExistingOverwrite: Boolean(self.allowExistingOverwrite),
               site_name: self.siteName,
               site_url: self.siteUrl,
               timezone: self.timezone,
@@ -286,7 +297,7 @@
           })
             .then(function (r) {
               return r.json().then(function (data) {
-                return { ok: r.ok, data: data };
+                return { ok: r.ok, status: r.status, data: data };
               });
             })
             .then(function (res) {
@@ -294,6 +305,10 @@
               if (!res.ok || !res.data.ok) {
                 self.installError = (res.data && res.data.error) || 'Installation failed.';
                 self.installDiagnostic = (res.data && res.data.diagnostic) || null;
+                self.existingConflictDetected = Boolean(
+                  res.status === 409 ||
+                  (self.installDiagnostic && self.installDiagnostic.dbErrorCode === 'CONFLICT')
+                );
                 return;
               }
               self.step = 4;

@@ -134,7 +134,7 @@ function buildInstallDiagnostic(
   } else if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT') {
     remediation = 'Confirm the database host, port (3306), and firewall/socket settings are reachable from Node.js.';
   } else if (err instanceof ConflictError) {
-    remediation = 'Use a unique table prefix (e.g. bh2_) or an empty database to avoid overwriting an active installation.';
+    remediation = 'Use a unique table prefix (e.g. bh2_), an empty database, or check the explicit authorization option below to re-link the existing installation without deleting tenant data.';
   }
 
   return {
