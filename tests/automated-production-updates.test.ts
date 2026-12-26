@@ -207,6 +207,49 @@ test('End-to-End Automated Production Updates: download, stage, manual activatio
     instance = await createCmsApp({ appRoot, releaseDir: rel1Dir, consoleLogging: false, skipAutoReload: true });
     app = instance.app;
     assert.equal(instance.ctx.releaseManager.getActiveVersion(), staged1.releaseId);
+
+    // 18. In-app GitHub auth (encrypted PAT), maintenance mode page, scheduling, and AutoUpdateScheduler tick
+    const savedAuth = instance.ctx.gitReleaseService.saveAuthConfig({
+      repository: 'weesaalcummar/Node-CMS',
+      branch: 'production',
+      authMethod: 'pat',
+      token: 'ghp_test_token_never_plaintext',
+      actor: 'owner@prod-customer.example',
+    });
+    assert.equal(savedAuth.hasToken, true);
+    const rawAuthJson = fs.readFileSync(instance.ctx.gitReleaseService.getAuthConfigPath(), 'utf8');
+    assert.equal(rawAuthJson.includes('ghp_test_token_never_plaintext'), false);
+
+    // Branded maintenance page returns 503 when active
+    instance.ctx.maintenance.enable('Scheduled Update Test', '1.0.0-test');
+    const maintRes = await app.inject({ method: 'GET', url: '/login' });
+    assert.equal(maintRes.statusCode, 503);
+    assert.match(maintRes.body, /Scheduled Update in Progress/);
+    instance.ctx.maintenance.disable();
+
+    // Schedule, reschedule, cancel, and run scheduler tick
+    const sha3 = createFakeRemoteProductionRepo(remoteBareDir, workDir, 'release build 3', 'build-003');
+    const staged3 = await instance.ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'timer' });
+    assert.equal(staged3.productionCommitSha, sha3);
+
+    const pastIso = new Date(Date.now() - 5000).toISOString();
+    instance.ctx.gitReleaseService.scheduleUpdate({
+      releaseId: staged3.releaseId,
+      scheduledAt: pastIso,
+      actor: 'owner@prod-customer.example',
+    });
+    instance.ctx.gitReleaseService.cancelSchedule('owner@prod-customer.example');
+    assert.equal(instance.ctx.gitReleaseService.getPolicy().scheduledAt, null);
+
+    instance.ctx.gitReleaseService.scheduleUpdate({
+      releaseId: staged3.releaseId,
+      scheduledAt: pastIso,
+      actor: 'owner@prod-customer.example',
+    });
+    const tickRes = await instance.ctx.autoUpdateScheduler.runTick();
+    assert.equal(tickRes.activated, true);
+    assert.equal(instance.ctx.releaseManager.getActiveVersion(), staged3.releaseId);
+
     await app.close();
   } finally {
     if (prevRemote === undefined) delete process.env.BH_GIT_REMOTE_URL;

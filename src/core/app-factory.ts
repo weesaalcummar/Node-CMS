@@ -22,6 +22,7 @@ import { BackupService } from '../updater/backup-service.js';
 import { UpdateEngine } from '../updater/update-engine.js';
 import { UpdateTrustStore } from '../updater/trust-store.js';
 import { GitReleaseService } from '../updater/git-release-service.js';
+import { AutoUpdateScheduler } from '../updater/auto-update-scheduler.js';
 import { InstallerService } from '../installer/installer-service.js';
 import type { AppContext } from './app-context.js';
 import { attachSessionIfPresent, enforceAuthenticatedRequestIpPolicy } from '../middleware/auth-guard.js';
@@ -133,6 +134,9 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   const releaseManager = new ReleaseManager(paths, options.requestReload);
   const maintenance = new MaintenanceMode(paths);
+  if (existingConfig?.installed && dbManager.isConnected() && maintenance.isActive()) {
+    maintenance.disable();
+  }
   const sessions = new SessionService(() => dbManager.get());
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
@@ -144,8 +148,14 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     getDb: () => (dbManager.isConnected() ? dbManager.get() : null),
     releaseManager,
     backupService,
+    maintenance,
     logger,
     audit,
+  });
+  const autoUpdateScheduler = new AutoUpdateScheduler({
+    configStore,
+    gitReleaseService,
+    logger,
   });
   const updateEngine = new UpdateEngine({
     paths,
@@ -190,6 +200,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     updateEngine,
     updateTrustStore,
     gitReleaseService,
+    autoUpdateScheduler,
     installerService,
     vault,
     ipPolicy,
@@ -406,6 +417,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerApiRoutes(app, ctx);
   registerTenantAdminRoutes(app, ctx);
   registerPublicGatewayRoutes(app, ctx);
+
+  if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
+    autoUpdateScheduler.start();
+  }
+  app.addHook('onClose', async () => {
+    autoUpdateScheduler.stop();
+  });
 
   // 404 handler
   app.setNotFoundHandler(async (req, reply) => {

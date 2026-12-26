@@ -45,6 +45,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const latestLogs = latestJob ? await ctx.updateEngine.getJobLogs(latestJob.job_id) : [];
     const gitState = ctx.gitReleaseService.getState();
     const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
+    const gitAuth = ctx.gitReleaseService.getAuthConfig();
+    const autoPolicy = ctx.gitReleaseService.getPolicy();
     const releaseRegistry = ctx.releaseManager.listRegistry();
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
 
@@ -69,6 +71,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       gitState,
       activation: queue.read(),
       gitBuild,
+      gitAuth,
+      autoPolicy,
       releaseRegistry,
       deployLogs,
       pendingMigrations,
@@ -95,7 +99,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
                   ? 'Downloaded and validated staged production release.'
                   : query.status === 'git_activated'
                     ? 'Activated staged release and requested graceful application reload.'
-                    : null,
+                    : query.status === 'git_auth_saved'
+                      ? 'GitHub update authorization saved securely.'
+                      : query.status === 'auto_policy_saved'
+                        ? 'Automatic update policy updated.'
+                        : query.status === 'git_scheduled'
+                          ? 'Update installation scheduled.'
+                          : query.status === 'git_schedule_cancelled'
+                            ? 'Scheduled update installation cancelled.'
+                            : null,
       error: query.error || null,
     });
   });
@@ -453,5 +465,131 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       }
       return reply.redirect('/updates?error=' + encodeURIComponent(msg));
     }
+  });
+
+  // Save in-app GitHub authorization (PAT or generated read-only Deploy Key)
+  app.post('/updates/git/auth', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. GitHub authorization not modified.'));
+    }
+
+    try {
+      const authMethod = body.auth_method === 'deploy_key' ? 'deploy_key' : body.auth_method === 'git_remote' ? 'git_remote' : 'pat';
+      const saved = ctx.gitReleaseService.saveAuthConfig({
+        repository: body.repository || 'weesaalcummar/Node-CMS',
+        branch: body.branch || 'production',
+        authMethod,
+        token: body.github_token,
+        generateDeployKey: body.generate_deploy_key === 'yes',
+        actor: session.email,
+      });
+      await ctx.audit.log({
+        eventType: 'release.auth_updated',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Updated GitHub update authorization (${saved.repository}@${saved.branch}, method=${saved.authMethod})`,
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, auth: saved });
+      }
+      return reply.redirect('/updates?status=git_auth_saved');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save GitHub authorization.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  // Toggle automatic background checking, downloading, and installation
+  app.post('/updates/git/auto-install', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const policy = ctx.gitReleaseService.updatePolicy({
+      autoCheckEnabled: body.auto_check === 'yes' || body.auto_check === 'on' || body.auto_check === 'true',
+      autoDownloadEnabled: body.auto_download === 'yes' || body.auto_download === 'on' || body.auto_download === 'true',
+      autoInstallEnabled: body.auto_install === 'yes' || body.auto_install === 'on' || body.auto_install === 'true',
+    });
+    await ctx.audit.log({
+      eventType: 'release.policy_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Updated automatic update policy (autoInstall=${policy.autoInstallEnabled})`,
+    });
+    if (String(req.headers.accept || '').includes('application/json')) {
+      return reply.send({ ok: true, policy });
+    }
+    return reply.redirect('/updates?status=auto_policy_saved');
+  });
+
+  // Schedule or reschedule a staged update installation
+  app.post('/updates/git/schedule', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    try {
+      const policy = ctx.gitReleaseService.scheduleUpdate({
+        releaseId: body.release_id || undefined,
+        scheduledAt: body.scheduled_at || '',
+        actor: session.email,
+        approveRisky: body.approve_risky_migrations === 'yes',
+      });
+      await ctx.audit.log({
+        eventType: 'release.scheduled',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Scheduled release ${policy.scheduledReleaseId} for ${policy.scheduledAt}`,
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, policy });
+      }
+      return reply.redirect('/updates?status=git_scheduled');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to schedule update.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  // Cancel a scheduled update installation
+  app.post('/updates/git/schedule/cancel', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const policy = ctx.gitReleaseService.cancelSchedule(session.email);
+    await ctx.audit.log({
+      eventType: 'release.schedule_cancelled',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: 'Cancelled scheduled update installation',
+    });
+    if (String(req.headers.accept || '').includes('application/json')) {
+      return reply.send({ ok: true, policy });
+    }
+    return reply.redirect('/updates?status=git_schedule_cancelled');
   });
 }

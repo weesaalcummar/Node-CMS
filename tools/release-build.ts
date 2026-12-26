@@ -50,6 +50,7 @@ const FORBIDDEN_ZIP_PATTERNS = [
   /^\.git\//i,
   /^private\/config\/app\.json$/i,
   /^private\/config\/trusted-update-keys\.json$/i,
+  /^private\/config\/github-update-auth\.json$/i,
   /\.sqlite($|-wal|-shm)/i,
   /\.(pem|key|p12|pfx)$/i,
   /^tools\//i,
@@ -370,6 +371,8 @@ export async function runReleaseBuild(): Promise<{
       // Directories
       const sections: Array<{ src: string; prefix: string; ignore?: string[] }> = [
         { src: path.join(ROOT, 'bootstrap'), prefix: 'bootstrap' },
+        { src: path.join(ROOT, 'scripts'), prefix: 'scripts' },
+        { src: path.join(ROOT, 'deploy'), prefix: 'deploy' },
         { src: path.join(ROOT, 'dist'), prefix: 'dist', ignore: ['dist/public/assets/aistudio'] },
         { src: path.join(ROOT, 'public'), prefix: 'public', ignore: ['public/assets/aistudio'] },
         { src: path.join(ROOT, 'views'), prefix: 'views' },
