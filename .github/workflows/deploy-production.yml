@@ -123,12 +123,14 @@ jobs:
 
           if git ls-remote --exit-code --heads origin production >/dev/null 2>&1; then
             git fetch origin production
-            git checkout -B production origin/production
+            git worktree add -B production "$RUNNER_TEMP/bh-production" origin/production
           else
-            git checkout --orphan production
+            git worktree add --detach "$RUNNER_TEMP/bh-production" HEAD
+            git -C "$RUNNER_TEMP/bh-production" checkout --orphan production
           fi
 
-          git rm -rf --ignore-unmatch . >/dev/null 2>&1 || true
+          cd "$RUNNER_TEMP/bh-production"
+          git rm -rf --ignore-unmatch . >/dev/null
           cp -R /tmp/bh-prod-stage/. .
           git add -A
 
@@ -147,6 +149,7 @@ jobs:
           tag_name: v${{ github.run_number }}-build
           name: BasketHunt Enterprise CMS Release #${{ github.run_number }}
           prerelease: true
+          fail_on_unmatched_files: true
           files: |
             artifacts/production/BasketHunt-CMS-*.zip
             artifacts/production/BasketHunt-CMS-*.zip.sha256
