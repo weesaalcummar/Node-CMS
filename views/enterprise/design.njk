@@ -1,0 +1,148 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% from "components/upload-dropzone.njk" import uploadDropzone %}
+{% block topbarTitle %}Design &amp; Branding Center{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Design &amp; Branding</h1>
+    <p class="bh-page-subtitle">Isolated colors, top-left header logo, collapsed icon, and site favicon for <strong>{{ activeTenant.name }}</strong>.</p>
+  </div>
+  <span class="bh-pill bh-pill-blue">{{ activeTenant.slug }}</span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="bh-dashboard-split" style="margin-bottom:16px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Permitted Tenant Theme &amp; Colors</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/design/save" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Selected Approved Theme</label>
+          <select name="theme_slug" class="bh-select">
+            {% for t in themes %}
+            <option value="{{ t.slug }}" {% if activeBranding and activeBranding.theme_slug == t.slug %}selected{% endif %}>{{ t.name }} (v{{ t.version }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Primary Brand Color</label>
+          <div class="bh-color-row">
+            <input name="primary_color" type="color" value="{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}" class="bh-color-swatch" />
+            <span class="mono">{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}</span>
+          </div>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Accent Surface Color</label>
+          <div class="bh-color-row">
+            <input name="accent_color" type="color" value="{{ activeBranding.accent_color if activeBranding else '#111318' }}" class="bh-color-swatch" />
+            <span class="mono">{{ activeBranding.accent_color if activeBranding else '#111318' }}</span>
+          </div>
+        </div>
+        <div class="bh-field-full">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check') }}<span>Save Tenant Colors</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Design Governance Boundaries</h2></div>
+    <div class="bh-panel-body">
+      <div class="bh-lock-box">
+        {{ icon('lock') }}
+        <div>
+          <strong>Locked Platform Standards (PDF Sec 16.2):</strong>
+          <ul style="margin:6px 0 0; padding-left:18px; line-height:1.55;">
+            <li>Typography &amp; layout shell structure remain uniform across all tenants.</li>
+            <li>Header logos, collapsed marks, and site favicons are stored isolated per organization.</li>
+            <li>SVGs are strictly sanitized and served inside a sandboxed origin policy.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="bh-panel">
+  <div class="bh-panel-header">
+    <h2 class="bh-panel-title">Brand Logos &amp; Site Icon</h2>
+    <span class="bh-hint">PNG, JPG, WEBP, SVG, ICO · Max 2 MB</span>
+  </div>
+  <div class="bh-panel-body">
+    <div class="bh-grid-3">
+      {# Slot 1: Expanded Top-Left Header Logo #}
+      <div class="bh-brand-slot-card">
+        <div class="bh-brand-slot-head">
+          <div>
+            <strong>Top-Left Header Logo</strong>
+            <div class="bh-hint">Shown when sidebar is expanded</div>
+          </div>
+          {% if activeBranding and activeBranding.hasCustomHeaderLogo %}
+          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="slot" value="header_logo" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="bh-brand-preview-box">
+          <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="Header Logo Preview" />
+        </div>
+        <form method="post" action="/design/branding-asset?slot=header_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+          {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop wide logo or click', hint='Recommended: 180×36 px PNG/SVG', submitLabel='Update Header Logo', compact=true) }}
+        </form>
+      </div>
+
+      {# Slot 2: Collapsed Sidebar Mini Icon #}
+      <div class="bh-brand-slot-card">
+        <div class="bh-brand-slot-head">
+          <div>
+            <strong>Collapsed Sidebar Icon</strong>
+            <div class="bh-hint">Shown when sidebar is collapsed</div>
+          </div>
+          {% if activeBranding and activeBranding.hasCustomCollapseLogo %}
+          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="slot" value="collapse_logo" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="bh-brand-preview-box">
+          <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" />
+        </div>
+        <form method="post" action="/design/branding-asset?slot=collapse_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+          {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop square mark or click', hint='Recommended: 64×64 px square', submitLabel='Update Collapsed Icon', compact=true) }}
+        </form>
+      </div>
+
+      {# Slot 3: Browser Site Icon / Favicon #}
+      <div class="bh-brand-slot-card">
+        <div class="bh-brand-slot-head">
+          <div>
+            <strong>Site Icon (Favicon)</strong>
+            <div class="bh-hint">Rendered in browser tab</div>
+          </div>
+          {% if activeBranding and activeBranding.hasCustomFavicon %}
+          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="slot" value="favicon" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="bh-brand-preview-box">
+          <img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Site Favicon Preview" style="max-width:36px; max-height:36px;" />
+        </div>
+        <form method="post" action="/design/branding-asset?slot=favicon&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+          {{ uploadDropzone(name='file', accept='image/png,image/x-icon,image/svg+xml,.ico,.png,.svg', prompt='Drop .ico / .png / .svg', hint='Recommended: 32×32 px ICO or PNG', submitLabel='Update Site Favicon', compact=true) }}
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,250 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Plugin Center &amp; Governance{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Plugin Center</h1>
+    <p class="bh-page-subtitle">BasketHunt-only plugin governance, compliance validation, API exposure review, and lifecycle controls.</p>
+  </div>
+  <div class="bh-actions-row">
+    <span class="bh-pill bh-pill-blue">{{ icon('shield-check') }} Compliance Gatekeeper Active</span>
+    <a href="/plugins?tab=upload" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('upload') }}<span>Upload Plugin</span></a>
+  </div>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok" role="status">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error" role="alert">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+{# 9 Navigation Tabs per PDF Section 19 #}
+<div class="bh-subnav-pills" role="tablist" aria-label="Plugin Center Navigation" style="margin-bottom:18px;">
+  <a href="/plugins?tab=overview" class="bh-subnav-pill {% if tab == 'overview' %}active{% endif %}">Overview</a>
+  <a href="/plugins?tab=installed" class="bh-subnav-pill {% if tab == 'installed' %}active{% endif %}">Installed Plugins ({{ plugins.length }})</a>
+  <a href="/plugins?tab=catalog" class="bh-subnav-pill {% if tab == 'catalog' %}active{% endif %}">Approved Catalog</a>
+  <a href="/plugins?tab=upload" class="bh-subnav-pill {% if tab == 'upload' %}active{% endif %}">Upload Plugin</a>
+  <a href="/plugins?tab=details" class="bh-subnav-pill {% if tab == 'details' %}active{% endif %}">Plugin Details</a>
+  <a href="/plugins?tab=api" class="bh-subnav-pill {% if tab == 'api' %}active{% endif %}">API Capabilities</a>
+  <a href="/plugins?tab=compliance" class="bh-subnav-pill {% if tab == 'compliance' %}active{% endif %}">Compliance Reports ({{ reports.length }})</a>
+  <a href="/plugins?tab=updates" class="bh-subnav-pill {% if tab == 'updates' %}active{% endif %}">Updates</a>
+  <a href="/plugins?tab=logs" class="bh-subnav-pill {% if tab == 'logs' %}active{% endif %}">Activity &amp; Logs</a>
+</div>
+
+{% if tab == 'overview' %}
+  <div class="bh-kpi-grid" style="margin-bottom:20px;">
+    <div class="bh-kpi-card">
+      <div class="bh-kpi-icon bh-kpi-blue">{{ icon('puzzle') }}</div>
+      <div class="bh-kpi-meta">
+        <span class="bh-kpi-label">INSTALLED PLUGINS</span>
+        <span class="bh-kpi-val tabular">{{ plugins.length }}</span>
+      </div>
+    </div>
+    <div class="bh-kpi-card">
+      <div class="bh-kpi-icon bh-kpi-green">{{ icon('check-circle') }}</div>
+      <div class="bh-kpi-meta">
+        <span class="bh-kpi-label">COMPLIANCE CHECKS</span>
+        <span class="bh-kpi-val tabular">{{ reports.length }}</span>
+      </div>
+    </div>
+    <div class="bh-kpi-card">
+      <div class="bh-kpi-icon bh-kpi-orange">{{ icon('code') }}</div>
+      <div class="bh-kpi-meta">
+        <span class="bh-kpi-label">EXPOSED PLUGIN APIS</span>
+        <span class="bh-kpi-val tabular">{{ pluginOps.length }}</span>
+      </div>
+    </div>
+    <div class="bh-kpi-card">
+      <div class="bh-kpi-icon bh-kpi-slate">{{ icon('shield') }}</div>
+      <div class="bh-kpi-meta">
+        <span class="bh-kpi-label">GOVERNANCE POLICY</span>
+        <span class="bh-kpi-val" style="font-size:15px;">BasketHunt-Only</span>
+      </div>
+    </div>
+  </div>
+  <div class="bh-protection-banner">
+    {{ icon('shield-check') }}
+    <div><strong>Mandatory Service Discipline:</strong> All BasketHunt plugins must use CMS Identity, Authorization, Storage/Media, Universal Search, Universal Analytics, Communication Center, Quota/Entitlements, and REST/Webhook frameworks. Direct uploads, local video transcoding (<span class="mono">ffmpeg</span>), separate databases, or non-BasketHunt authors are rejected with remediation guidance.</div>
+  </div>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Recent Plugin Governance Events</h2><a href="/plugins?tab=logs" class="bh-btn bh-btn-secondary bh-btn-sm">View All Logs →</a></div>
+    {% if pluginAudits and pluginAudits.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Summary</th><th>Actor</th><th class="num">Time</th></tr></thead><tbody>
+      {% for a in pluginAudits.slice(0, 8) %}
+      <tr><td><span class="bh-event-tag">{{ a.event_type }}</span></td><td>{{ a.summary }}</td><td>{{ a.actor_email }}</td><td class="num mono">{{ a.created_at | datefmt(timezone) }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No plugin activity logged yet. Validate and install a plugin from Upload Plugin or Approved Catalog.</div>{% endif %}
+  </section>
+
+{% elif tab == 'installed' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Installed Plugins</h2><span class="bh-panel-meta tabular">{{ plugins.length }} total</span></div>
+    {% if plugins and plugins.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Version</th><th>Compliance</th><th>Status</th><th>Restart Impact</th><th class="num">Action</th></tr></thead><tbody>
+      {% for p in plugins %}
+      <tr>
+        <td>
+          <div style="font-weight:600;">{{ p.name }}</div>
+          <div class="bh-hint mono">{{ p.plugin_id }}</div>
+        </td>
+        <td class="mono">v{{ p.version }}</td>
+        <td><span class="bh-pill bh-pill-ok">{{ p.compliance_status }}</span></td>
+        <td><span class="bh-pill {% if p.status == 'active' %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ p.status }}</span></td>
+        <td><span class="bh-chip-subtle">{{ 'Graceful Restart' if p.requires_restart else 'Hot-Safe' }}</span></td>
+        <td class="num">
+          <form method="post" action="/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="status" value="{{ 'inactive' if p.status == 'active' else 'active' }}" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Deactivate' if p.status == 'active' else 'Activate' }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No plugins installed yet. Use <strong>Upload Plugin</strong> or <strong>Approved Catalog</strong> to install a verified BasketHunt package.</div>{% endif %}
+  </section>
+
+{% elif tab == 'catalog' %}
+  <div class="bh-grid-2">
+    {% for item in approvedCatalog %}
+    <section class="bh-panel">
+      <div class="bh-panel-header">
+        <div>
+          <h2 class="bh-panel-title">{{ item.name }}</h2>
+          <div class="bh-hint mono">{{ item.pluginId }} · v{{ item.version }}</div>
+        </div>
+        <span class="bh-pill bh-pill-ok">BasketHunt Verified</span>
+      </div>
+      <div class="bh-panel-body">
+        <p style="margin:0 0 12px; color:var(--text-secondary); font-size:13px;">{{ item.description }}</p>
+        <div class="bh-actions-row" style="justify-content:space-between;">
+          <div class="bh-actions-row">
+            {% for s in item.servicesUsed %}<span class="bh-chip-subtle">{{ s }}</span>{% endfor %}
+          </div>
+          <form method="post" action="/plugins/validate-install" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="plugin_id" value="{{ item.pluginId }}" />
+            <input type="hidden" name="name" value="{{ item.name }}" />
+            <input type="hidden" name="version" value="{{ item.version }}" />
+            <input type="hidden" name="author" value="BasketHunt" />
+            <input type="hidden" name="description" value="{{ item.description }}" />
+            <input type="hidden" name="services_used" value="{{ item.servicesUsed | join(',') }}" />
+            <input type="hidden" name="permissions" value="{{ item.pluginId }}:read" />
+            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Validate &amp; Install</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+{% elif tab == 'upload' %}
+  <section class="bh-panel" x-data="{ manifestJson: '' }">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Validate &amp; Install Plugin Manifest</h2>
+      <div class="bh-actions-row">
+        <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="manifestJson = JSON.stringify({ pluginId: 'bh-sample-notes', name: 'BasketHunt Notes', version: '1.0.0', author: 'BasketHunt', description: 'Compliant sample plugin using CMS Storage & Search.', servicesUsed: ['storage', 'search', 'analytics'], permissions: ['notes:read', 'notes:write'], apiCapabilities: [{ name: 'List Notes', path: '/api/v1/notes', permission: 'notes:read' }] }, null, 2)">Load Compliant Sample</button>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="manifestJson = JSON.stringify({ pluginId: 'ext-bad-uploader', name: 'Non-Compliant Uploader', version: '1.0.0', author: 'ThirdPartyDev', servicesUsed: [], permissions: [], sourceSnippet: 'import multer from &quot;multer&quot;; exec(&quot;ffmpeg -i in.mp4 out.mp4&quot;);' }, null, 2)">Load Rejected Sample</button>
+      </div>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/plugins/validate-install" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="manifest_json">Plugin Manifest JSON (optional — overrides individual fields below)</label>
+          <textarea id="manifest_json" name="manifest_json" class="bh-textarea mono" rows="7" x-model="manifestJson" placeholder='{"pluginId":"bh-my-plugin","name":"My Plugin","version":"1.0.0","author":"BasketHunt","servicesUsed":["storage","analytics"],"permissions":["my-plugin:read"]}'></textarea>
+        </div>
+        <div class="bh-field"><label class="bh-label">Plugin ID</label><input name="plugin_id" class="bh-input mono" placeholder="bh-example-plugin" /></div>
+        <div class="bh-field"><label class="bh-label">Name</label><input name="name" class="bh-input" placeholder="BasketHunt Example" /></div>
+        <div class="bh-field"><label class="bh-label">Version</label><input name="version" class="bh-input mono" value="1.0.0" /></div>
+        <div class="bh-field"><label class="bh-label">Author (must be BasketHunt)</label><input name="author" class="bh-input" value="BasketHunt" /></div>
+        <div class="bh-field"><label class="bh-label">CMS Services Used (comma-separated)</label><input name="services_used" class="bh-input mono" value="storage,search,analytics" /></div>
+        <div class="bh-field"><label class="bh-label">Declared Permissions (comma-separated)</label><input name="permissions" class="bh-input mono" value="example:read" /></div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Description</label><input name="description" class="bh-input" placeholder="Short summary of plugin capability" /></div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Source Snippet for Static Compliance Scan (optional)</label><textarea name="source_snippet" class="bh-textarea mono" rows="3" placeholder="Paste plugin code snippet to verify against prohibited patterns (ffmpeg, multer, mysql.createConnection, etc.)"></textarea></div>
+        <div class="bh-field-full bh-actions-row">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('shield-check') }}<span>Run Compliance Check &amp; Install</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+{% elif tab == 'details' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Plugin Metadata &amp; Service Dependencies</h2></div>
+    {% if plugins and plugins.length %}
+    <div class="bh-panel-body" style="display:flex; flex-direction:column; gap:14px;">
+      {% for p in plugins %}
+      <div class="bh-kv-row bh-kv-row-block">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px;">
+          <strong>{{ p.name }} <span class="mono bh-hint">v{{ p.version }}</span></strong>
+          <span class="bh-pill bh-pill-ok">{{ p.status }}</span>
+        </div>
+        <p class="bh-hint" style="margin:0 0 8px;">{{ p.description or 'No description provided.' }}</p>
+        <div class="bh-hint mono">Services: {{ p.services_used_json }} · Permissions: {{ p.permissions_json }} · Installed by {{ p.installed_by }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}<div class="bh-empty">No plugins installed to inspect yet.</div>{% endif %}
+  </section>
+
+{% elif tab == 'api' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Explicitly Declared Plugin API Capabilities</h2><a href="/developer/api" class="bh-btn bh-btn-secondary bh-btn-sm">Open API Registry →</a></div>
+    {% if pluginOps and pluginOps.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Method &amp; Path</th><th>Required Permission</th><th>Rate Limit</th><th>Status</th></tr></thead><tbody>
+      {% for op in pluginOps %}
+      <tr><td class="mono">{{ op.plugin_id }}</td><td class="mono"><strong>{{ op.method }}</strong> {{ op.path }}</td><td class="mono">{{ op.required_permission }}</td><td class="tabular">{{ op.rate_limit_rpm }}/min</td><td><span class="bh-pill bh-pill-ok">{{ op.status }}</span></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No external plugin API operations are currently exposed. Functions are never exposed automatically without explicit declaration and permission scope.</div>{% endif %}
+  </section>
+
+{% elif tab == 'compliance' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Compliance Validation Reports</h2><span class="bh-panel-meta tabular">{{ reports.length }} checks</span></div>
+    {% if reports and reports.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin / Version</th><th>Outcome</th><th>Remediation &amp; Violations</th><th>Checked By</th><th class="num">Time</th></tr></thead><tbody>
+      {% for r in reports %}
+      <tr>
+        <td><div class="mono" style="font-weight:600;">{{ r.plugin_id }}</div><div class="bh-hint mono">v{{ r.version }}</div></td>
+        <td><span class="bh-pill {% if r.outcome == 'approved' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.outcome }}</span></td>
+        <td>
+          <div style="font-size:12.5px;">{{ r.remediation }}</div>
+          {% if r.violations and r.violations.length %}
+          <ul style="margin:6px 0 0; padding-left:16px; color:var(--err-text); font-size:12px;">
+            {% for v in r.violations %}<li><span class="mono">[{{ v.rule }}]</span> {{ v.message }}</li>{% endfor %}
+          </ul>
+          {% endif %}
+        </td>
+        <td>{{ r.checked_by }}</td>
+        <td class="num mono">{{ r.checked_at | datefmt(timezone) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No compliance validation reports recorded yet.</div>{% endif %}
+  </section>
+
+{% elif tab == 'updates' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Plugin Compatibility &amp; Update Policy</h2><a href="/updates" class="bh-btn bh-btn-primary bh-btn-sm">Open Update Center →</a></div>
+    <div class="bh-panel-body">
+      <div class="bh-lock-box">
+        {{ icon('shield-check') }}
+        <div>Plugin version upgrades execute through the Update Center with mandatory pre-update backups, compatibility verification, rollback points, and graceful worker restarts.</div>
+      </div>
+    </div>
+  </section>
+
+{% elif tab == 'logs' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Plugin Installation &amp; Lifecycle Logs</h2></div>
+    {% if pluginAudits and pluginAudits.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Summary</th><th>Actor</th><th>IP</th><th class="num">Timestamp</th></tr></thead><tbody>
+      {% for a in pluginAudits %}
+      <tr><td><span class="bh-event-tag">{{ a.event_type }}</span></td><td>{{ a.summary }}</td><td>{{ a.actor_email }}</td><td class="mono">{{ a.ip_address }}</td><td class="num mono">{{ a.created_at | datefmt(timezone) }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No plugin lifecycle audit records found.</div>{% endif %}
+  </section>
+{% endif %}
+{% endblock %}

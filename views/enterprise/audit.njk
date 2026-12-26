@@ -1,0 +1,49 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Audit &amp; Activity Trail{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Audit &amp; Activity</h1>
+    <p class="bh-page-subtitle">Authoritative, immutable accountability log of administrative, security, tenant, and lifecycle events.</p>
+  </div>
+  <a href="/modules/analytics" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('bar-chart') }}<span>View Analytics (Separate) →</span></a>
+</div>
+
+<div class="bh-protection-banner">
+  {{ icon('shield-check') }}
+  <div><strong>Audit vs. Analytics Separation:</strong> Audit records capture who changed what, when, and the outcome for accountability and security investigations. Usage trends and product telemetry live separately in <a href="/modules/analytics" class="bh-link-orange">Universal Analytics</a>.</div>
+</div>
+
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Immutable Security &amp; Governance Audit Trail</h2><span class="bh-panel-meta tabular">{{ auditLogs.length }} recent event(s)</span></div>
+  {% if auditLogs and auditLogs.length %}
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead>
+        <tr>
+          <th>Event Action</th>
+          <th>Description</th>
+          <th>User / Actor</th>
+          <th>IP Address</th>
+          <th class="num">Timestamp</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in auditLogs %}
+        <tr>
+          <td><span class="bh-event-tag">{{ row.event_type }}</span></td>
+          <td>{{ row.summary }}</td>
+          <td class="mono">{{ row.actor_email }}</td>
+          <td class="mono">{{ row.ip_address or '—' }}</td>
+          <td class="num mono">{{ row.created_at | datefmt(timezone) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="bh-empty">No audit records found.</div>
+  {% endif %}
+</section>
+{% endblock %}

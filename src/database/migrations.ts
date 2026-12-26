@@ -1,0 +1,255 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { DatabaseAdapter } from './types.js';
+import { parseSqlStatements } from './sql-parser.js';
+
+export interface MigrationDefinition {
+  id: string;
+  description: string;
+  checksum: string;
+  reversible: boolean;
+  up: (db: DatabaseAdapter) => Promise<void>;
+  down?: (db: DatabaseAdapter) => Promise<void>;
+}
+
+export interface AppliedMigrationRecord {
+  id: string;
+  description: string;
+  checksum: string;
+  status: string;
+  executed_at: string;
+  execution_ms: number;
+  error_message: string | null;
+}
+
+export interface SqlMigrationPackageFile {
+  id: string;
+  description: string;
+  reversible?: boolean;
+  delimiter?: string;
+  mariadbUp?: string[];
+  mariadbDown?: string[];
+  sqliteUp?: string[];
+  sqliteDown?: string[];
+  upSql?: string;
+  downSql?: string;
+}
+
+export function computeMigrationChecksum(content: string): string {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function replaceTablePrefixTokens(sql: string, db: DatabaseAdapter): string {
+  return sql.replace(/\{\{prefix\}\}/g, db.prefix);
+}
+
+/**
+ * Loads declarative JSON migration files from an update package directory.
+ * Only validated, structured SQL statements are executed — never arbitrary JS code from uploads.
+ */
+export function loadJsonMigrationsFromDir(dirPath: string): MigrationDefinition[] {
+  if (!fs.existsSync(dirPath)) return [];
+  const files = fs
+    .readdirSync(dirPath)
+    .filter((f) => f.endsWith('.migration.json'))
+    .sort((a, b) => a.localeCompare(b));
+
+  const defs: MigrationDefinition[] = [];
+  for (const file of files) {
+    const raw = fs.readFileSync(path.join(dirPath, file), 'utf8');
+    const parsed = JSON.parse(raw) as SqlMigrationPackageFile;
+    if (!parsed.id || !/^[a-zA-Z0-9_.-]{3,120}$/.test(parsed.id)) {
+      throw new Error(`Invalid migration id in ${file}`);
+    }
+    const checksum = computeMigrationChecksum(raw);
+
+    defs.push({
+      id: parsed.id,
+      description: parsed.description || parsed.id,
+      checksum,
+      reversible: Boolean(parsed.reversible && (parsed.mariadbDown?.length || parsed.sqliteDown?.length || parsed.downSql)),
+      up: async (db: DatabaseAdapter) => {
+        const statements =
+          db.driver === 'mariadb'
+            ? parsed.mariadbUp ?? (parsed.upSql ? parseSqlStatements(parsed.upSql, parsed.delimiter) : [])
+            : parsed.sqliteUp ?? (parsed.upSql ? parseSqlStatements(parsed.upSql, parsed.delimiter) : []);
+        if (statements.length === 0) {
+          throw new Error(`Migration ${parsed.id} contains no statements for driver ${db.driver}`);
+        }
+        for (const stmt of statements) {
+          const sql = replaceTablePrefixTokens(stmt, db);
+          await db.executeDdl(sql);
+        }
+      },
+      down: async (db: DatabaseAdapter) => {
+        const statements =
+          db.driver === 'mariadb'
+            ? parsed.mariadbDown ?? (parsed.downSql ? parseSqlStatements(parsed.downSql, parsed.delimiter) : [])
+            : parsed.sqliteDown ?? (parsed.downSql ? parseSqlStatements(parsed.downSql, parsed.delimiter) : []);
+        for (const stmt of statements) {
+          const sql = replaceTablePrefixTokens(stmt, db);
+          await db.executeDdl(sql);
+        }
+      },
+    });
+  }
+  return defs;
+}
+
+export class MigrationEngine {
+  private readonly db: DatabaseAdapter;
+  private readonly lockFile: string;
+
+  constructor(db: DatabaseAdapter, lockDir: string) {
+    this.db = db;
+    this.lockFile = path.join(lockDir, 'migration.lock');
+  }
+
+  public async ensureMigrationTable(): Promise<void> {
+    const tbl = this.db.table('schema_migrations');
+    if (this.db.driver === 'mariadb') {
+      await this.db.executeDdl(
+        `CREATE TABLE IF NOT EXISTS \`${tbl}\` (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          description VARCHAR(255) NOT NULL,
+          checksum CHAR(64) NOT NULL,
+          status VARCHAR(24) NOT NULL,
+          executed_at VARCHAR(40) NOT NULL,
+          execution_ms INT NOT NULL DEFAULT 0,
+          error_message TEXT NULL,
+          INDEX idx_migrations_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+      );
+    } else {
+      await this.db.executeDdl(
+        `CREATE TABLE IF NOT EXISTS "${tbl}" (
+          id TEXT PRIMARY KEY,
+          description TEXT NOT NULL,
+          checksum TEXT NOT NULL,
+          status TEXT NOT NULL,
+          executed_at TEXT NOT NULL,
+          execution_ms INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT
+        )`
+      );
+    }
+  }
+
+  private acquireLock(): void {
+    fs.mkdirSync(path.dirname(this.lockFile), { recursive: true, mode: 0o750 });
+    try {
+      const fd = fs.openSync(this.lockFile, 'wx', 0o600);
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      fs.closeSync(fd);
+    } catch {
+      throw new Error('Another database migration is currently running (lock held).');
+    }
+  }
+
+  private releaseLock(): void {
+    try {
+      if (fs.existsSync(this.lockFile)) {
+        fs.unlinkSync(this.lockFile);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  public async getHistory(): Promise<AppliedMigrationRecord[]> {
+    await this.ensureMigrationTable();
+    const tbl = this.db.table('schema_migrations');
+    const res = await this.db.query<AppliedMigrationRecord>(
+      `SELECT id, description, checksum, status, executed_at, execution_ms, error_message FROM ${tbl} ORDER BY executed_at ASC, id ASC`
+    );
+    return res.rows;
+  }
+
+  public async runUp(migrations: MigrationDefinition[]): Promise<{ applied: string[]; skipped: string[] }> {
+    await this.ensureMigrationTable();
+    this.acquireLock();
+    const tbl = this.db.table('schema_migrations');
+    const applied: string[] = [];
+    const skipped: string[] = [];
+
+    try {
+      const existing = await this.getHistory();
+      const map = new Map(existing.map((r) => [r.id, r]));
+
+      for (const mig of migrations) {
+        const prev = map.get(mig.id);
+        if (prev && prev.status === 'applied') {
+          if (prev.checksum !== mig.checksum) {
+            throw new Error(
+              `Migration checksum mismatch for ${mig.id}. Applied=${prev.checksum.slice(0, 12)} Current=${mig.checksum.slice(0, 12)}`
+            );
+          }
+          skipped.push(mig.id);
+          continue;
+        }
+
+        const start = Date.now();
+        try {
+          await mig.up(this.db);
+          const elapsed = Date.now() - start;
+          if (prev) {
+            await this.db.query(
+              `UPDATE ${tbl} SET description = ?, checksum = ?, status = ?, executed_at = ?, execution_ms = ?, error_message = NULL WHERE id = ?`,
+              [mig.description, mig.checksum, 'applied', new Date().toISOString(), elapsed, mig.id]
+            );
+          } else {
+            await this.db.query(
+              `INSERT INTO ${tbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+              [mig.id, mig.description, mig.checksum, 'applied', new Date().toISOString(), elapsed]
+            );
+          }
+          applied.push(mig.id);
+        } catch (err) {
+          const elapsed = Date.now() - start;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (prev) {
+            await this.db.query(
+              `UPDATE ${tbl} SET status = ?, executed_at = ?, execution_ms = ?, error_message = ? WHERE id = ?`,
+              ['failed', new Date().toISOString(), elapsed, msg, mig.id]
+            );
+          } else {
+            await this.db.query(
+              `INSERT INTO ${tbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              [mig.id, mig.description, mig.checksum, 'failed', new Date().toISOString(), elapsed, msg]
+            );
+          }
+          throw new Error(`Migration ${mig.id} failed: ${msg}`);
+        }
+      }
+      return { applied, skipped };
+    } finally {
+      this.releaseLock();
+    }
+  }
+
+  public async runDown(migrations: MigrationDefinition[]): Promise<string[]> {
+    await this.ensureMigrationTable();
+    this.acquireLock();
+    const tbl = this.db.table('schema_migrations');
+    const reverted: string[] = [];
+
+    try {
+      const reversed = [...migrations].reverse();
+      for (const mig of reversed) {
+        if (!mig.down) continue;
+        const check = await this.db.query<AppliedMigrationRecord>(
+          `SELECT id, status FROM ${tbl} WHERE id = ?`,
+          [mig.id]
+        );
+        if (check.rows[0]?.status !== 'applied') continue;
+        await mig.down(this.db);
+        await this.db.query(`DELETE FROM ${tbl} WHERE id = ?`, [mig.id]);
+        reverted.push(mig.id);
+      }
+      return reverted;
+    } finally {
+      this.releaseLock();
+    }
+  }
+}

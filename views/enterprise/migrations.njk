@@ -1,0 +1,81 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Migration Center{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Migration Center</h1>
+    <p class="bh-page-subtitle">Permanent built-in server-to-server full &amp; selective migration archives. Separate from the Software Update Center.</p>
+  </div>
+  <a href="/updates" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('update') }}<span>Software Update Center →</span></a>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="bh-dashboard-split" style="margin-bottom:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Create Verified Migration Archive</h2><span class="bh-pill bh-pill-ok">SHA-256 Verified</span></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/migrations/create" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Migration Scope</label>
+          <select name="mode" class="bh-select">
+            <option value="full">Full Installation Archive</option>
+            <option value="selective">Selective ({{ activeTenant.name }} only)</option>
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Data Consistency Mode</label>
+          <select name="consistency_mode" class="bh-select">
+            <option value="offline">Offline (pause writes for consistent snapshot)</option>
+            <option value="low_downtime">Low-Downtime (initial snapshot + delta cutover)</option>
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Include Uploaded Media Metadata &amp; Files</label>
+          <select name="include_media" class="bh-select"><option value="true">Yes — Include media</option><option value="false">No — Skip media</option></select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Include Encrypted Secrets Manifest</label>
+          <select name="include_secrets" class="bh-select"><option value="true">Yes — Encrypted references only</option><option value="false">No — Exclude secrets</option></select>
+        </div>
+        <div class="bh-field-full">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('archive') }}<span>Generate Migration Archive</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Archive Contents &amp; Safeguards</h2></div>
+    <div class="bh-panel-body">
+      <ul style="margin:0; padding-left:18px; color:var(--text-secondary); font-size:13px; line-height:1.75;">
+        <li>Includes CMS version manifest, SHA-256 checksums, and database snapshot.</li>
+        <li>Preserves tenant, application, theme, branding, plugin, and module configurations.</li>
+        <li>Excludes active in-flight job execution states (never blindly resumed on restore).</li>
+        <li>Secrets remain encrypted at rest; destination failure never alters the source server.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Generated Migration Archives</h2><span class="bh-panel-meta tabular">{{ archives.length }} archive(s)</span></div>
+  {% if archives and archives.length %}
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Archive ID</th><th>Scope</th><th>Consistency</th><th>Size</th><th>Checksum (SHA-256)</th><th class="num">Download</th></tr></thead><tbody>
+    {% for a in archives %}
+    <tr>
+      <td><div class="mono" style="font-weight:600;">{{ a.archive_id }}</div><div class="bh-hint">{{ a.created_at | datefmt(timezone) }} · {{ a.created_by }}</div></td>
+      <td><span class="bh-chip-subtle">{{ a.mode }}</span></td>
+      <td>{{ a.consistency_mode }}</td>
+      <td class="tabular">{{ a.sizeFormatted }}</td>
+      <td class="mono">{{ a.checksum_sha256 | shortid(16) }}…</td>
+      <td class="num"><a href="/migrations/download/{{ a.filename }}" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('download') }}<span>ZIP</span></a></td>
+    </tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="bh-empty">No migration archives generated yet.</div>{% endif %}
+</section>
+{% endblock %}

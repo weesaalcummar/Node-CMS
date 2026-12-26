@@ -1,0 +1,110 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Universal REST API &amp; Webhooks{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">REST API &amp; Webhooks</h1>
+    <p class="bh-page-subtitle">Permanent built-in API gateway, scoped credentials, explicit operation registry, and HMAC-signed webhooks for <strong>{{ activeTenant.name }}</strong>.</p>
+  </div>
+  <span class="bh-pill bh-pill-blue">Permanent Built-In Capability</span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+{% if newlyCreatedKey %}
+<div class="bh-alert bh-alert-warn" role="alert">
+  {{ icon('key') }}
+  <div>
+    <strong>Copy this API key now — it will not be shown again:</strong>
+    <div class="mono" style="margin-top:6px; user-select:all; word-break:break-all; font-weight:600;">{{ newlyCreatedKey }}</div>
+  </div>
+</div>
+{% endif %}
+
+<div class="bh-grid-2" style="margin-bottom:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Scoped API Keys</h2><span class="bh-panel-meta tabular">{{ apiKeys.length }} key(s)</span></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/developer/api-keys/create" class="bh-actions-row" style="margin-bottom:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input name="name" class="bh-input" style="flex:1;" placeholder="Key label (e.g., Partner Sync)" required />
+        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Create Key</span></button>
+      </form>
+      {% if apiKeys and apiKeys.length %}
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name / Prefix</th><th>Scopes</th><th>Status</th><th class="num">Created</th></tr></thead><tbody>
+        {% for k in apiKeys %}
+        <tr>
+          <td><div style="font-weight:600;">{{ k.name }}</div><div class="bh-hint mono">{{ k.key_prefix }}…</div></td>
+          <td class="mono" style="font-size:11.5px;">{{ k.scopes_json }}</td>
+          <td><span class="bh-pill bh-pill-ok">{{ k.status }}</span></td>
+          <td class="num mono">{{ k.created_at | datefmt(timezone) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="bh-empty">No API keys created for this tenant yet.</div>{% endif %}
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Signed Webhooks (HMAC-SHA256)</h2><span class="bh-panel-meta tabular">{{ webhooks.length }} endpoint(s)</span></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/developer/webhooks/create" class="bh-form-grid" style="margin-bottom:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full"><label class="bh-label">Target HTTPS URL (SSRF-protected — blocks private/loopback IPs)</label><input name="target_url" type="url" class="bh-input mono" placeholder="https://example.com/webhooks/baskethunt" required /></div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Events (comma-separated)</label><input name="events" class="bh-input mono" value="tenant.updated,plugin.installed" /></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Register Webhook</span></button></div>
+      </form>
+      {% if webhooks and webhooks.length %}
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Target URL</th><th>Events</th><th class="num">Test</th></tr></thead><tbody>
+        {% for w in webhooks %}
+        <tr>
+          <td class="mono" style="font-size:12px;">{{ w.target_url }}</td>
+          <td class="bh-hint mono">{{ w.events_json }}</td>
+          <td class="num">
+            <form method="post" action="/developer/webhooks/{{ w.webhook_id }}/test" style="margin:0;">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Send Signed Ping</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="bh-empty">No webhooks registered for this tenant yet.</div>{% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="bh-panel" style="margin-bottom:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Explicit API Operation Registry</h2><span class="bh-panel-meta tabular">{{ operations.length }} operations</span></div>
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Method &amp; Path</th><th>Owner</th><th>Required Permission</th><th>Rate Limit</th><th>Status</th></tr></thead><tbody>
+    {% for op in operations %}
+    <tr>
+      <td class="mono"><strong>{{ op.method }}</strong> {{ op.path }}</td>
+      <td class="mono">{{ op.plugin_id }}</td>
+      <td class="mono">{{ op.required_permission }}</td>
+      <td class="tabular">{{ op.rate_limit_rpm }}/min</td>
+      <td><span class="bh-pill bh-pill-ok">{{ op.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody></table></div>
+</section>
+
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Recent Webhook Deliveries</h2></div>
+  {% if deliveries and deliveries.length %}
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Status</th><th>HTTP</th><th>Signature (truncated)</th><th class="num">Time</th></tr></thead><tbody>
+    {% for d in deliveries %}
+    <tr>
+      <td class="mono">{{ d.event_name }}</td>
+      <td><span class="bh-chip-subtle">{{ d.status }}</span></td>
+      <td class="tabular">{{ d.http_status or '—' }}</td>
+      <td class="mono">{{ d.signature_sha256 | shortid(16) }}…</td>
+      <td class="num mono">{{ d.created_at | datefmt(timezone) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="bh-empty">No webhook deliveries recorded yet.</div>{% endif %}
+</section>
+{% endblock %}

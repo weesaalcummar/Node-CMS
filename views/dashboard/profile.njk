@@ -1,0 +1,113 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}My Profile &amp; Active Sessions{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">My Profile</h1>
+    <p class="bh-page-subtitle">Manage your Super Admin identity, password, and active browser sessions.</p>
+  </div>
+</div>
+
+{% if notice %}
+<div class="bh-alert bh-alert-ok" role="status">
+  {{ icon('check-circle') }}
+  <span>{{ notice }}</span>
+</div>
+{% endif %}
+
+{% if error %}
+<div class="bh-alert bh-alert-error" role="alert">
+  {{ icon('x-circle') }}
+  <span>{{ error }}</span>
+</div>
+{% endif %}
+
+<div class="bh-grid-2">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Account Details</h2>
+      <span class="bh-panel-meta">Role: Super Admin</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/profile/update" style="display:flex; flex-direction:column; gap:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="full_name">Full Name</label>
+          <input class="bh-input" id="full_name" name="full_name" type="text" value="{{ session.fullName }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="email_ro">Email Address</label>
+          <input class="bh-input" id="email_ro" type="email" value="{{ session.email }}" disabled />
+        </div>
+        <div>
+          <button type="submit" class="bh-btn bh-btn-primary">Save Name</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Change Password</h2>
+      <span class="bh-panel-meta">Revokes other sessions</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/profile/password" style="display:flex; flex-direction:column; gap:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="current_password">Current Password</label>
+          <input class="bh-input" id="current_password" name="current_password" type="password" required autocomplete="current-password" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="new_password">New Password</label>
+          <input class="bh-input" id="new_password" name="new_password" type="password" required autocomplete="new-password" />
+          <span class="bh-hint">Minimum 10 characters with uppercase, lowercase, and a digit.</span>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="confirm_password">Confirm New Password</label>
+          <input class="bh-input" id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" />
+        </div>
+        <div>
+          <button type="submit" class="bh-btn bh-btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
+
+<section class="bh-panel" style="margin-top:20px;">
+  <div class="bh-panel-header">
+    <h2 class="bh-panel-title">Active Sessions</h2>
+    <form method="post" action="/profile/sessions/revoke-others">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Revoke Other Sessions</button>
+    </form>
+  </div>
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead>
+        <tr>
+          <th>Session</th>
+          <th>IP Address</th>
+          <th>Last Active</th>
+          <th class="num">Expires</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in activeSessions %}
+        <tr>
+          <td>
+            <span class="mono">{{ s.idHashPrefix }}</span>
+            {% if s.isCurrent %}<span style="color:var(--success); font-weight:600; margin-left:8px;">Current</span>{% endif %}
+          </td>
+          <td class="mono">{{ s.ipAddress }}</td>
+          <td style="color:var(--text-secondary);">{{ s.lastSeenAt | datefmt(timezone) }}</td>
+          <td class="num" style="color:var(--text-muted);">{{ s.expiresAt | datefmt(timezone) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

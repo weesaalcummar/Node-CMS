@@ -1,0 +1,23 @@
+{% from "components/icons.njk" import icon %}
+{% if ok %}
+<div class="bh-alert bh-alert-ok" role="status" style="margin-bottom:0;">
+  {{ icon('check-circle') }}
+  <div>
+    <strong>Database connection successful</strong><br />
+    {{ info.serverInfo }} · Permissions and encoding verified.
+    {% if info.hasConflicts %}
+    <div style="margin-top:6px; color:var(--warning); font-weight:600;">
+      Existing tables with this prefix were found. Choose a different prefix or an empty database to avoid conflicts.
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="bh-alert bh-alert-error" role="alert" style="margin-bottom:0;">
+  {{ icon('x-circle') }}
+  <div>
+    <strong>Connection failed</strong><br />
+    {{ error }}
+  </div>
+</div>
+{% endif %}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ title or productName }}</title>
+  <meta name="description" content="BasketHunt Enterprise CMS — standalone modular Node.js administration console." />
+  <link rel="icon" href="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" />
+  {% if csrfToken %}<meta name="csrf-token" content="{{ csrfToken }}" />{% endif %}
+  <link rel="stylesheet" href="/assets/css/baskethunt.css" />
+  <script src="/assets/js/htmx.min.js" defer></script>
+  <script src="/assets/js/cms.js" defer></script>
+  <script src="/assets/js/alpine.min.js" defer></script>
+</head>
+<body x-data="cmsShell()">
+  {% block body %}{% endblock %}
+</body>
+</html>

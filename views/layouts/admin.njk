@@ -1,0 +1,420 @@
+{% extends "layouts/base.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block body %}
+<div class="bh-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+  <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
+
+  <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
+    <a href="{% if panelMode == 'tenant_admin' %}/tenant{% else %}/{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
+      <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
+      <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" width="28" height="28" />
+    </a>
+
+    <nav class="bh-nav">
+      {% if panelMode == 'tenant_admin' %}
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head open" @click="toggleGroup('tenant')" :class="{ open: openGroup === 'tenant' }">
+          <span class="bh-nav-group-icon">{{ icon('building') }}</span>
+          <span class="bh-nav-group-label">Application Admin</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items">
+          <a href="/tenant" class="bh-nav-link {% if activeNav == 'tenant-dashboard' %}active{% endif %}">{{ icon('dashboard') }}<span>Tenant Dashboard</span></a>
+          <a href="/tenant/application" class="bh-nav-link {% if activeNav == 'tenant-app' %}active{% endif %}">{{ icon('grid') }}<span>Application Workspace</span></a>
+          <a href="/tenant/users" class="bh-nav-link {% if activeNav == 'tenant-users' %}active{% endif %}">{{ icon('users') }}<span>Users and Roles</span></a>
+          <a href="/tenant/branding" class="bh-nav-link {% if activeNav == 'tenant-branding' %}active{% endif %}">{{ icon('palette') }}<span>Theme and Branding</span></a>
+          <a href="/tenant/ip-security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP Security</span></a>
+          <a href="/tenant/usage" class="bh-nav-link {% if activeNav == 'tenant-usage' %}active{% endif %}">{{ icon('gauge') }}<span>Usage &amp; Entitlements</span></a>
+          <a href="/tenant/audit" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
+          <a href="/tenant/settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
+        </div>
+      </div>
+      {% if isSuperAdmin %}
+      <div class="bh-nav-group bh-nav-group-spaced">
+        <form method="post" action="/context/switch-panel" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <input type="hidden" name="panel" value="super_admin" />
+          <button type="submit" class="bh-nav-link">
+            {{ icon('shield') }}
+            <span>Back to Super Admin</span>
+          </button>
+        </form>
+      </div>
+      {% endif %}
+      {% else %}
+      {# Super Admin Panel: Matches reference screenshots 5.19.42 / 5.20.39 + all 15 PDF Section 26 groups #}
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('core')" :class="{ open: openGroup === 'core' }">
+          <span class="bh-nav-group-icon">{{ icon('settings') }}</span>
+          <span class="bh-nav-group-label">Core Infrastructure</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'core' || sidebarCollapsed">
+          <a href="/" class="bh-nav-link {% if activeNav == 'dashboard' %}active{% endif %}">{{ icon('activity') }}<span>System Health</span></a>
+          <a href="/organization-profile" class="bh-nav-link {% if activeNav == 'org-profile' %}active{% endif %}">{{ icon('building') }}<span>Organization Profile</span></a>
+          <a href="/operating-mode" class="bh-nav-link {% if activeNav == 'operating-mode' %}active{% endif %}">{{ icon('layers') }}<span>Operating Mode</span></a>
+          <a href="/updates" class="bh-nav-link {% if activeNav == 'updates' %}active{% endif %}">{{ icon('update') }}<span>Update Center</span></a>
+          <a href="/migrations" class="bh-nav-link {% if activeNav == 'migrations' %}active{% endif %}">{{ icon('archive') }}<span>Migration Center</span></a>
+          <a href="/modules" class="bh-nav-link {% if activeNav == 'modules' %}active{% endif %}">{{ icon('cpu') }}<span>Module Center</span></a>
+          <a href="/plugins" class="bh-nav-link {% if activeNav == 'plugins' %}active{% endif %}">{{ icon('puzzle') }}<span>Plugin Center</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('tenants')" :class="{ open: openGroup === 'tenants' }">
+          <span class="bh-nav-group-icon">{{ icon('briefcase') }}</span>
+          <span class="bh-nav-group-label">Tenants &amp; Gateway</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'tenants' || sidebarCollapsed" x-cloak>
+          <a href="/tenants" class="bh-nav-link {% if activeNav == 'tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenants</span></a>
+          <a href="/public/central-cms" class="bh-nav-link" target="_blank" rel="noopener">{{ icon('globe') }}<span>Public SEO Gateway</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('design')" :class="{ open: openGroup === 'design' }">
+          <span class="bh-nav-group-icon">{{ icon('palette') }}</span>
+          <span class="bh-nav-group-label">Design &amp; Customization</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'design' || sidebarCollapsed" x-cloak>
+          <a href="/themes" class="bh-nav-link {% if activeNav == 'themes' %}active{% endif %}">{{ icon('palette') }}<span>Theme Center</span></a>
+          <a href="/design" class="bh-nav-link {% if activeNav == 'design' %}active{% endif %}">{{ icon('image') }}<span>Design &amp; Branding</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('identity')" :class="{ open: openGroup === 'identity' }">
+          <span class="bh-nav-group-icon">{{ icon('shield-check') }}</span>
+          <span class="bh-nav-group-label">Identity &amp; Governance</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'identity' || sidebarCollapsed" x-cloak>
+          <a href="/modules/identity" class="bh-nav-link {% if activeNav == 'mod-identity' %}active{% endif %}">{{ icon('users') }}<span>Accounts &amp; OIDC</span></a>
+          <a href="/security" class="bh-nav-link {% if activeNav == 'security' %}active{% endif %}">{{ icon('shield') }}<span>Roles &amp; Security</span></a>
+          <a href="/modules/ip-security" class="bh-nav-link {% if activeNav == 'mod-ip-security' %}active{% endif %}">{{ icon('lock') }}<span>IP Security</span></a>
+          <a href="/profile" class="bh-nav-link {% if activeNav == 'profile' %}active{% endif %}">{{ icon('user') }}<span>My Account</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('telemetry')" :class="{ open: openGroup === 'telemetry' }">
+          <span class="bh-nav-group-icon">{{ icon('bar-chart') }}</span>
+          <span class="bh-nav-group-label">Telemetry &amp; Metering</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'telemetry' || sidebarCollapsed" x-cloak>
+          <a href="/modules/search" class="bh-nav-link {% if activeNav == 'mod-search' %}active{% endif %}">{{ icon('search') }}<span>Search &amp; Indexing</span></a>
+          <a href="/modules/analytics" class="bh-nav-link {% if activeNav == 'mod-analytics' %}active{% endif %}">{{ icon('bar-chart') }}<span>Universal Analytics</span></a>
+          <a href="/modules/quota" class="bh-nav-link {% if activeNav == 'mod-quota' %}active{% endif %}">{{ icon('gauge') }}<span>Quotas &amp; Metering</span></a>
+          <a href="/audit" class="bh-nav-link {% if activeNav == 'audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit &amp; Activity</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('services')" :class="{ open: openGroup === 'services' }">
+          <span class="bh-nav-group-icon">{{ icon('hard-drive') }}</span>
+          <span class="bh-nav-group-label">Storage &amp; Comms</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'services' || sidebarCollapsed" x-cloak>
+          <a href="/modules/storage" class="bh-nav-link {% if activeNav == 'mod-storage' %}active{% endif %}">{{ icon('hard-drive') }}<span>Storage Management</span></a>
+          <a href="/modules/media" class="bh-nav-link {% if activeNav == 'mod-media' %}active{% endif %}">{{ icon('image') }}<span>Media Optimization</span></a>
+          <a href="/modules/communication" class="bh-nav-link {% if activeNav == 'mod-communication' %}active{% endif %}">{{ icon('mail') }}<span>Communication Center</span></a>
+          <a href="/modules/tenants" class="bh-nav-link {% if activeNav == 'mod-tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenant Sync (Mod 2)</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('ops')" :class="{ open: openGroup === 'ops' }">
+          <span class="bh-nav-group-icon">{{ icon('code') }}</span>
+          <span class="bh-nav-group-label">Platform Settings</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'ops' || sidebarCollapsed" x-cloak>
+          <a href="/developer/api" class="bh-nav-link {% if activeNav == 'api' %}active{% endif %}">{{ icon('code') }}<span>REST API &amp; Webhooks</span></a>
+          <a href="/operations/jobs" class="bh-nav-link {% if activeNav == 'jobs' %}active{% endif %}">{{ icon('zap') }}<span>Jobs &amp; Cache</span></a>
+          <a href="/settings/secrets" class="bh-nav-link {% if activeNav == 'secrets' %}active{% endif %}">{{ icon('key') }}<span>Secrets Vault</span></a>
+          <a href="/settings" class="bh-nav-link {% if activeNav == 'settings' %}active{% endif %}">{{ icon('settings') }}<span>System Settings</span></a>
+        </div>
+      </div>
+      {% endif %}
+    </nav>
+
+    <div class="bh-sidebar-footer">
+      {% if session %}
+      <div class="bh-sidebar-user">
+        <div class="bh-avatar-orange">{{ adminInitials or (session.fullName | initials) }}</div>
+        <div class="bh-sidebar-user-meta">
+          <div class="bh-sidebar-user-name">{{ session.fullName }}</div>
+          <div class="bh-sidebar-user-role">{% if panelMode == 'tenant_admin' %}Tenant Admin{% else %}Super Administrator{% endif %}</div>
+        </div>
+        <form method="post" action="/logout" class="bh-logout-form">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-logout-btn" title="Sign out" aria-label="Sign out">
+            {{ icon('logout') }}
+          </button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </aside>
+
+  <div class="bh-main-col">
+    <header class="bh-topbar">
+      <div class="bh-topbar-left">
+        <button type="button" class="bh-menu-toggle" @click="sidebarOpen = !sidebarOpen" aria-label="Open menu">
+          {{ icon('menu') }}
+        </button>
+        <button type="button" class="bh-topbar-icon-btn bh-desktop-collapse" @click="sidebarCollapsed = !sidebarCollapsed" aria-label="Toggle sidebar" title="Toggle sidebar">
+          {{ icon('panel-left') }}
+        </button>
+        <span class="bh-topbar-title">{% block topbarTitle %}System Health &amp; Super Governance{% endblock %}</span>
+        <span class="bh-topbar-chip bh-topbar-chip-orange bh-hide-md">
+          {{ icon('cpu') }}
+          <span>CMS v{{ cmsVersion }}</span>
+        </span>
+
+        {# Organization / Tenant Switcher Dropdown (Screenshot 5.20.39) #}
+        <div class="bh-popover-wrap" @click.outside="orgMenuOpen = false">
+          <button
+            type="button"
+            class="bh-org-switcher"
+            :class="{ open: orgMenuOpen }"
+            @click="orgMenuOpen = !orgMenuOpen; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false"
+            aria-haspopup="listbox"
+            :aria-expanded="orgMenuOpen"
+          >
+            <span class="bh-org-icon">{{ icon('building') }}</span>
+            <span class="bh-org-name">{{ activeTenant.name if activeTenant else siteName }}</span>
+            <span class="bh-org-caret">{{ icon('chevron-down') }}</span>
+          </button>
+
+          <div class="bh-org-dropdown" x-show="orgMenuOpen" x-cloak x-transition.opacity.duration.120ms role="listbox">
+            <div class="bh-dropdown-label">ORGANIZATIONS</div>
+            {% if authorizedTenants and authorizedTenants.length %}
+              {% for org in authorizedTenants %}
+              <form method="post" action="/context/switch-tenant" style="margin:0;">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                <input type="hidden" name="tenant_id" value="{{ org.tenant_id }}" />
+                <button type="submit" class="bh-org-option {% if activeTenant and activeTenant.tenant_id == org.tenant_id %}active{% endif %}">
+                  <span class="bh-org-opt-icon">{{ icon('building') }}</span>
+                  <span class="bh-org-opt-text">{{ org.name }}</span>
+                  {% if activeTenant and activeTenant.tenant_id == org.tenant_id %}
+                  <span class="bh-org-opt-check">{{ icon('check') }}</span>
+                  {% endif %}
+                </button>
+              </form>
+              {% endfor %}
+            {% else %}
+              <div class="bh-dropdown-empty">No organizations assigned.</div>
+            {% endif %}
+            <div class="bh-dropdown-divider-light"></div>
+            <div class="bh-org-dropdown-foot">
+              <span class="bh-chip-subtle">{{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span>
+              <a href="/operating-mode" class="bh-link-orange">Manage →</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bh-topbar-right">
+        {# Quick Settings / Control Sliders Popover (shown in all screenshots) #}
+        <div class="bh-popover-wrap" @click.outside="quickMenuOpen = false">
+          <button
+            type="button"
+            class="bh-topbar-icon-btn"
+            @click="quickMenuOpen = !quickMenuOpen; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false"
+            aria-label="Quick controls"
+            title="Quick controls & appearance"
+          >
+            {{ icon('sliders') }}
+          </button>
+          <div class="bh-quick-popover" x-show="quickMenuOpen" x-cloak x-transition.opacity.duration.120ms>
+            <div class="bh-dropdown-label">WORKSPACE CONTROLS</div>
+            <button type="button" class="bh-quick-item" @click="toggleTheme()">
+              <span x-show="!dark">{{ icon('moon') }}</span>
+              <span x-show="dark" x-cloak>{{ icon('sun') }}</span>
+              <span x-text="dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'"></span>
+            </button>
+            <button type="button" class="bh-quick-item bh-hide-sm" @click="sidebarCollapsed = !sidebarCollapsed; quickMenuOpen = false">
+              {{ icon('panel-left') }}
+              <span x-text="sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'"></span>
+            </button>
+            <div class="bh-dropdown-divider-light"></div>
+            <a href="/settings" class="bh-quick-item">{{ icon('settings') }}<span>System Settings</span></a>
+            <a href="/settings/secrets" class="bh-quick-item">{{ icon('key') }}<span>Secrets Vault</span></a>
+            <a href="/operations/jobs" class="bh-quick-item">{{ icon('zap') }}<span>Background Jobs</span></a>
+            <a href="/operating-mode" class="bh-quick-item">{{ icon('layers') }}<span>Mode: {{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></a>
+          </div>
+        </div>
+
+        {# Administration Panels Dropdown (Screenshot 5.19.42) #}
+        <div class="bh-popover-wrap" @click.outside="panelMenuOpen = false">
+          <button
+            type="button"
+            class="bh-panel-switcher"
+            :class="{ open: panelMenuOpen }"
+            @click="panelMenuOpen = !panelMenuOpen; orgMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false"
+            aria-haspopup="menu"
+            :aria-expanded="panelMenuOpen"
+          >
+            <span class="bh-panel-sw-icon">{{ icon('shield-check') }}</span>
+            <span class="bh-hide-sm">{% if panelMode == 'tenant_admin' %}Application Admin{% else %}Super Admin{% endif %}</span>
+            <span class="bh-panel-sw-caret">{{ icon('chevron-down') }}</span>
+          </button>
+
+          <div class="bh-panel-dropdown" x-show="panelMenuOpen" x-cloak x-transition.opacity.duration.120ms role="menu">
+            <div class="bh-dropdown-label-dark">ADMINISTRATION PANELS</div>
+            {% if isSuperAdmin %}
+            <form method="post" action="/context/switch-panel" style="margin:0;">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <input type="hidden" name="panel" value="super_admin" />
+              <button type="submit" class="bh-panel-opt {% if panelMode != 'tenant_admin' %}active{% endif %}" role="menuitem">
+                <span class="bh-panel-opt-icon">{{ icon('shield-check') }}</span>
+                <span class="bh-panel-opt-text">Super Admin</span>
+                {% if panelMode != 'tenant_admin' %}<span class="bh-panel-opt-check">{{ icon('check') }}</span>{% endif %}
+              </button>
+            </form>
+            {% endif %}
+            <form method="post" action="/context/switch-panel" style="margin:0;">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <input type="hidden" name="panel" value="tenant_admin" />
+              <button type="submit" class="bh-panel-opt {% if panelMode == 'tenant_admin' %}active{% endif %}" role="menuitem">
+                <span class="bh-panel-opt-icon">{{ icon('dashboard') }}</span>
+                <span class="bh-panel-opt-text">Application Admin</span>
+                {% if panelMode == 'tenant_admin' %}<span class="bh-panel-opt-check">{{ icon('check') }}</span>{% endif %}
+              </button>
+            </form>
+            <a href="/modules" class="bh-panel-opt" role="menuitem">
+              <span class="bh-panel-opt-icon">{{ icon('cpu') }}</span>
+              <span class="bh-panel-opt-text">Central Management</span>
+            </a>
+            <div class="bh-dropdown-divider-dark"></div>
+            <a href="/public/central-cms" target="_blank" rel="noopener" class="bh-panel-opt bh-panel-opt-live" role="menuitem">
+              <span class="bh-panel-opt-icon">{{ icon('external-link') }}</span>
+              <span class="bh-panel-opt-text">Visit Live Website</span>
+            </a>
+          </div>
+        </div>
+
+        {# Single-Application Workspace Switcher Popover #}
+        <div class="bh-popover-wrap" @click.outside="appsMenuOpen = false">
+          <button
+            type="button"
+            class="bh-apps-btn"
+            @click="appsMenuOpen = !appsMenuOpen; orgMenuOpen = false; panelMenuOpen = false; quickMenuOpen = false"
+            aria-label="Workspace Launcher"
+            title="Workspace Launcher"
+          >
+            {{ icon('grid') }}
+          </button>
+
+          <div class="bh-apps-popover" x-show="appsMenuOpen" x-cloak x-transition.opacity.duration.120ms>
+            <div class="bh-apps-head">
+              <span class="bh-apps-title"><span class="bh-apps-dot"></span>Installed Application</span>
+              <button type="button" class="bh-apps-close" @click="appsMenuOpen = false" aria-label="Close workspace launcher">{{ icon('x') }}</button>
+            </div>
+            <div class="bh-apps-body">
+              <div class="bh-apps-list">
+                <a href="/tenant" class="bh-app-tile">
+                  <span class="bh-app-tile-icon">{{ icon('grid') }}</span>
+                  <span class="bh-app-tile-meta">
+                    <span class="bh-app-tile-name">{{ activeApp.name if activeApp else siteName }}</span>
+                    <span class="bh-app-tile-slug">Application Admin · {{ activeTenant.slug }}</span>
+                  </span>
+                </a>
+                {% if isSuperAdmin %}
+                <a href="/" class="bh-app-tile">
+                  <span class="bh-app-tile-icon">{{ icon('shield-check') }}</span>
+                  <span class="bh-app-tile-meta">
+                    <span class="bh-app-tile-name">Super Governance</span>
+                    <span class="bh-app-tile-slug">Modules, Plugins &amp; Platform Ops</span>
+                  </span>
+                </a>
+                {% endif %}
+                <a href="/public/central-cms" target="_blank" rel="noopener" class="bh-app-tile">
+                  <span class="bh-app-tile-icon">{{ icon('globe') }}</span>
+                  <span class="bh-app-tile-meta">
+                    <span class="bh-app-tile-name">Live Public Gateway</span>
+                    <span class="bh-app-tile-slug">/public/central-cms</span>
+                  </span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {# User Chip triggering Slide-Over Account Drawer (Screenshot 5.20.10) #}
+        {% if session %}
+        <button
+          type="button"
+          class="bh-topbar-user"
+          @click="accountDrawerOpen = true; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false"
+          aria-label="Open account menu"
+        >
+          <span class="bh-topbar-avatar">{{ adminInitials or (session.fullName | initials) }}</span>
+          <span class="bh-hide-sm">{{ session.fullName }}</span>
+          <span class="bh-user-square-icon bh-hide-md"></span>
+        </button>
+        {% endif %}
+      </div>
+    </header>
+
+    <main class="bh-content">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="bh-footer">
+      <span>BasketHunt Enterprise CMS · Version <span class="tabular">{{ cmsVersion }}</span> · {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}</span>
+      <span>Org: <strong>{{ activeTenant.name if activeTenant else siteName }}</strong> · Signed in as {{ session.email }}</span>
+    </footer>
+  </div>
+
+  {# Slide-Over Account Drawer (Screenshot 5.20.10) #}
+  {% if session %}
+  <div class="bh-drawer-backdrop" x-show="accountDrawerOpen" x-cloak x-transition.opacity.duration.150ms @click="accountDrawerOpen = false"></div>
+  <aside class="bh-account-drawer" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" aria-label="Account drawer">
+    <div class="bh-drawer-head">
+      <div class="bh-drawer-user">
+        <div class="bh-drawer-avatar">{{ adminInitials or (session.fullName | initials) }}</div>
+        <div>
+          <div class="bh-drawer-name">{{ session.fullName }}</div>
+          <div class="bh-drawer-email">{{ session.email }}</div>
+        </div>
+      </div>
+      <button type="button" class="bh-apps-close" @click="accountDrawerOpen = false" aria-label="Close account drawer">{{ icon('x') }}</button>
+    </div>
+
+    <div class="bh-drawer-body">
+      <div class="bh-drawer-card">
+        <div class="bh-drawer-card-label">ORGANIZATION</div>
+        <div class="bh-drawer-org-name">{{ activeTenant.name if activeTenant else siteName }}</div>
+        <div class="bh-drawer-org-sub">{{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }} · {{ activeTenant.slug if activeTenant else 'primary' }}</div>
+      </div>
+
+      <div class="bh-drawer-card">
+        <div class="bh-drawer-card-label">BASKETHUNT ACCOUNT</div>
+        <a href="/profile" class="bh-drawer-link">{{ icon('user') }}<span>My Account</span></a>
+        <a href="/profile#photo" class="bh-drawer-link">{{ icon('image') }}<span>Profile &amp; Photo</span></a>
+        <a href="/security" class="bh-drawer-link">{{ icon('shield-check') }}<span>Security &amp; Privacy</span></a>
+        <a href="/profile#password" class="bh-drawer-link">{{ icon('key') }}<span>Password Management</span></a>
+        <a href="/profile#mfa" class="bh-drawer-link">{{ icon('fingerprint') }}<span>MFA &amp; Passkeys</span></a>
+      </div>
+    </div>
+
+    <div class="bh-drawer-foot">
+      <form method="post" action="/logout" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-drawer-btn-neutral">{{ icon('logout') }}<span>Sign Out of This App</span></button>
+      </form>
+      <form method="post" action="/logout-all" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-drawer-btn-danger">{{ icon('shield') }}<span>Sign Out Everywhere (Global)</span></button>
+      </form>
+    </div>
+  </aside>
+  {% endif %}
+</div>
+{% endblock %}

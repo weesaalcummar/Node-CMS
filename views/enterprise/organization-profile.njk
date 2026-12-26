@@ -1,0 +1,57 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Organization Profile{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Organization Profile</h1>
+    <p class="bh-page-subtitle">Manage details for the active organization context (<strong>{{ activeTenant.name }}</strong>).</p>
+  </div>
+  <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
+    {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
+  </span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<section class="bh-panel">
+  <div class="bh-panel-header">
+    <div class="bh-panel-title-wrap">
+      <span class="bh-panel-icon bh-text-orange">{{ icon('building') }}</span>
+      <h2 class="bh-panel-title">{{ activeTenant.name }}</h2>
+    </div>
+    <span class="mono bh-chip-subtle">ID: {{ activeTenant.tenant_id }}</span>
+  </div>
+  <div class="bh-panel-body">
+    <form method="post" action="/organization-profile" class="bh-form-grid">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <input type="hidden" name="tenant_id" value="{{ activeTenant.tenant_id }}" />
+      <div class="bh-field">
+        <label class="bh-label">Organization Name</label>
+        <input type="text" name="name" class="bh-input" value="{{ activeTenant.name }}" required />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label">Stable Identifier Slug</label>
+        <input type="text" class="bh-input mono" value="{{ activeTenant.slug }}" readonly />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label">Contact Email</label>
+        <input type="email" name="contact_email" class="bh-input" value="{{ activeTenant.contact_email or '' }}" />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label">Status</label>
+        <input type="text" class="bh-input" value="{{ activeTenant.status }}" readonly />
+      </div>
+      <div class="bh-field bh-field-full">
+        <label class="bh-label">Notes</label>
+        <textarea name="notes" class="bh-textarea" rows="3" placeholder="Optional internal organization notes">{{ activeTenant.notes or '' }}</textarea>
+      </div>
+      <div class="bh-field-full bh-actions-row">
+        <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check') }}<span>Save Organization Profile</span></button>
+        <a href="/operating-mode" class="bh-btn bh-btn-secondary">Operating Mode Settings</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

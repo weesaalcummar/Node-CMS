@@ -1,0 +1,306 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Software Update Center{% endblock %}
+{% block content %}
+<div x-data="updateCenter()">
+
+  <!-- Horizontal Tab Bar with Orange Active Underline (PDF Section 24) -->
+  <div class="bh-tabs-bar" role="tablist" aria-label="Update Center Sections">
+    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'install' }" @click="activeTab = 'install'">
+      {{ icon('upload') }}
+      <span>Overview &amp; Available Updates</span>
+    </button>
+    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
+      {{ icon('clock') }}
+      <span>Backup, History &amp; Rollback</span>
+      <span class="bh-tab-count">{{ history.length + backups.length }}</span>
+    </button>
+    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
+      {{ icon('database') }}
+      <span>Maintenance Controls</span>
+    </button>
+    <a href="/migrations" class="bh-tab-btn" style="margin-left:auto; text-decoration:none;">
+      {{ icon('archive') }}
+      <span>Migration Center →</span>
+    </a>
+  </div>
+
+  {% if notice %}
+  <div class="bh-alert bh-alert-ok" role="status">
+    {{ icon('check-circle') }}
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="bh-alert bh-alert-error" role="alert">
+    {{ icon('x-circle') }}
+    <span>{{ error }}</span>
+  </div>
+  {% endif %}
+
+  {% if isLocked %}
+  <div class="bh-alert bh-alert-warn" role="status">
+    {{ icon('warn') }}
+    <span>An update or rollback operation currently holds the exclusive lock. Progress updates automatically below.</span>
+  </div>
+  {% endif %}
+
+  {% if trustedKeys.length == 0 %}
+  <div class="bh-alert bh-alert-warn" role="alert">
+    {{ icon('shield') }}
+    <span>No trusted Ed25519 public key is configured on this installation. Signed update verification will reject packages until <span class="mono">BH_UPDATE_PUBLIC_KEY_FILE</span> or <span class="mono">BH_UPDATE_PUBLIC_KEY</span> is configured.</span>
+  </div>
+  {% endif %}
+
+  <!-- Current Platform Status Card (Always Visible) -->
+  <section class="bh-panel" style="margin-bottom:20px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
+        <h2 class="bh-panel-title">Current Platform Status</h2>
+      </div>
+      <div class="bh-actions-row">
+        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Platform Up to Date</span>
+        <form method="post" action="/updates/backups/create">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
+            {{ icon('archive') }}
+            <span>Create Backup</span>
+          </button>
+        </form>
+      </div>
+    </div>
+    <div class="bh-panel-body">
+      <div class="bh-status-row">
+        <div class="bh-status-badge-lg">{{ icon('shield-check') }}</div>
+        <div class="bh-status-meta">
+          <div class="bh-status-heading">
+            <strong>BasketHunt CMS Core v{{ cmsVersion }}</strong>
+            <span class="bh-chip-subtle">Channel: <strong>STABLE</strong></span>
+            {% if activePointer and activePointer.previousVersion %}
+            <span class="bh-chip-subtle">Previous: <strong class="mono">v{{ activePointer.previousVersion }}</strong></span>
+            {% endif %}
+          </div>
+          <p class="bh-page-subtitle" style="margin-top:3px;">
+            {% if trustedKeys.length > 0 %}
+            Ed25519 signing trust active (<span class="mono">{{ trustedKeys[0].keyId }}</span> · {{ trustedKeys[0].source }})
+            {% else %}
+            Configure a production Ed25519 public key to enable signed package verification.
+            {% endif %}
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 1: Upload & Stage Signed Updates -->
+  <div x-show="activeTab === 'install'">
+    <div class="bh-protection-banner">
+      {{ icon('shield-check') }}
+      <div>
+        <strong>Enterprise Non-Destructive Protection:</strong> Signed ZIP updates selectively activate versioned core releases after creating a checksum-verified backup. Configuration (<span class="mono">private/config/</span>), backups, logs, and existing data remain protected across every update and rollback.
+      </div>
+    </div>
+
+    <section class="bh-panel">
+      <div class="bh-panel-header">
+        <h2 class="bh-panel-title">Upload Signed Update Package</h2>
+        <span class="bh-panel-meta">Signed ZIP only · Max {{ maxUploadLabel }}</span>
+      </div>
+      <div class="bh-panel-body">
+        <form hx-post="/updates/upload"
+              hx-encoding="multipart/form-data"
+              hx-target="#update-stage-area"
+              hx-swap="innerHTML"
+              hx-indicator="#upload-indicator"
+              @submit="uploading = true"
+              @htmx:after-request="uploading = false">
+          <div class="bh-dropzone"
+               :class="{ dragover: dragover }"
+               @dragover.prevent="dragover = true"
+               @dragleave.prevent="dragover = false"
+               @drop.prevent="onDrop($event)"
+               @click="$refs.zipInput.click()">
+            {{ icon('cloud-upload') }}
+            <div style="font-weight:600; color:var(--text-primary); margin-bottom:4px;">
+              <span x-show="!selectedFile">Drop a signed BasketHunt CMS update .zip here, or click to browse</span>
+              <span x-show="selectedFile" x-cloak class="mono" x-text="selectedFile"></span>
+            </div>
+            <div class="bh-hint">Manifest signature (Ed25519), SHA-256 file checksums, archive safety, and compatibility are verified before activation.</div>
+            <input x-ref="zipInput" type="file" name="package" accept=".zip,application/zip" class="sr-only" @change="onFileChange($event)" />
+          </div>
+
+          <div class="bh-actions-row" style="justify-content:space-between; margin-top:16px;">
+            <span id="upload-indicator" class="htmx-indicator bh-hint">Verifying archive structure, signature, and checksums...</span>
+            <button type="submit" class="bh-btn bh-btn-primary" :disabled="!selectedFile || uploading" style="margin-left:auto;">
+              {{ icon('shield') }}
+              <span>Verify &amp; Stage Package</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <div id="update-stage-area" style="margin-top:20px;">
+      {% if stagedPackages and stagedPackages.length > 0 %}
+        {% for pkg in stagedPackages %}
+          {% include "updates/partials/staged-package.njk" %}
+        {% endfor %}
+      {% endif %}
+      {% if latestJob and latestJob.status == 'running' %}
+        {% set job = latestJob %}
+        {% set logs = latestLogs %}
+        {% include "updates/partials/job-progress.njk" %}
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- TAB 2: Update History & Verified Backups -->
+  <div x-show="activeTab === 'history'" x-cloak>
+    <div class="bh-grid-2">
+      <section class="bh-panel">
+        <div class="bh-panel-header">
+          <h2 class="bh-panel-title">Update History</h2>
+          <span class="bh-panel-meta tabular">{{ history.length }} record(s)</span>
+        </div>
+        {% if history and history.length > 0 %}
+        <div class="bh-table-wrap">
+          <table class="bh-table">
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th>Versions</th>
+                <th>Status</th>
+                <th class="num">Completed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in history %}
+              <tr>
+                <td>
+                  <div style="font-weight:600; text-transform:capitalize;">{{ row.action }}</div>
+                  <div class="bh-hint">{{ row.summary }}</div>
+                </td>
+                <td class="mono" style="white-space:nowrap;">v{{ row.from_version }} → v{{ row.to_version }}</td>
+                <td>
+                  {% if row.status == 'completed' %}
+                  <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Completed</span>
+                  {% else %}
+                  <span class="bh-pill bh-pill-err">{{ icon('x-circle') }} Failed</span>
+                  {% endif %}
+                </td>
+                <td class="num mono" style="color:var(--text-muted); white-space:nowrap;">{{ row.completed_at | datefmt(timezone) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="bh-empty">No updates or rollbacks have been executed yet.</div>
+        {% endif %}
+      </section>
+
+      <section class="bh-panel">
+        <div class="bh-panel-header">
+          <h2 class="bh-panel-title">Verified Snapshots &amp; Rollback</h2>
+          <span class="bh-panel-meta tabular">{{ backups.length }} archive(s)</span>
+        </div>
+        {% if backups and backups.length > 0 %}
+        <div class="bh-table-wrap">
+          <table class="bh-table">
+            <thead>
+              <tr>
+                <th>Backup</th>
+                <th>Version</th>
+                <th class="num">Size</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for b in backups %}
+              <tr>
+                <td>
+                  <div class="mono" style="font-weight:600;">{{ b.backup_id | shortid(20) }}</div>
+                  <div class="bh-hint">{{ b.trigger_type }} · {{ b.created_at | datefmt(timezone) }}</div>
+                </td>
+                <td class="mono">v{{ b.version }}</td>
+                <td class="num">{{ b.sizeFormatted }}</td>
+                <td class="num">
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                          @click="openRollback('{{ b.backup_id }}', '{{ b.version }}')">
+                    {{ icon('rollback') }}
+                    <span>Rollback</span>
+                  </button>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="bh-empty">No backups created yet. Click "Create Backup" above to take an instant checksum-verified snapshot.</div>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+
+  <!-- TAB 3: Maintenance & Recovery Logs -->
+  <div x-show="activeTab === 'recovery'" x-cloak>
+    <section class="bh-panel">
+      <div class="bh-panel-header">
+        <div class="bh-panel-title-wrap">
+          <span class="bh-panel-icon bh-text-orange">{{ icon('terminal') }}</span>
+          <h2 class="bh-panel-title">Latest Update Job Log</h2>
+        </div>
+        {% if latestJob %}
+        <span class="bh-panel-meta mono">{{ latestJob.job_id }} · {{ latestJob.status }}</span>
+        {% endif %}
+      </div>
+      <div class="bh-panel-body">
+        {% if latestJob and latestLogs and latestLogs.length > 0 %}
+        <div class="bh-log-box">
+          {% for entry in latestLogs %}
+          <div class="bh-log-line">
+            <span class="bh-log-ts">{{ entry.created_at | datefmt(timezone) }}</span>
+            <span class="bh-log-{{ entry.level }}">[{{ entry.level }}]</span>
+            <span style="color:var(--text-muted);">{{ entry.stage }}</span>
+            <span>{{ entry.message }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="bh-empty">No update jobs have been executed yet. Diagnostic logs will appear here automatically during upgrades and rollbacks.</div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <!-- Rollback Confirmation Modal (Reauthentication Required) -->
+  <div class="bh-modal-overlay" x-show="rollbackModalOpen" x-cloak @keydown.escape.window="closeRollback()">
+    <div class="bh-modal" role="dialog" aria-modal="true" aria-labelledby="rollback-title">
+      <h2 id="rollback-title" class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Confirm System Rollback</h2>
+      <p style="color:var(--text-secondary); margin:0 0 16px; font-size:13px;">
+        This will restore BasketHunt CMS database state, configuration, and active release pointer back to version
+        <strong class="mono" x-text="'v' + rollbackVersion"></strong>
+        using backup <span class="mono" x-text="rollbackBackupId"></span>.
+      </p>
+      <form method="post" action="/updates/rollback" style="display:flex; flex-direction:column; gap:14px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="backup_id" :value="rollbackBackupId" />
+        <div class="bh-field">
+          <label class="bh-label" for="rollback_pwd">Re-enter Super Admin Password</label>
+          <input class="bh-input" id="rollback_pwd" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="closeRollback()">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-danger">
+            {{ icon('rollback') }}
+            <span>Execute Rollback</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

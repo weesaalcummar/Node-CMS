@@ -1,0 +1,269 @@
+{% extends "layouts/installer.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block content %}
+<div class="bh-inst-card"
+     x-data="installerWizard({{ 'true' if hasFailures else 'false' }}, {{ 'true' if allowSqlitePreview else 'false' }})"
+     data-suggested-url="{{ suggestedUrl }}">
+
+  <!-- Clean 4-step progress indicator -->
+  <nav class="bh-inst-stepper" aria-label="Installation progress">
+    <div class="bh-inst-step" :class="{ active: step === 1, done: step > 1 }">
+      <span class="bh-inst-step-num" x-text="step > 1 ? '✓' : '1'">1</span>
+      <span class="bh-inst-step-label">Requirements</span>
+    </div>
+    <div class="bh-inst-step-line" :class="{ done: step > 1 }"></div>
+    <div class="bh-inst-step" :class="{ active: step === 2, done: step > 2 }">
+      <span class="bh-inst-step-num" x-text="step > 2 ? '✓' : '2'">2</span>
+      <span class="bh-inst-step-label">Database</span>
+    </div>
+    <div class="bh-inst-step-line" :class="{ done: step > 2 }"></div>
+    <div class="bh-inst-step" :class="{ active: step === 3, done: step > 3 }">
+      <span class="bh-inst-step-num" x-text="step > 3 ? '✓' : '3'">3</span>
+      <span class="bh-inst-step-label">Site &amp; Admin</span>
+    </div>
+    <div class="bh-inst-step-line" :class="{ done: step > 3 }"></div>
+    <div class="bh-inst-step" :class="{ active: step === 4 }">
+      <span class="bh-inst-step-num" x-text="step === 4 ? '✓' : '4'">4</span>
+      <span class="bh-inst-step-label">Complete</span>
+    </div>
+  </nav>
+
+  <div class="bh-inst-body">
+    <!-- STEP 1: Welcome & System Requirements -->
+    <section x-show="step === 1">
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">System Requirements</h1>
+          <p class="bh-inst-subtitle">Confirm your environment is ready before configuring the database.</p>
+        </div>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                hx-get="/install/checks"
+                hx-target="#req-checks-container"
+                hx-swap="innerHTML">
+          {{ icon('refresh') }}
+          <span>Re-check</span>
+        </button>
+      </div>
+
+      <div id="req-checks-container">
+        {% include "installer/partials/req-checks.njk" %}
+      </div>
+
+      <div class="bh-inst-footer-row" style="justify-content:flex-end;">
+        <button type="button" class="bh-btn bh-btn-primary" :disabled="hasFailures" @click="goStep(2)">
+          <span>Continue</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 2: Database Configuration (MariaDB / MySQL; optional local preview when enabled by env) -->
+    <section x-show="step === 2" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Database Configuration</h1>
+          {% if allowSqlitePreview %}
+          <p class="bh-inst-subtitle">Choose the built-in preview database for instant local testing, or enter your MariaDB / MySQL server details.</p>
+          {% else %}
+          <p class="bh-inst-subtitle">Enter your MariaDB or MySQL connection details. Existing tables will never be overwritten automatically.</p>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if allowSqlitePreview %}
+      <div class="bh-db-mode-grid" role="radiogroup" aria-label="Database mode">
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: dbDriver === 'sqlite' }"
+                :aria-checked="dbDriver === 'sqlite'"
+                role="radio"
+                @click="dbDriver = 'sqlite'">
+          <span class="bh-db-mode-title">Local Preview Database</span>
+          <span class="bh-db-mode-desc">Zero-config embedded storage for testing the installer, dashboard, and Update Center right here.</span>
+        </button>
+        <button type="button"
+                class="bh-db-mode-card"
+                :class="{ active: dbDriver === 'mariadb' }"
+                :aria-checked="dbDriver === 'mariadb'"
+                role="radio"
+                @click="dbDriver = 'mariadb'">
+          <span class="bh-db-mode-title">MariaDB / MySQL</span>
+          <span class="bh-db-mode-desc">Connect to an external or hosted MariaDB 10.6+ / MySQL 8.0+ server.</span>
+        </button>
+      </div>
+      {% endif %}
+
+      <div x-show="dbDriver === 'mariadb'">
+        <div class="bh-form-grid">
+          <div class="bh-field">
+            <label class="bh-label" for="db_host">Database Host</label>
+            <input class="bh-input" id="db_host" type="text" x-model="dbHost" placeholder="127.0.0.1" autocomplete="off" />
+          </div>
+
+          <div class="bh-field">
+            <label class="bh-label" for="db_port">Database Port</label>
+            <input class="bh-input tabular" id="db_port" type="number" x-model="dbPort" min="1" max="65535" />
+          </div>
+
+          <div class="bh-field">
+            <label class="bh-label" for="db_name">Database Name</label>
+            <input class="bh-input" id="db_name" type="text" x-model="dbName" placeholder="baskethunt_cms" autocomplete="off" />
+          </div>
+
+          <div class="bh-field">
+            <label class="bh-label" for="db_prefix">Table Prefix</label>
+            <input class="bh-input mono" id="db_prefix" type="text" x-model="dbPrefix" maxlength="16" placeholder="bh_" autocomplete="off" />
+          </div>
+
+          <div class="bh-field">
+            <label class="bh-label" for="db_user">Database Username</label>
+            <input class="bh-input" id="db_user" type="text" x-model="dbUser" placeholder="baskethunt_user" autocomplete="off" />
+          </div>
+
+          <div class="bh-field">
+            <label class="bh-label" for="db_password">Database Password</label>
+            <input class="bh-input" id="db_password" type="password" x-model="dbPassword" autocomplete="new-password" />
+          </div>
+        </div>
+
+        <details class="bh-inst-advanced">
+          <summary>Advanced connection options</summary>
+          <div style="padding-top:12px;">
+            <label class="bh-checkbox-row">
+              <input type="checkbox" id="db_tls" x-model="dbTls" />
+              <span>Require TLS/SSL encryption for database connections</span>
+            </label>
+          </div>
+        </details>
+      </div>
+
+      {% if allowSqlitePreview %}
+      <div x-show="dbDriver === 'sqlite'" class="bh-db-preview-note">
+        <div class="bh-form-grid">
+          <div class="bh-field">
+            <label class="bh-label" for="db_prefix_sqlite">Table Prefix</label>
+            <input class="bh-input mono" id="db_prefix_sqlite" type="text" x-model="dbPrefix" maxlength="16" placeholder="bh_" autocomplete="off" />
+            <span class="bh-hint">Stored locally in <span class="mono">private/storage/</span> for this preview environment.</span>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <div id="db-test-result" style="margin-top:16px;"></div>
+
+      <div class="bh-inst-footer-row">
+        <div class="bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(1)">Back</button>
+          <button type="button" class="bh-btn bh-btn-secondary"
+                  hx-post="/install/test-db"
+                  hx-target="#db-test-result"
+                  hx-swap="innerHTML"
+                  hx-indicator="#db-test-spinner"
+                  hx-vals='js:{ _csrf: "{{ csrfToken }}", driver: window.__bhInstallerDriver || "mariadb", host: document.getElementById("db_host")?.value, port: document.getElementById("db_port")?.value, database: document.getElementById("db_name")?.value, user: document.getElementById("db_user")?.value, password: document.getElementById("db_password")?.value, prefix: (window.__bhInstallerDriver === "sqlite" ? document.getElementById("db_prefix_sqlite")?.value : document.getElementById("db_prefix")?.value) || "bh_", tls: document.getElementById("db_tls")?.checked ? "true" : "" }'>
+            {{ icon('database') }}
+            <span>Test Connection</span>
+          </button>
+          <span id="db-test-spinner" class="htmx-indicator bh-hint">Testing...</span>
+        </div>
+        <button type="button" class="bh-btn bh-btn-primary" @click="goStep(3)">Continue</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: Website & Super Admin Configuration -->
+    <section x-show="step === 3" x-cloak>
+      <div class="bh-inst-head-row">
+        <div>
+          <h1 class="bh-inst-title">Website &amp; Super Admin</h1>
+          <p class="bh-inst-subtitle">Set your website details and create the primary administrator account.</p>
+        </div>
+      </div>
+
+      <div x-show="installError" class="bh-alert bh-alert-error" role="alert">
+        {{ icon('x-circle') }}
+        <div>
+          <strong>Unable to complete installation</strong><br />
+          <span x-text="installError"></span>
+        </div>
+      </div>
+
+      <div x-show="!installing">
+        <div class="bh-inst-section-label">Website details</div>
+        <div class="bh-form-grid" style="margin-bottom:20px;">
+          <div class="bh-field">
+            <label class="bh-label" for="site_name">Website Name</label>
+            <input class="bh-input" id="site_name" type="text" x-model="siteName" required />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="site_url">Website URL</label>
+            <input class="bh-input" id="site_url" type="url" x-model="siteUrl" placeholder="https://cms.example.com" required />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="timezone">Default Timezone</label>
+            <select class="bh-select" id="timezone" x-model="timezone">
+              {% for tz in timezones %}
+              <option value="{{ tz }}">{{ tz }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="language">Default Language</label>
+            <select class="bh-select" id="language" x-model="language">
+              {% for lang in languages %}
+              <option value="{{ lang.code }}">{{ lang.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="bh-inst-section-label">Super Admin account</div>
+        <div class="bh-form-grid">
+          <div class="bh-field">
+            <label class="bh-label" for="admin_name">Full Name</label>
+            <input class="bh-input" id="admin_name" type="text" x-model="adminName" placeholder="Jane Doe" required />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="admin_email">Email Address</label>
+            <input class="bh-input" id="admin_email" type="email" x-model="adminEmail" placeholder="admin@example.com" required />
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="admin_password">Password</label>
+            <input class="bh-input" id="admin_password" type="password" x-model="adminPassword" autocomplete="new-password" required />
+            <span class="bh-hint">10+ characters with uppercase, lowercase, and a digit.</span>
+          </div>
+          <div class="bh-field">
+            <label class="bh-label" for="admin_password_confirm">Confirm Password</label>
+            <input class="bh-input" id="admin_password_confirm" type="password" x-model="adminPasswordConfirm" autocomplete="new-password" required />
+          </div>
+        </div>
+      </div>
+
+      <div x-show="installing" class="bh-inst-installing" role="status">
+        <div class="bh-progress-track">
+          <div class="bh-progress-bar" style="width: 72%;"></div>
+        </div>
+        <p class="bh-inst-installing-text">Creating database schema, configuring your account, and locking the installer...</p>
+      </div>
+
+      <div class="bh-inst-footer-row" x-show="!installing">
+        <button type="button" class="bh-btn bh-btn-secondary" @click="goStep(2)">Back</button>
+        <button type="button" class="bh-btn bh-btn-primary" @click="submitInstall()">
+          <span>Install Now</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 4: Installation Complete -->
+    <section x-show="step === 4" x-cloak class="bh-inst-complete">
+      <div class="bh-inst-success-icon" aria-hidden="true">
+        {{ icon('check-circle') }}
+      </div>
+      <h1 class="bh-inst-title" style="margin-bottom:8px;">Installation Complete</h1>
+      <p class="bh-inst-subtitle" style="max-width:440px; margin:0 auto 24px;">
+        BasketHunt Enterprise CMS is ready to use. The installation wizard has been disabled automatically for security.
+      </p>
+      <a href="/login" class="bh-btn bh-btn-primary" style="min-width:160px;">
+        <span>Go to Login</span>
+      </a>
+    </section>
+  </div>
+</div>
+{% endblock %}

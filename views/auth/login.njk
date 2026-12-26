@@ -1,0 +1,41 @@
+{% extends "layouts/auth.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block card %}
+<div class="bh-auth-card">
+  <h1 class="bh-page-title" style="font-size:20px;">Sign in to {{ siteName }}</h1>
+  <p class="bh-page-subtitle" style="margin-bottom:20px;">Enter your Super Admin credentials to continue.</p>
+
+  {% if notice %}
+  <div class="bh-alert bh-alert-ok" role="status">
+    {{ icon('check-circle') }}
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="bh-alert bh-alert-error" role="alert">
+    {{ icon('x-circle') }}
+    <span>{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <form method="post" action="/login" style="display:flex; flex-direction:column; gap:14px;">
+    <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+
+    <div class="bh-field">
+      <label class="bh-label" for="email">Email address</label>
+      <input class="bh-input" type="email" id="email" name="email" value="{{ email or '' }}" required autocomplete="username" />
+    </div>
+
+    <div class="bh-field">
+      <label class="bh-label" for="password">Password</label>
+      <input class="bh-input" type="password" id="password" name="password" required autocomplete="current-password" />
+    </div>
+
+    <button type="submit" class="bh-btn bh-btn-primary" style="width:100%; margin-top:4px;">
+      {{ icon('shield') }}
+      <span>Sign In</span>
+    </button>
+  </form>
+</div>
+{% endblock %}

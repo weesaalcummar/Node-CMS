@@ -1,0 +1,52 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Theme Center{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Theme Center</h1>
+    <p class="bh-page-subtitle">Permanent built-in central theme library managed exclusively by BasketHunt Super Admin.</p>
+  </div>
+  <span class="bh-pill bh-pill-blue">Permanent Built-In Capability</span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="bh-dashboard-split">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Published Approved Themes</h2><span class="bh-panel-meta tabular">{{ themes.length }} theme(s)</span></div>
+    <div class="bh-panel-body bh-grid-2">
+      {% for t in themes %}
+      <div class="bh-module-card">
+        <div class="bh-module-head">
+          <div>
+            <strong>{{ t.name }}</strong>
+            <div class="bh-hint mono">{{ t.slug }} · v{{ t.version }}</div>
+          </div>
+          <span class="bh-pill {% if t.is_default %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Default' if t.is_default else t.status }}</span>
+        </div>
+        <p class="bh-hint" style="margin:6px 0 0;">{{ t.description or 'Approved BasketHunt enterprise theme shell.' }}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Publish New Theme</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/themes/create" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full"><label class="bh-label">Theme Name</label><input name="name" class="bh-input" placeholder="BasketHunt Slate" required /></div>
+        <div class="bh-field"><label class="bh-label">Slug</label><input name="slug" class="bh-input mono" placeholder="baskethunt-slate" /></div>
+        <div class="bh-field"><label class="bh-label">Version</label><input name="version" class="bh-input mono" value="1.0.0" /></div>
+        <div class="bh-field"><label class="bh-label">Default Primary Color</label><input name="primary_color" type="color" class="bh-input" value="#FF6B00" style="height:40px; padding:4px;" /></div>
+        <div class="bh-field"><label class="bh-label">Default Accent Color</label><input name="accent_color" type="color" class="bh-input" value="#111318" style="height:40px; padding:4px;" /></div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Description</label><textarea name="description" class="bh-textarea" rows="2"></textarea></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary">{{ icon('plus') }}<span>Publish Theme</span></button></div>
+      </form>
+      <p class="bh-hint" style="margin-top:12px;">Tenants cannot upload, replace, or alter the central theme library. They can only select approved themes and customize permitted colors and logo.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

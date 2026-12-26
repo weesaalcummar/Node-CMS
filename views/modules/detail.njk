@@ -1,0 +1,386 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% from "components/upload-dropzone.njk" import uploadDropzone %}
+{% block topbarTitle %}Module {{ spec.moduleNumber }} · {{ spec.name }}{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <div class="bh-hint" style="margin-bottom:4px;"><a href="/modules" class="bh-link-orange">← Module Center</a> · Module {{ spec.moduleNumber }} · Contract v{{ spec.contractVersion }}</div>
+    <h1 class="bh-page-title">{{ spec.name }}</h1>
+    <p class="bh-page-subtitle">{{ spec.description }}</p>
+  </div>
+  <div class="bh-actions-row">
+    <span class="bh-pill bh-pill-blue">{{ healthMeta.label }}</span>
+    <span class="bh-pill bh-pill-slate">{{ icon('lock') }} {{ 'Removal Ready' if mod.removal_unlocked else 'Removal Locked' }}</span>
+  </div>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+{# Top Lifecycle & Central Connection Split #}
+<div class="bh-dashboard-split" style="margin-bottom:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Central Provider Governance (Super Admin Only)</h2>
+      <span class="bh-pill {% if centralMeta.tone == 'green' %}bh-pill-ok{% elif centralMeta.tone == 'amber' %}bh-pill-amber{% else %}bh-pill-slate{% endif %}">{{ centralMeta.label }}</span>
+    </div>
+    <div class="bh-panel-body">
+      {% if not spec.supportsCentralInSingleTenant and operatingMode != 'multi_tenant' %}
+      <div class="bh-lock-box" style="margin-bottom:14px;">
+        {{ icon('lock') }}
+        <div>
+          <strong>Single-Tenant Restriction:</strong> Central Tenant Management connection is unavailable in Single-Tenant Mode.
+          <a href="/operating-mode" class="bh-link-orange">Transition to Multi-Tenant Mode →</a>
+        </div>
+      </div>
+      {% else %}
+      <form method="post" action="/modules/{{ spec.moduleKey }}/lifecycle" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Central Provider Candidate</label>
+          <input type="text" name="central_provider" class="bh-input" value="{{ mod.central_provider or spec.defaultCentralCandidate }}" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Central Endpoint URL</label>
+          <input type="url" name="central_endpoint" class="bh-input" placeholder="https://central.baskethunt.com/..." />
+        </div>
+        <div class="bh-field-full bh-actions-row">
+          <button type="submit" name="action" value="configure_central" class="bh-btn bh-btn-secondary">Stage Central Config</button>
+          <button type="submit" name="action" value="activate_central" class="bh-btn bh-btn-primary">Verify &amp; Migrate</button>
+          <button type="submit" name="action" value="test" class="bh-btn bh-btn-soft">Run Contract Test</button>
+        </div>
+      </form>
+      {% endif %}
+      <div class="bh-hint" style="margin-top:12px;">
+        <strong>Failure behavior:</strong> {{ spec.failureBehavior }}
+        {% if mod.last_test_at %}<br /><strong>Last test:</strong> {{ mod.last_test_at | datefmt(timezone) }} — {{ mod.last_test_result }}{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Local Removal Gate</h2></div>
+    <div class="bh-panel-body">
+      <ul style="margin:0 0 14px; padding-left:18px; color:var(--text-secondary); font-size:12.5px; line-height:1.7;">
+        {% for b in blockers %}<li>{{ b }}</li>{% endfor %}
+      </ul>
+      <form method="post" action="/modules/{{ spec.moduleKey }}/lifecycle" class="bh-actions-row">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local Implementation</span></button>
+        <button type="submit" name="action" value="reinstall" class="bh-btn bh-btn-soft bh-btn-sm">Keep / Reinstall Local</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+{# Module-Specific Working Local Console #}
+{% if spec.moduleKey == 'identity' %}
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Local Directory Users &amp; Active Sessions</h2></div>
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th class="num">Last Sign-In</th></tr></thead>
+      <tbody>
+        {% for u in extra.users %}
+        <tr>
+          <td style="font-weight:600;">{{ u.full_name }}</td>
+          <td class="mono">{{ u.email }}</td>
+          <td><span class="bh-chip-subtle">{{ u.role }}</span></td>
+          <td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td>
+          <td class="num mono">{{ u.last_login_at | datefmt(timezone) if u.last_login_at else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif spec.moduleKey == 'tenants' %}
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Local Tenant Records (Stable IDs)</h2><a href="/tenants" class="bh-btn bh-btn-secondary bh-btn-sm">Open Full Directory →</a></div>
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead><tr><th>Tenant ID</th><th>Name</th><th>Slug</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for t in extra.tenants %}
+        <tr><td class="mono">{{ t.tenant_id }}</td><td style="font-weight:600;">{{ t.name }}</td><td class="mono">{{ t.slug }}</td><td><span class="bh-pill bh-pill-ok">{{ t.status }}</span></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif spec.moduleKey == 'storage' %}
+<section class="bh-panel" style="margin-bottom:16px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Upload File to Tenant-Isolated Local Storage ({{ activeTenant.name }})</h2></div>
+  <div class="bh-panel-body">
+    <form method="post" action="/modules/storage/upload?_csrf={{ csrfToken }}" enctype="multipart/form-data">
+      {{ uploadDropzone(name='file', accept='*', prompt='Drop any permitted document, image, video, or archive here — or click to browse', hint='Files are SHA-256 checksummed and strictly partitioned to the active tenant boundary (max 25 MB).', submitLabel='Upload & Compute SHA-256', compact=false) }}
+    </form>
+  </div>
+</section>
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Stored Objects (Scoped to {{ activeTenant.name }})</h2></div>
+  {% if extra.files and extra.files.length %}
+  <div class="bh-table-wrap">
+    <table class="bh-table">
+      <thead><tr><th>File</th><th>MIME / Category</th><th>Size</th><th>Checksum (SHA-256)</th><th>Visibility</th><th class="num">Download</th></tr></thead>
+      <tbody>
+        {% for f in extra.files %}
+        <tr>
+          <td style="font-weight:600;">{{ f.original_name }}</td>
+          <td class="mono">{{ f.mime_type }}</td>
+          <td class="tabular">{{ f.sizeFormatted }}</td>
+          <td class="mono">{{ f.checksum_sha256 | shortid(16) }}…</td>
+          <td><span class="bh-pill bh-pill-slate">{{ f.visibility }}</span></td>
+          <td class="num"><a href="/modules/storage/files/{{ f.file_id }}" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('download') }}<span>Download</span></a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="bh-empty">No files uploaded for this tenant yet.</div>{% endif %}
+</section>
+
+{% elif spec.moduleKey == 'search' %}
+<div class="bh-dashboard-split">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Search Indexed Records ({{ activeTenant.name }})</h2></div>
+    <div class="bh-panel-body">
+      <form method="get" action="/modules/search" class="bh-actions-row" style="margin-bottom:14px;">
+        <input type="search" name="q" class="bh-input" style="flex:1;" value="{{ extra.searchQuery }}" placeholder="Query tenant-scoped search index..." />
+        <button type="submit" class="bh-btn bh-btn-primary">{{ icon('search') }}<span>Search</span></button>
+      </form>
+      {% if extra.entries and extra.entries.length %}
+      <div class="bh-kv-list">
+        {% for e in extra.entries %}
+        <div class="bh-kv-row bh-kv-row-block">
+          <div style="display:flex; justify-content:space-between; gap:8px;">
+            <strong>{{ e.title }}</strong>
+            <span class="bh-chip-subtle">{{ e.resource_type }} · {{ e.visibility }}</span>
+          </div>
+          <div class="bh-hint" style="margin-top:4px;">{{ e.body_text }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<div class="bh-empty">No matching search entries found in this tenant.</div>{% endif %}
+    </div>
+  </section>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Index New Record</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/modules/search/index" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full"><label class="bh-label">Title</label><input name="title" class="bh-input" required /></div>
+        <div class="bh-field"><label class="bh-label">Resource Type</label><input name="resource_type" class="bh-input" value="document" /></div>
+        <div class="bh-field"><label class="bh-label">Visibility</label><select name="visibility" class="bh-select"><option value="private">Private</option><option value="public">Public</option></select></div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Content</label><textarea name="body_text" class="bh-textarea" rows="3"></textarea></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary">Index Record</button></div>
+      </form>
+    </div>
+  </section>
+</div>
+
+{% elif spec.moduleKey == 'media' %}
+<div class="bh-protection-banner">
+  {{ icon('warn') }}
+  <div><strong>Video Transcoding Policy:</strong> BasketHunt Enterprise CMS <strong>never performs local video transcoding</strong>. Uploaded videos are served as originals until a Central Media Processor is connected and produces verified <strong>360p, 480p, and 720p</strong> outputs.</div>
+</div>
+<section class="bh-panel" style="margin-bottom:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Register Media Asset Policy</h2></div>
+  <div class="bh-panel-body">
+    <form method="post" action="/modules/media/register" class="bh-actions-row">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <select name="media_type" class="bh-select" style="width:160px;"><option value="image">Image (WebP ready)</option><option value="video">Video (Original only)</option></select>
+      <input name="original_ref" class="bh-input" style="max-width:300px;" placeholder="Asset reference or filename" required />
+      <button type="submit" class="bh-btn bh-btn-primary">Register Asset</button>
+    </form>
+  </div>
+</section>
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Tracked Media Assets</h2></div>
+  {% if extra.assets and extra.assets.length %}
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Media ID</th><th>Type</th><th>Original Ref</th><th>Processing Policy</th><th>Mode</th></tr></thead><tbody>
+    {% for a in extra.assets %}
+    <tr><td class="mono">{{ a.media_id }}</td><td><span class="bh-chip-subtle">{{ a.media_type }}</span></td><td class="mono">{{ a.original_ref }}</td><td>{{ a.processing_status }}</td><td>{{ a.processor_mode }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="bh-empty">No media assets registered yet.</div>{% endif %}
+</section>
+
+{% elif spec.moduleKey == 'quota' %}
+<div class="bh-grid-2">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Feature Entitlements ({{ activeTenant.name }})</h2></div>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Feature</th><th>Status</th><th class="num">Toggle</th></tr></thead><tbody>
+      {% for e in extra.entitlements %}
+      <tr>
+        <td class="mono">{{ e.feature_key }}</td>
+        <td><span class="bh-pill {% if e.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Entitled' if e.enabled else 'Disabled' }}</span></td>
+        <td class="num">
+          <form method="post" action="/modules/quota/entitlement" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="feature_key" value="{{ e.feature_key }}" />
+            <input type="hidden" name="enabled" value="{{ '0' if e.enabled else '1' }}" />
+            <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if e.enabled else 'Enable' }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+  </section>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Quotas &amp; Idempotent Metering ({{ extra.period }})</h2></div>
+    <div class="bh-panel-body">
+      <div class="bh-kv-list" style="margin-bottom:16px;">
+        {% for q in extra.quotas %}
+        <div class="bh-kv-row">
+          <span class="mono">{{ q.resource_key }}</span>
+          <span><strong>{{ extra.usageTotals[q.resource_key] or 0 }}</strong> used · <span class="bh-chip-subtle">{{ q.policy_mode }}</span></span>
+        </div>
+        {% endfor %}
+      </div>
+      <form method="post" action="/modules/quota/meter" class="bh-actions-row">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <select name="resource_key" class="bh-select" style="width:160px;"><option value="api_requests">api_requests</option><option value="storage_bytes">storage_bytes</option><option value="search_queries">search_queries</option></select>
+        <input type="number" name="amount" class="bh-input" style="width:100px;" value="1" min="1" />
+        <input type="text" name="idempotency_key" class="bh-input mono" style="flex:1;" placeholder="Optional idempotency key" />
+        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Record</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+{% elif spec.moduleKey == 'analytics' %}
+<div class="bh-protection-banner">
+  {{ icon('bar-chart') }}
+  <div><strong>Separate from Audit Logs:</strong> Analytics tracks usage trends and product events (never passwords or secrets). Authoritative accountability records live exclusively in <a href="/audit" class="bh-link-orange">Audit &amp; Activity →</a>.</div>
+</div>
+<section class="bh-panel" style="margin-bottom:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Emit Standard Analytics Event</h2></div>
+  <div class="bh-panel-body">
+    <form method="post" action="/modules/analytics/event" class="bh-actions-row">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <select name="event_name" class="bh-select" style="width:220px;">
+        <option value="product_viewed">product_viewed</option>
+        <option value="purchase_completed">purchase_completed</option>
+        <option value="feature_used">feature_used</option>
+        <option value="api_operation_completed">api_operation_completed</option>
+      </select>
+      <input name="note" class="bh-input" style="flex:1;" placeholder="Optional non-sensitive context" />
+      <button type="submit" class="bh-btn bh-btn-primary">Emit Event</button>
+    </form>
+  </div>
+</section>
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Recent Analytics Events ({{ activeTenant.name }})</h2></div>
+  {% if extra.analyticsEvents and extra.analyticsEvents.length %}
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Actor Ref</th><th>Payload</th><th class="num">Timestamp</th></tr></thead><tbody>
+    {% for e in extra.analyticsEvents %}
+    <tr><td><span class="bh-event-tag">{{ e.event_name }}</span></td><td>{{ e.actor_ref or '—' }}</td><td class="mono">{{ e.payload_json }}</td><td class="num mono">{{ e.created_at | datefmt(timezone) }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="bh-empty">No analytics events recorded for this tenant yet.</div>{% endif %}
+</section>
+
+{% elif spec.moduleKey == 'communication' %}
+<div class="bh-grid-2" style="margin-bottom:20px;">
+  {% for ch in extra.channels %}
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">{{ ch.name }} Channel</h2>
+      <span class="bh-pill {% if ch.status == 'verified' %}bh-pill-ok{% elif ch.status == 'testing' %}bh-pill-amber{% else %}bh-pill-blue{% endif %}">{{ ch.status }}</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/modules/communication/channel/{{ ch.channel_key }}" class="bh-actions-row">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input name="central_provider" class="bh-input" style="flex:1;" value="{{ ch.central_provider or '' }}" placeholder="Central {{ ch.name }} provider candidate" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Stage</button>
+      </form>
+      <div class="bh-hint" style="margin-top:8px;">Active: <strong>{{ ch.active_provider }}</strong> {% if ch.last_test_result %}· {{ ch.last_test_result }}{% endif %}</div>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+<section class="bh-panel">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Queue Test Communication</h2></div>
+  <div class="bh-panel-body">
+    <form method="post" action="/modules/communication/send" class="bh-actions-row" style="margin-bottom:14px;">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <select name="channel_key" class="bh-select" style="width:140px;"><option value="email">Email</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option><option value="voice">Voice</option></select>
+      <input name="recipient" class="bh-input" style="max-width:260px;" placeholder="recipient@example.com" required />
+      <input name="subject" class="bh-input" style="flex:1;" placeholder="Subject / template key" />
+      <button type="submit" class="bh-btn bh-btn-primary">Queue Message</button>
+    </form>
+    {% if extra.messages and extra.messages.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Channel</th><th>Recipient</th><th>Subject</th><th>Status</th><th class="num">Time</th></tr></thead><tbody>
+      {% for msg in extra.messages %}
+      <tr><td class="mono">{{ msg.channel_key }}</td><td>{{ msg.recipient }}</td><td>{{ msg.subject }}</td><td><span class="bh-chip-subtle">{{ msg.status }}</span></td><td class="num mono">{{ msg.created_at | datefmt(timezone) }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% endif %}
+  </div>
+</section>
+
+{% elif spec.moduleKey == 'ip-security' %}
+<div class="bh-dashboard-split">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">IPv4 / IPv6 / CIDR Policies ({{ activeTenant.name }})</h2><span class="bh-chip-subtle">Cache entries: {{ extra.cacheSize }}</span></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/modules/ip-security/rules" class="bh-form-grid" style="margin-bottom:16px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field"><label class="bh-label">CIDR / IP Address</label><input name="cidr_rule" class="bh-input mono" placeholder="e.g., 10.0.0.0/8 or 2001:db8::/32" required /></div>
+        <div class="bh-field"><label class="bh-label">Action &amp; Scope</label>
+          <div style="display:flex; gap:8px;">
+            <select name="action" class="bh-select"><option value="allow">Allow</option><option value="deny">Deny</option></select>
+            <select name="scope" class="bh-select"><option value="tenant">Tenant Default</option><option value="application">App Exception</option></select>
+          </div>
+        </div>
+        <div class="bh-field bh-field-full"><label class="bh-label">Label</label><input name="label" class="bh-input" placeholder="Office VPN or blocked subnet" /></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary">Add Rule &amp; Invalidate Cache</button></div>
+      </form>
+      {% if extra.rules and extra.rules.length %}
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Scope</th><th>Action</th><th>CIDR</th><th>Label</th><th class="num">Remove</th></tr></thead><tbody>
+        {% for r in extra.rules %}
+        <tr>
+          <td><span class="bh-chip-subtle">{{ r.scope }}</span></td>
+          <td><span class="bh-pill {% if r.action == 'allow' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.action }}</span></td>
+          <td class="mono">{{ r.cidr_rule }}</td>
+          <td>{{ r.label or '—' }}</td>
+          <td class="num"><form method="post" action="/modules/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="bh-empty">No IP restrictions configured. Default open until rules are added; evaluation errors always fail closed.</div>{% endif %}
+    </div>
+  </section>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Live Policy Evaluator</h2></div>
+    <div class="bh-panel-body">
+      <p class="bh-hint" style="margin-bottom:12px;">Your detected client IP (via trusted proxy config): <strong class="mono">{{ extra.clientIp }}</strong></p>
+      <form method="post" action="/modules/ip-security/test" class="bh-actions-row">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input name="test_ip" class="bh-input mono" value="{{ extra.clientIp }}" placeholder="Test IPv4 or IPv6" required />
+        <button type="submit" class="bh-btn bh-btn-secondary">Evaluate</button>
+      </form>
+      {% if extra.ipTestResult %}
+      <div class="bh-alert {% if extra.ipTestResult.indexOf('ALLOWED') == 0 %}bh-alert-ok{% else %}bh-alert-error{% endif %}" style="margin-top:14px; margin-bottom:0;">{{ extra.ipTestResult }}</div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endif %}
+
+{# Module Audit Events #}
+<section class="bh-panel" style="margin-top:20px;">
+  <div class="bh-panel-header"><h2 class="bh-panel-title">Module Lifecycle History</h2></div>
+  {% if moduleEvents and moduleEvents.length %}
+  <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Action</th><th>Status</th><th>Details</th><th>Actor</th><th class="num">Time</th></tr></thead><tbody>
+    {% for ev in moduleEvents %}
+    <tr><td class="mono">{{ ev.action }}</td><td><span class="bh-chip-subtle">{{ ev.status }}</span></td><td>{{ ev.details }}</td><td>{{ ev.actor_email }}</td><td class="num mono">{{ ev.created_at | datefmt(timezone) }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="bh-empty">No lifecycle actions recorded for this module yet.</div>{% endif %}
+</section>
+{% endblock %}

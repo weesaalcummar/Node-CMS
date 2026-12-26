@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="36" viewBox="0 0 188 36" fill="none" role="img" aria-label="BasketHunt">
+  <text x="0" y="25.5" fill="#0F172A" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="23" font-weight="800" letter-spacing="-0.6">Basket</text>
+  <rect x="82" y="3" width="68" height="30" rx="5" fill="#FF6B00"/>
+  <text x="116" y="24.5" text-anchor="middle" fill="#FFFFFF" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="20" font-weight="800" letter-spacing="-0.4">Hunt</text>
+</svg>

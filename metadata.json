@@ -1,0 +1,6 @@
+{
+  "name": "BasketHunt Enterprise CMS",
+  "description": "Standalone Node.js modular CMS foundation with web installer, Super Admin auth, signed ZIP Update Center, migrations, backup, and rollback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

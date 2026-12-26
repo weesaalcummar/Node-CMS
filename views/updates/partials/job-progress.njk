@@ -1,0 +1,50 @@
+{% from "components/icons.njk" import icon %}
+<section class="bh-panel"
+         {% if job.status == 'running' %}
+         hx-get="/updates/jobs/{{ job.job_id }}/status"
+         hx-trigger="every 750ms"
+         hx-swap="outerHTML"
+         {% endif %}>
+  <div class="bh-panel-header">
+    <div>
+      <h2 class="bh-panel-title">
+        {% if job.status == 'completed' %}Update Completed — v{{ job.to_version }}
+        {% elif job.status == 'failed' %}Update Failed &amp; Rolled Back
+        {% else %}Installing Update v{{ job.to_version }} ({{ job.progress }}%)
+        {% endif %}
+      </h2>
+      <div class="bh-panel-meta mono">{{ job.job_id }} · Stage: {{ job.stage }}</div>
+    </div>
+    {% if job.status == 'completed' %}
+    <a href="/updates" class="bh-btn bh-btn-primary bh-btn-sm">Refresh Update Center</a>
+    {% elif job.status == 'failed' %}
+    <a href="/updates" class="bh-btn bh-btn-secondary bh-btn-sm">Return to Update Center</a>
+    {% endif %}
+  </div>
+  <div class="bh-panel-body">
+    <div class="bh-progress-track" style="margin-bottom:14px;">
+      <div class="bh-progress-bar {% if job.status == 'completed' %}success{% elif job.status == 'failed' %}error{% endif %}"
+           style="width: {{ job.progress }}%;"></div>
+    </div>
+
+    {% if job.error_message %}
+    <div class="bh-alert bh-alert-error" role="alert">
+      {{ icon('x-circle') }}
+      <span>{{ job.error_message }}</span>
+    </div>
+    {% endif %}
+
+    {% if logs and logs.length > 0 %}
+    <div class="bh-log-box">
+      {% for entry in logs %}
+      <div class="bh-log-line">
+        <span class="bh-log-ts">{{ entry.created_at | datefmt }}</span>
+        <span class="bh-log-{{ entry.level }}">[{{ entry.level }}]</span>
+        <span style="color:var(--text-muted);">{{ entry.stage }}</span>
+        <span>{{ entry.message }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</section>

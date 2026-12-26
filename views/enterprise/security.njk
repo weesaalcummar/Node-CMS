@@ -1,0 +1,72 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Roles, RBAC &amp; Security{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <h1 class="bh-page-title">Security &amp; RBAC</h1>
+    <p class="bh-page-subtitle">Platform roles, permission boundaries, user directory, active sessions, and recovery safeguards.</p>
+  </div>
+  <a href="/modules/ip-security" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('lock') }}<span>IP Security Policies →</span></a>
+</div>
+
+<div class="bh-protection-banner">
+  {{ icon('shield-check') }}
+  <div><strong>Server-Side Enforcement &amp; Emergency Recovery:</strong> Authorization checks execute server-side on every page, API call, file download, and background job. An independently protected Super Admin local recovery path remains preserved until Central Identity is verified.</div>
+</div>
+
+<div class="bh-grid-2" style="margin-bottom:20px;">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">RBAC Roles</h2><span class="bh-panel-meta tabular">{{ roles.length }} roles</span></div>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Role</th><th>Scope</th><th>Description</th></tr></thead><tbody>
+      {% for r in roles %}
+      <tr>
+        <td><strong>{{ r.name }}</strong><div class="bh-hint mono">{{ r.slug }}</div></td>
+        <td><span class="bh-chip-subtle">{{ r.scope }}</span></td>
+        <td class="bh-hint">{{ r.description or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Administrators &amp; Users</h2><span class="bh-panel-meta tabular">{{ users.length }} accounts</span></div>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>
+      {% for u in users %}
+      <tr>
+        <td style="font-weight:600;">{{ u.full_name }}</td>
+        <td class="mono">{{ u.email }}</td>
+        <td><span class="bh-chip-subtle">{{ u.role }}</span></td>
+        <td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+  </section>
+</div>
+
+<div class="bh-grid-2">
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Active Sessions</h2><span class="bh-panel-meta tabular">{{ activeSessions.length }} active</span></div>
+    {% if activeSessions and activeSessions.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>User</th><th>IP Address</th><th class="num">Last Seen</th></tr></thead><tbody>
+      {% for s in activeSessions %}
+      <tr>
+        <td><div style="font-weight:600;">{{ s.full_name }}</div><div class="bh-hint mono">{{ s.email }}</div></td>
+        <td class="mono">{{ s.ip_address or '—' }}</td>
+        <td class="num mono">{{ s.last_seen_at | datefmt(timezone) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No active sessions found.</div>{% endif %}
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Permission Registry</h2><span class="bh-panel-meta tabular">{{ permissions.length }} permissions</span></div>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Code</th><th>Resource</th><th>Action</th></tr></thead><tbody>
+      {% for p in permissions %}
+      <tr><td class="mono">{{ p.code }}</td><td><span class="bh-chip-subtle">{{ p.resource }}</span></td><td class="mono">{{ p.action }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+  </section>
+</div>
+{% endblock %}

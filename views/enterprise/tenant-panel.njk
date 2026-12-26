@@ -1,0 +1,226 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% from "components/upload-dropzone.njk" import uploadDropzone %}
+{% block topbarTitle %}Application Admin · {{ activeTenant.name }}{% endblock %}
+{% block content %}
+<div class="bh-page-head">
+  <div>
+    <div class="bh-hint" style="margin-bottom:3px;">Application Admin · Isolated Tenant Context: <strong>{{ activeTenant.name }}</strong></div>
+    <h1 class="bh-page-title">
+      {% if section == 'dashboard' %}Tenant Dashboard
+      {% elif section == 'application' %}Application Workspace
+      {% elif section == 'users' %}Users and Roles
+      {% elif section == 'branding' %}Theme and Branding
+      {% elif section == 'ip' %}IP Security
+      {% elif section == 'usage' %}Usage and Entitlements
+      {% elif section == 'audit' %}Audit History
+      {% else %}Application Settings{% endif %}
+    </h1>
+  </div>
+  <span class="bh-pill bh-pill-blue">{{ activeTenant.slug }}</span>
+</div>
+
+{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+{% if section == 'dashboard' %}
+  <div class="bh-kpi-grid" style="margin-bottom:16px;">
+    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-violet">{{ icon('grid') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">APPLICATION WORKSPACE</div><div class="bh-kpi-value">{{ activeApp.name if activeApp else siteName }}</div></div></div>
+    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('users') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">TENANT USERS</div><div class="bh-kpi-value tabular">{{ tenantUsers.length }}</div></div></div>
+    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('shield-check') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">IP POLICIES</div><div class="bh-kpi-value tabular">{{ ipRules.length }}</div></div></div>
+    <div class="bh-kpi-card"><div class="bh-kpi-icon bh-kpi-icon-sky">{{ icon('gauge') }}</div><div class="bh-kpi-body"><div class="bh-kpi-label">ENTITLEMENTS</div><div class="bh-kpi-value tabular">{{ entitlements.length }}</div></div></div>
+  </div>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Scope &amp; Isolation</h2><span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Enforced</span></div>
+    <div class="bh-panel-body">
+      <p style="margin:0; color:var(--text-secondary); font-size:13px;">You are operating inside the strictly isolated tenant boundary for <strong>{{ activeTenant.name }}</strong> (<span class="mono">{{ activeTenant.tenant_id }}</span>). Files, branding, users, IP security rules, caches, usage events, and audit logs never cross tenant boundaries. Central infrastructure providers remain governed by BasketHunt Super Admin.</p>
+    </div>
+  </section>
+
+{% elif section == 'application' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Standalone Application Installation</h2><span class="bh-pill bh-pill-ok">Active</span></div>
+    <div class="bh-panel-body">
+      <div class="bh-kv-list">
+        <div class="bh-kv-row"><span>Application Name</span><strong>{{ activeApp.name if activeApp else siteName }}</strong></div>
+        <div class="bh-kv-row"><span>Application Identifier</span><span class="mono">{{ activeApp.app_id if activeApp else 'app_central_cms' }}</span></div>
+        <div class="bh-kv-row"><span>Tenant Organization</span><strong>{{ activeTenant.name }} (<span class="mono">{{ activeTenant.tenant_id }}</span>)</strong></div>
+        <div class="bh-kv-row"><span>Active Theme</span><span class="mono">{{ activeBranding.theme_slug }}</span></div>
+        <div class="bh-kv-row"><span>Public SEO Gateway</span><a href="/public/central-cms" target="_blank" rel="noopener" class="bh-link-orange">/public/central-cms →</a></div>
+      </div>
+    </div>
+  </section>
+
+{% elif section == 'users' %}
+  <section class="bh-panel" style="margin-bottom:16px;">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Add Member to {{ activeTenant.name }}</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/tenant/users/create" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field"><label class="bh-label">Full Name</label><input type="text" name="full_name" class="bh-input" placeholder="e.g., Jane Doe" required /></div>
+        <div class="bh-field"><label class="bh-label">Email Address</label><input type="email" name="email" class="bh-input" placeholder="member@example.com" required /></div>
+        <div class="bh-field">
+          <label class="bh-label">Tenant Role</label>
+          <select name="role_slug" class="bh-select">
+            <option value="tenant_admin">Tenant Administrator</option>
+            <option value="app_admin">Application Admin</option>
+            <option value="viewer">Auditor / Viewer</option>
+          </select>
+        </div>
+        <div class="bh-field"><label class="bh-label">Password (if new user)</label><input type="password" name="password" class="bh-input" placeholder="Min 10 characters, mixed case & symbol" required /></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Assign Member to Tenant</span></button></div>
+      </form>
+    </div>
+  </section>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Members &amp; Roles ({{ tenantUsers.length }})</h2></div>
+    {% if tenantUsers and tenantUsers.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Tenant Role</th><th>Status</th></tr></thead><tbody>
+      {% for u in tenantUsers %}
+      <tr><td style="font-weight:600;">{{ u.full_name }}</td><td class="mono">{{ u.email }}</td><td><span class="bh-chip-subtle">{{ u.role_slug }}</span></td><td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No members assigned to this tenant.</div>{% endif %}
+  </section>
+
+{% elif section == 'branding' %}
+  <section class="bh-panel" style="margin-bottom:16px;">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Theme &amp; Permitted Colors (Isolated to {{ activeTenant.name }})</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/design/save" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="redirect_to" value="/tenant/branding" />
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Approved Theme</label>
+          <select name="theme_slug" class="bh-select">
+            {% for t in themes %}<option value="{{ t.slug }}" {% if activeBranding and activeBranding.theme_slug == t.slug %}selected{% endif %}>{{ t.name }} (v{{ t.version }})</option>{% endfor %}
+          </select>
+        </div>
+        <div class="bh-field"><label class="bh-label">Primary Color</label><input name="primary_color" type="color" class="bh-color-swatch" value="{{ activeBranding.primary_color if activeBranding else '#FF6B00' }}" /></div>
+        <div class="bh-field"><label class="bh-label">Accent Color</label><input name="accent_color" type="color" class="bh-color-swatch" value="{{ activeBranding.accent_color if activeBranding else '#111318' }}" /></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Save Colors</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Brand Logos &amp; Site Icon</h2><span class="bh-hint">PNG, JPG, WEBP, SVG, ICO · Max 2 MB</span></div>
+    <div class="bh-panel-body">
+      <div class="bh-grid-3">
+        <div class="bh-brand-slot-card">
+          <div class="bh-brand-slot-head">
+            <div><strong>Top-Left Header Logo</strong><div class="bh-hint">Expanded sidebar logo</div></div>
+            {% if activeBranding and activeBranding.hasCustomHeaderLogo %}
+            <form method="post" action="/design/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/tenant/branding" /><input type="hidden" name="slot" value="header_logo" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
+            {% endif %}
+          </div>
+          <div class="bh-brand-preview-box"><img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="Header Logo Preview" /></div>
+          <form method="post" action="/design/branding-asset?slot=header_logo&redirect_to=/tenant/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+            {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop header logo or click', submitLabel='Update Header Logo', compact=true) }}
+          </form>
+        </div>
+        <div class="bh-brand-slot-card">
+          <div class="bh-brand-slot-head">
+            <div><strong>Collapsed Sidebar Icon</strong><div class="bh-hint">Collapsed rail mini mark</div></div>
+            {% if activeBranding and activeBranding.hasCustomCollapseLogo %}
+            <form method="post" action="/design/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/tenant/branding" /><input type="hidden" name="slot" value="collapse_logo" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
+            {% endif %}
+          </div>
+          <div class="bh-brand-preview-box"><img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" /></div>
+          <form method="post" action="/design/branding-asset?slot=collapse_logo&redirect_to=/tenant/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+            {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop square mark or click', submitLabel='Update Collapsed Icon', compact=true) }}
+          </form>
+        </div>
+        <div class="bh-brand-slot-card">
+          <div class="bh-brand-slot-head">
+            <div><strong>Site Icon (Favicon)</strong><div class="bh-hint">Browser tab favicon</div></div>
+            {% if activeBranding and activeBranding.hasCustomFavicon %}
+            <form method="post" action="/design/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/tenant/branding" /><input type="hidden" name="slot" value="favicon" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
+            {% endif %}
+          </div>
+          <div class="bh-brand-preview-box"><img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Favicon Preview" style="max-width:36px; max-height:36px;" /></div>
+          <form method="post" action="/design/branding-asset?slot=favicon&redirect_to=/tenant/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+            {{ uploadDropzone(name='file', accept='image/png,image/x-icon,image/svg+xml,.ico,.png,.svg', prompt='Drop .ico / .png / .svg', submitLabel='Update Favicon', compact=true) }}
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+{% elif section == 'ip' %}
+  <section class="bh-panel" style="margin-bottom:16px;">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Add Tenant IP Security Rule</h2></div>
+    <div class="bh-panel-body">
+      <form method="post" action="/tenant/ip-security/rules" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field"><label class="bh-label">CIDR / IP Address</label><input name="cidr_rule" class="bh-input mono" placeholder="e.g., 10.0.0.0/8" required /></div>
+        <div class="bh-field"><label class="bh-label">Action</label><select name="action" class="bh-select"><option value="allow">Allow</option><option value="deny">Deny</option></select></div>
+        <div class="bh-field"><label class="bh-label">Scope</label><select name="scope" class="bh-select"><option value="tenant">Tenant Default</option><option value="application">Application Rule</option></select></div>
+        <div class="bh-field"><label class="bh-label">Label</label><input name="label" class="bh-input" placeholder="Office VPN" /></div>
+        <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Add IP Rule</button></div>
+      </form>
+    </div>
+  </section>
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Active IP Rules ({{ activeTenant.name }})</h2></div>
+    {% if ipRules and ipRules.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Scope</th><th>Action</th><th>CIDR</th><th>Label</th><th class="num">Remove</th></tr></thead><tbody>
+      {% for r in ipRules %}
+      <tr>
+        <td><span class="bh-chip-subtle">{{ r.scope }}</span></td>
+        <td><span class="bh-pill {% if r.action == 'allow' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.action }}</span></td>
+        <td class="mono">{{ r.cidr_rule }}</td>
+        <td>{{ r.label or '—' }}</td>
+        <td class="num"><form method="post" action="/tenant/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form></td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No IP rules configured for this tenant. Policy evaluation fails closed on error.</div>{% endif %}
+  </section>
+
+{% elif section == 'usage' %}
+  <div class="bh-grid-2">
+    <section class="bh-panel">
+      <div class="bh-panel-header"><h2 class="bh-panel-title">Feature Entitlements</h2></div>
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Feature</th><th>Status</th></tr></thead><tbody>
+        {% for e in entitlements %}
+        <tr><td class="mono">{{ e.feature_key }}</td><td><span class="bh-pill {% if e.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Enabled' if e.enabled else 'Disabled' }}</span></td></tr>
+        {% endfor %}
+      </tbody></table></div>
+    </section>
+    <section class="bh-panel">
+      <div class="bh-panel-header"><h2 class="bh-panel-title">Quota Policies &amp; Current Usage</h2></div>
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Resource</th><th>Policy</th><th class="num">Used</th></tr></thead><tbody>
+        {% for q in quotas %}
+        <tr><td class="mono">{{ q.resource_key }}</td><td><span class="bh-chip-subtle">{{ q.policy_mode }}</span></td><td class="num tabular">{{ usageTotals[q.resource_key] or 0 }}</td></tr>
+        {% endfor %}
+      </tbody></table></div>
+    </section>
+  </div>
+
+{% elif section == 'audit' %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Audit History ({{ activeTenant.name }})</h2></div>
+    {% if auditLogs and auditLogs.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Summary</th><th>Actor</th><th class="num">Time</th></tr></thead><tbody>
+      {% for row in auditLogs %}
+      <tr><td><span class="bh-event-tag">{{ row.event_type }}</span></td><td>{{ row.summary }}</td><td class="mono">{{ row.actor_email }}</td><td class="num mono">{{ row.created_at | datefmt(timezone) }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No audit events recorded for this tenant.</div>{% endif %}
+  </section>
+
+{% else %}
+  <section class="bh-panel">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant-Scoped Application Settings</h2></div>
+    <div class="bh-panel-body">
+      <div class="bh-kv-list">
+        <div class="bh-kv-row"><span>Organization Name</span><strong>{{ activeTenant.name }}</strong></div>
+        <div class="bh-kv-row"><span>Stable Tenant ID</span><span class="mono">{{ activeTenant.tenant_id }}</span></div>
+        <div class="bh-kv-row"><span>Operating Mode</span><span>{{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></div>
+        <div class="bh-kv-row"><span>Central Provider Access</span><span class="bh-pill bh-pill-slate">{{ icon('lock') }} Super Admin Only</span></div>
+      </div>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}
