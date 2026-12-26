@@ -25,6 +25,13 @@ import {
   handleOidcCallback,
 } from '../enterprise/oidc-service.js';
 import {
+  buildSamlMetadataXml,
+  createSamlAuthnRequestUrl,
+  getSamlState,
+  handleSamlAcsPost,
+  resolveSamlUrls,
+} from '../enterprise/saml-service.js';
+import {
   buildOtpAuthUri,
   consumeRecoveryCode,
   generateBase32Secret,
@@ -34,6 +41,7 @@ import {
 } from './totp.js';
 
 const OIDC_TX_COOKIE = 'bh_cms_oidc_tx';
+const SAML_TX_COOKIE = 'bh_cms_saml_tx';
 const MFA_TX_COOKIE = 'bh_cms_mfa_tx';
 const MFA_SETUP_COOKIE = 'bh_cms_mfa_setup';
 const MFA_RECOVERY_FLASH_COOKIE = 'bh_cms_mfa_rec';
@@ -61,6 +69,18 @@ async function safeOidcBanner(ctx: AppContext) {
     };
   } catch {
     return { enabled: false, providerLabel: 'Central OIDC', preset: 'baskethunt' };
+  }
+}
+
+async function safeSamlBanner(ctx: AppContext) {
+  try {
+    const s = await getSamlState(ctx);
+    return {
+      enabled: s.config.enabled && !s.config.detached,
+      providerLabel: s.config.providerLabel,
+    };
+  } catch {
+    return { enabled: false, providerLabel: 'SAML 2.0 SSO' };
   }
 }
 
@@ -120,7 +140,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
     const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
     const query = req.query as { message?: string; error?: string };
-    const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
+    const [activeBranding, oidcConfig, samlConfig] = await Promise.all([
+      safeLoginBranding(ctx),
+      safeOidcBanner(ctx),
+      safeSamlBanner(ctx),
+    ]);
     const notice =
       query.message === 'logged_out'
         ? 'You have been signed out safely.'
@@ -135,6 +159,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       cmsVersion: ctx.configStore.getCurrentVersion() || CMS_VERSION,
       activeBranding,
       oidcConfig,
+      samlConfig,
       csrfToken,
       notice,
       error: query.error || null,
@@ -491,6 +516,93 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         actorEmail: 'oidc-callback',
         ipAddress: getClientIp(req),
         summary: `OIDC callback failed: ${msg}`,
+      });
+      return reply.redirect('/login?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  // SAML 2.0 Service Provider Metadata, AuthnRequest & ACS
+  app.get('/auth/saml/metadata', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.code(404).send();
+    const { config } = await getSamlState(ctx);
+    const urls = resolveSamlUrls(req, ctx);
+    const xml = buildSamlMetadataXml({
+      entityId: config.spEntityId || urls.entityId,
+      acsUrl: urls.acsUrl,
+    });
+    return reply.type('application/samlmetadata+xml; charset=utf-8').send(xml);
+  });
+
+  app.get('/auth/saml/login', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    try {
+      const { redirectUrl, encryptedTxCookie } = await createSamlAuthnRequestUrl(req, ctx);
+      reply.setCookie(SAML_TX_COOKIE, encryptedTxCookie, resolveCookieOptions(req, 600, true));
+      return reply.redirect(redirectUrl);
+    } catch (err) {
+      return reply.redirect('/login?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to start SAML sign-in.'));
+    }
+  });
+
+  app.post('/auth/saml/acs', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    const body = (req.body || {}) as Record<string, string>;
+    const encryptedTxCookie = req.cookies?.[SAML_TX_COOKIE];
+    clearTempCookie(req, reply, SAML_TX_COOKIE);
+    try {
+      const urls = resolveSamlUrls(req, ctx);
+      const oidc = await getOidcState(ctx).catch(() => null);
+      const result = await handleSamlAcsPost(ctx, {
+        samlResponseB64: String(body.SAMLResponse || ''),
+        relayState: body.RelayState,
+        encryptedTxCookie,
+        expectedSpEntityId: urls.entityId,
+        roleMapping: oidc?.config.roleMapping,
+      });
+
+      const ip = getClientIp(req);
+      if (req.cmsSession) {
+        await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+      }
+
+      if (Number(result.admin.mfa_enabled) === 1) {
+        setEncryptedCookie(
+          req,
+          reply,
+          MFA_TX_COOKIE,
+          ctx,
+          {
+            adminId: result.admin.id,
+            email: result.admin.email,
+            method: 'saml2',
+            oidcIdToken: null,
+            createdAt: Date.now(),
+          },
+          300
+        );
+        return reply.redirect('/login/mfa');
+      }
+
+      const newSession = await ctx.sessions.create({
+        adminId: result.admin.id,
+        ipAddress: ip,
+        userAgent: String(req.headers['user-agent'] || 'unknown'),
+      });
+      await ctx.audit.log({
+        eventType: 'auth.saml_login_success',
+        actorEmail: result.admin.email,
+        ipAddress: ip,
+        summary: `Signed in via SAML 2.0 (${result.providerLabel}) as ${result.admin.role}`,
+      });
+      setSessionCookie(req, reply, newSession.rawToken);
+      return reply.redirect('/');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SAML 2.0 verification failed.';
+      await ctx.audit.log({
+        eventType: 'auth.saml_login_failed',
+        actorEmail: 'saml-acs',
+        ipAddress: getClientIp(req),
+        summary: `SAML ACS failed: ${msg}`,
       });
       return reply.redirect('/login?error=' + encodeURIComponent(msg));
     }

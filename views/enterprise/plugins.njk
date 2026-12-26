@@ -120,15 +120,9 @@
           <div class="bh-actions-row">
             {% for s in item.servicesUsed %}<span class="bh-chip-subtle">{{ s }}</span>{% endfor %}
           </div>
-          <form method="post" action="/plugins/validate-install" style="margin:0;">
+          <form method="post" action="/plugins/catalog/install" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="plugin_id" value="{{ item.pluginId }}" />
-            <input type="hidden" name="name" value="{{ item.name }}" />
-            <input type="hidden" name="version" value="{{ item.version }}" />
-            <input type="hidden" name="author" value="BasketHunt" />
-            <input type="hidden" name="description" value="{{ item.description }}" />
-            <input type="hidden" name="services_used" value="{{ item.servicesUsed | join(',') }}" />
-            <input type="hidden" name="permissions" value="{{ item.pluginId }}:read" />
             <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Validate &amp; Install</button>
           </form>
         </div>
@@ -142,7 +136,7 @@
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Validate &amp; Install Plugin Manifest</h2>
       <div class="bh-actions-row">
-        <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="manifestJson = JSON.stringify({ pluginId: 'bh-sample-notes', name: 'BasketHunt Notes', version: '1.0.0', author: 'BasketHunt', description: 'Compliant sample plugin using CMS Storage & Search.', servicesUsed: ['storage', 'search', 'analytics'], permissions: ['notes:read', 'notes:write'], apiCapabilities: [{ name: 'List Notes', path: '/api/v1/notes', permission: 'notes:read' }] }, null, 2)">Load Compliant Sample</button>
+        <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="manifestJson = JSON.stringify({ pluginId: 'bh-sample-notes', name: 'BasketHunt Notes', version: '1.0.0', author: 'BasketHunt', description: 'Compliant sample plugin using CMS Storage & Search.', servicesUsed: ['storage', 'search', 'analytics'], permissions: ['notes:read', 'notes:write'], apiCapabilities: [{ operationId: 'notes.list', method: 'GET', path: '/api/v1/plugins/bh-sample-notes/list', permission: 'notes:read', enabled: true, description: 'List tenant-scoped notes' }] }, null, 2)">Load Compliant Sample</button>
         <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="manifestJson = JSON.stringify({ pluginId: 'ext-bad-uploader', name: 'Non-Compliant Uploader', version: '1.0.0', author: 'ThirdPartyDev', servicesUsed: [], permissions: [], sourceSnippet: 'import multer from &quot;multer&quot;; exec(&quot;ffmpeg -i in.mp4 out.mp4&quot;);' }, null, 2)">Load Rejected Sample</button>
       </div>
     </div>
@@ -193,7 +187,7 @@
     {% if pluginOps and pluginOps.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Method &amp; Path</th><th>Required Permission</th><th>Rate Limit</th><th>Status</th></tr></thead><tbody>
       {% for op in pluginOps %}
-      <tr><td class="mono">{{ op.plugin_id }}</td><td class="mono"><strong>{{ op.method }}</strong> {{ op.path }}</td><td class="mono">{{ op.required_permission }}</td><td class="tabular">{{ op.rate_limit_rpm }}/min</td><td><span class="bh-pill bh-pill-ok">{{ op.status }}</span></td></tr>
+      <tr><td class="mono">{{ op.plugin_id }}</td><td class="mono"><strong>{{ op.method }}</strong> {{ op.path }}</td><td class="mono">{{ op.permission_code }}</td><td class="tabular">{{ op.rate_limit_rpm }}/min</td><td><span class="bh-pill {% if op.enabled == 1 %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'enabled' if op.enabled == 1 else 'disabled' }}</span></td></tr>
       {% endfor %}
     </tbody></table></div>
     {% else %}<div class="bh-empty">No external plugin API operations are currently exposed. Functions are never exposed automatically without explicit declaration and permission scope.</div>{% endif %}
@@ -207,7 +201,7 @@
       {% for r in reports %}
       <tr>
         <td><div class="mono" style="font-weight:600;">{{ r.plugin_id }}</div><div class="bh-hint mono">v{{ r.version }}</div></td>
-        <td><span class="bh-pill {% if r.outcome == 'approved' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.outcome }}</span></td>
+        <td><span class="bh-pill {% if r.outcome == 'verified' or r.outcome == 'approved' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ r.outcome }}</span></td>
         <td>
           <div style="font-size:12.5px;">{{ r.remediation }}</div>
           {% if r.violations and r.violations.length %}

@@ -49,12 +49,21 @@ export interface EnterpriseBrandingState {
   hasCustomFavicon: boolean;
 }
 
+export interface DirectoryAppItem {
+  slug: string;
+  name: string;
+  launchUrl: string;
+  description?: string;
+  role?: string;
+}
+
 export interface EnterpriseLayoutData {
   operatingMode: OperatingMode;
   panelMode: PanelMode;
   activeTenant: TenantSummary;
   authorizedTenants: TenantSummary[];
   authorizedApps: AppLauncherItem[];
+  directoryApps: DirectoryAppItem[];
   activeApp: AppLauncherItem;
   activeBranding: EnterpriseBrandingState;
   adminInitials: string;
@@ -76,14 +85,51 @@ export function computeInitials(name: string): string {
   return `${parts[0]![0] || ''}${parts[parts.length - 1]![0] || ''}`.toUpperCase();
 }
 
+const CONTEXT_CACHE_TTL_MS = 10_000;
+const settingsValueCache = new Map<string, { value: string; expiresAt: number }>();
+const brandingRowCache = new Map<string, { row: BrandingDbRow | undefined; expiresAt: number }>();
+
+export function invalidateSettingsCache(key?: string): void {
+  if (key) {
+    for (const k of Array.from(settingsValueCache.keys())) {
+      if (k === key || k.endsWith(`:${key}`)) {
+        settingsValueCache.delete(k);
+      }
+    }
+  } else {
+    settingsValueCache.clear();
+  }
+}
+
+export function invalidateBrandingCache(tenantId?: string): void {
+  if (tenantId) {
+    for (const k of Array.from(brandingRowCache.keys())) {
+      if (k === tenantId || k.endsWith(`:${tenantId}`)) {
+        brandingRowCache.delete(k);
+      }
+    }
+  } else {
+    brandingRowCache.clear();
+  }
+}
+
 export async function getSettingValue(ctx: AppContext, key: string, fallback: string): Promise<string> {
   if (!ctx.dbManager.isConnected()) return fallback;
+  const cacheKey = `${ctx.paths.appRoot}:${key}`;
+  const hit = settingsValueCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value;
+  }
   const db = ctx.dbManager.get();
   const res = await db.query<{ setting_value: string }>(
     `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
     [key]
   );
-  return res.rows[0]?.setting_value ?? fallback;
+  const val = res.rows[0]?.setting_value ?? fallback;
+  if (res.rows[0]) {
+    settingsValueCache.set(cacheKey, { value: val, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  }
+  return val;
 }
 
 export async function setSettingValue(ctx: AppContext, key: string, value: string, group: string): Promise<void> {
@@ -104,6 +150,7 @@ export async function setSettingValue(ctx: AppContext, key: string, value: strin
       [key, value, group, now]
     );
   }
+  settingsValueCache.set(`${ctx.paths.appRoot}:${key}`, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
 }
 
 export async function getOperatingMode(ctx: AppContext): Promise<OperatingMode> {
@@ -139,7 +186,7 @@ export async function resolveActiveTenant(req: FastifyRequest, ctx: AppContext):
 }> {
   const session = req.cmsSession!;
   const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
-  const requestedId = String(req.cookies?.[ACTIVE_TENANT_COOKIE] || '').trim();
+  const requestedId = String(session.activeTenantId || req.cookies?.[ACTIVE_TENANT_COOKIE] || '').trim();
   const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
   if (matched) {
     return { activeTenant: matched, authorizedTenants };
@@ -190,7 +237,13 @@ interface BrandingDbRow {
 }
 
 async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Promise<BrandingDbRow | undefined> {
+  const cacheKey = `${ctx.paths.appRoot}:${tenantId}`;
+  const hit = brandingRowCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.row;
+  }
   const db = ctx.dbManager.get();
+  let row: BrandingDbRow | undefined;
   try {
     const brandingRes = await db.query<BrandingDbRow>(
       `SELECT theme_slug, primary_color, accent_color, logo_file_id, header_logo_ref, collapse_logo_ref, favicon_ref, updated_at
@@ -200,7 +253,7 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
         LIMIT 1`,
       [tenantId]
     );
-    return brandingRes.rows[0];
+    row = brandingRes.rows[0];
   } catch {
     const fallbackRes = await db.query<BrandingDbRow>(
       `SELECT theme_slug, primary_color, accent_color, logo_file_id, updated_at
@@ -210,8 +263,10 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
         LIMIT 1`,
       [tenantId]
     );
-    return fallbackRes.rows[0];
+    row = fallbackRes.rows[0];
   }
+  brandingRowCache.set(cacheKey, { row, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  return row;
 }
 
 export async function getPublicPrimaryBranding(ctx: AppContext): Promise<EnterpriseBrandingState> {
@@ -328,23 +383,67 @@ export async function buildEnterpriseViewData(
   let adminAvatarUrl: string | null = null;
   let adminMfaEnabled = false;
   let adminOidcProvider: string | null = null;
+  let directoryApps: DirectoryAppItem[] = [];
   try {
-    const adminMeta = await db.query<{
-      avatar_ref: string | null;
-      mfa_enabled: number;
-      oidc_provider: string | null;
-      updated_at: string;
-    }>(
-      `SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
-         FROM ${db.table('administrators')}
-        WHERE id = ?
-        LIMIT 1`,
-      [session.adminId]
-    );
-    const meta = adminMeta.rows[0];
+    let meta:
+      | {
+          avatar_ref: string | null;
+          mfa_enabled: number;
+          oidc_provider: string | null;
+          directory_apps_json?: string | null;
+          updated_at: string;
+        }
+      | undefined;
+    try {
+      const adminMeta = await db.query<{
+        avatar_ref: string | null;
+        mfa_enabled: number;
+        oidc_provider: string | null;
+        directory_apps_json: string | null;
+        updated_at: string;
+      }>(
+        `SELECT avatar_ref, mfa_enabled, oidc_provider, directory_apps_json, updated_at
+           FROM ${db.table('administrators')}
+          WHERE id = ?
+          LIMIT 1`,
+        [session.adminId]
+      );
+      meta = adminMeta.rows[0];
+    } catch {
+      const adminMeta = await db.query<{
+        avatar_ref: string | null;
+        mfa_enabled: number;
+        oidc_provider: string | null;
+        updated_at: string;
+      }>(
+        `SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
+           FROM ${db.table('administrators')}
+          WHERE id = ?
+          LIMIT 1`,
+        [session.adminId]
+      );
+      meta = adminMeta.rows[0];
+    }
     if (meta) {
       adminMfaEnabled = Boolean(meta.mfa_enabled);
       adminOidcProvider = meta.oidc_provider || null;
+      if (meta.directory_apps_json) {
+        try {
+          const parsedApps = JSON.parse(meta.directory_apps_json) as unknown;
+          if (Array.isArray(parsedApps)) {
+            directoryApps = parsedApps
+              .filter((item): item is DirectoryAppItem => {
+                if (!item || typeof item !== 'object') return false;
+                const rec = item as Record<string, unknown>;
+                const url = String(rec.launchUrl || '').trim();
+                return Boolean(rec.name && url && (/^https?:\/\//i.test(url) || url.startsWith('/')));
+              })
+              .slice(0, 24);
+          }
+        } catch {
+          directoryApps = [];
+        }
+      }
       if (meta.avatar_ref) {
         const avatarRoot = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
         const avatarFile = path.resolve(avatarRoot, path.basename(meta.avatar_ref));
@@ -354,7 +453,7 @@ export async function buildEnterpriseViewData(
       }
     }
   } catch {
-    // Migration 0004 may not yet be present in early bootstrap tests
+    // Migration 0004/0005 may not yet be present in early bootstrap tests
   }
 
   return {
@@ -363,6 +462,7 @@ export async function buildEnterpriseViewData(
     activeTenant: tenantInfo.activeTenant,
     authorizedTenants: tenantInfo.authorizedTenants,
     authorizedApps: [singleApp],
+    directoryApps,
     activeApp: singleApp,
     activeBranding,
     adminInitials: computeInitials(session.fullName),

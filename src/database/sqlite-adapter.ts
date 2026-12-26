@@ -32,6 +32,8 @@ function openSqlite(filePath: string): { db: SqliteDatabase; version: string } {
   const db = new mod.DatabaseSync(filePath);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA cache_size = -16384;');
+  db.exec('PRAGMA temp_store = MEMORY;');
   if (filePath !== ':memory:') {
     try {
       db.exec('PRAGMA wal_checkpoint(TRUNCATE);');

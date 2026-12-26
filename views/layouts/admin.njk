@@ -307,43 +307,35 @@
             type="button"
             class="bh-apps-btn"
             @click="appsMenuOpen = !appsMenuOpen; orgMenuOpen = false; panelMenuOpen = false; quickMenuOpen = false"
-            aria-label="Workspace Launcher"
-            title="Workspace Launcher"
+            aria-label="Connected Applications"
+            title="Connected Applications"
           >
             {{ icon('grid') }}
           </button>
 
           <div class="bh-apps-popover" x-show="appsMenuOpen" x-cloak x-transition.opacity.duration.120ms>
             <div class="bh-apps-head">
-              <span class="bh-apps-title"><span class="bh-apps-dot"></span>Installed Application</span>
-              <button type="button" class="bh-apps-close" @click="appsMenuOpen = false" aria-label="Close workspace launcher">{{ icon('x') }}</button>
+              <span class="bh-apps-title"><span class="bh-apps-dot"></span>Connected Applications</span>
+              <button type="button" class="bh-apps-close" @click="appsMenuOpen = false" aria-label="Close application launcher">{{ icon('x') }}</button>
             </div>
             <div class="bh-apps-body">
+              {% if directoryApps and directoryApps.length %}
               <div class="bh-apps-list">
-                <a href="/tenant" class="bh-app-tile">
+                {% for dApp in directoryApps %}
+                <a href="{{ dApp.launchUrl }}" target="_blank" rel="noopener" class="bh-app-tile">
                   <span class="bh-app-tile-icon">{{ icon('grid') }}</span>
                   <span class="bh-app-tile-meta">
-                    <span class="bh-app-tile-name">{{ activeApp.name if activeApp else siteName }}</span>
-                    <span class="bh-app-tile-slug">Application Admin · {{ activeTenant.slug }}</span>
+                    <span class="bh-app-tile-name">{{ dApp.name }}</span>
+                    <span class="bh-app-tile-slug">{{ dApp.description or dApp.slug }}</span>
                   </span>
                 </a>
-                {% if isSuperAdmin %}
-                <a href="/" class="bh-app-tile">
-                  <span class="bh-app-tile-icon">{{ icon('shield-check') }}</span>
-                  <span class="bh-app-tile-meta">
-                    <span class="bh-app-tile-name">Super Governance</span>
-                    <span class="bh-app-tile-slug">Modules, Plugins &amp; Platform Ops</span>
-                  </span>
-                </a>
-                {% endif %}
-                <a href="/public/central-cms" target="_blank" rel="noopener" class="bh-app-tile">
-                  <span class="bh-app-tile-icon">{{ icon('globe') }}</span>
-                  <span class="bh-app-tile-meta">
-                    <span class="bh-app-tile-name">Live Public Gateway</span>
-                    <span class="bh-app-tile-slug">/public/central-cms</span>
-                  </span>
-                </a>
+                {% endfor %}
               </div>
+              {% else %}
+              <div class="bh-apps-empty">
+                No directory applications assigned yet. Authorized BasketHunt applications appear here automatically once signed in via a connected Central Accounts Directory.
+              </div>
+              {% endif %}
             </div>
           </div>
         </div>

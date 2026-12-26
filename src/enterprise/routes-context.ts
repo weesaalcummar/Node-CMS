@@ -9,6 +9,8 @@ import {
   assertTenantAccess,
   buildEnterpriseViewData,
   getOperatingMode,
+  invalidateBrandingCache,
+  invalidateSettingsCache,
   requireSuperAdmin,
   setPanelCookie,
   setSettingValue,
@@ -50,6 +52,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
       });
     }
 
+    await ctx.sessions.setActiveTenant(session.idHash, tenantId);
     setTenantCookie(req, reply, tenantId);
     await ctx.audit.log({
       eventType: 'tenant.switched',
@@ -63,7 +66,10 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (referer && referer.startsWith('http')) {
       try {
         const u = new URL(referer);
-        return reply.redirect(u.pathname + u.search);
+        u.searchParams.delete('error');
+        u.searchParams.delete('status');
+        const qs = u.searchParams.toString();
+        return reply.redirect(u.pathname + (qs ? `?${qs}` : ''));
       } catch {
         // Fallback below
       }
@@ -247,6 +253,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
     }
 
     await setSettingValue(ctx, 'operating_mode', targetMode, 'enterprise');
+    invalidateSettingsCache();
     await db.query(
       `INSERT INTO ${db.table('operating_mode_history')} (from_mode, to_mode, status, checks_json, actor_email, created_at)
        VALUES (?, ?, 'applied', ?, ?, ?)`,
@@ -339,6 +346,14 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
           [tenantId, rk, now]
         );
       }
+      for (const feature of ['reporting', 'universal_search', 'media_library', 'public_seo_gateway', 'webhooks']) {
+        await db.query(
+          `INSERT INTO ${db.table('entitlements')} (tenant_id, feature_key, enabled, source, updated_at)
+           VALUES (?, ?, 1, 'local', ?)`,
+          [tenantId, feature, now]
+        );
+      }
+      invalidateBrandingCache(tenantId);
       await ctx.audit.log({
         eventType: 'tenant.created',
         tenantId,

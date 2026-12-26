@@ -163,6 +163,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   height: auto;
   display: block;
   object-fit: contain;
+  border-radius: 8px;
 }
 
 .bh-brand-mini {
@@ -172,7 +173,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   max-width: 46px;
   max-height: 46px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .bh-shell.sidebar-collapsed .bh-brand-header { padding: 4px 6px; }
@@ -1170,6 +1171,7 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   height: auto;
   object-fit: contain;
   display: block;
+  border-radius: 8px;
 }
 
 .bh-auth-card {
@@ -2578,4 +2580,84 @@ html.dark .bh-skel-bar {
   .bh-skel-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bh-skel-split { grid-template-columns: 1fr; }
 }
+
+/* Communication Center & Mailer Provider Cards (Ref: cms.baskethunt.com/super-admin/settings/mailer) */
+.bh-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.bh-provider-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.bh-provider-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-hairline);
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.bh-provider-card:hover {
+  border-color: var(--border-strong);
+}
+
+.bh-provider-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px rgba(255, 107, 0, 0.25);
+}
+
+.bh-provider-card input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.bh-provider-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.bh-provider-card-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.bh-mailer-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-top: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+@media (max-width: 780px) {
+  .bh-provider-cards { grid-template-columns: 1fr; }
+}
+
 

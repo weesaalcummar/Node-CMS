@@ -38,12 +38,22 @@
     </button>
   </form>
 
-  {% if oidcConfig and oidcConfig.enabled %}
+  {% if (oidcConfig and oidcConfig.enabled) or (samlConfig and samlConfig.enabled) %}
   <div class="bh-auth-divider"><span>CENTRAL IDENTITY / SSO</span></div>
-  <a href="/auth/oidc/login" class="bh-btn bh-btn-secondary" style="width:100%;">
-    {{ icon('globe') }}
-    <span>Continue with {{ oidcConfig.providerLabel }}</span>
-  </a>
+  <div style="display:flex; flex-direction:column; gap:8px;">
+    {% if oidcConfig and oidcConfig.enabled %}
+    <a href="/auth/oidc/login" class="bh-btn bh-btn-secondary" style="width:100%;">
+      {{ icon('globe') }}
+      <span>Continue with {{ oidcConfig.providerLabel }}</span>
+    </a>
+    {% endif %}
+    {% if samlConfig and samlConfig.enabled %}
+    <a href="/auth/saml/login" class="bh-btn bh-btn-secondary" style="width:100%;">
+      {{ icon('shield-check') }}
+      <span>Sign in with SAML 2.0 ({{ samlConfig.providerLabel }})</span>
+    </a>
+    {% endif %}
+  </div>
   {% endif %}
 </div>
 {% endblock %}

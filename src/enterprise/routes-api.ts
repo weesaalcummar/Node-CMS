@@ -3,21 +3,35 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_ID } from '../core/constants.js';
 import { getOperatingMode, resolveActiveTenant } from './enterprise-context.js';
+import { executeGovernedPluginOperation } from './plugin-sdk.js';
+import { hasPermission } from './rbac-service.js';
 
-async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<{
+interface ApiCaller {
   ok: boolean;
   tenantId: string;
   actor: string;
   authType: 'api_key' | 'session';
-} | null> {
+  scopes?: string[];
+  adminId?: number;
+  role?: string;
+}
+
+async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<ApiCaller | null> {
   const auth = String(req.headers.authorization || '');
   if (auth.startsWith('Bearer ')) {
     const rawKey = auth.slice(7).trim();
     if (!rawKey) return null;
     const keyHash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
     const db = ctx.dbManager.get();
-    const res = await db.query<{ key_id: string; tenant_id: string; name: string; status: string; tenant_status: string }>(
-      `SELECT k.key_id, k.tenant_id, k.name, k.status, t.status AS tenant_status
+    const res = await db.query<{
+      key_id: string;
+      tenant_id: string;
+      name: string;
+      scopes_json: string;
+      status: string;
+      tenant_status: string;
+    }>(
+      `SELECT k.key_id, k.tenant_id, k.name, k.scopes_json, k.status, t.status AS tenant_status
          FROM ${db.table('api_keys')} k
          JOIN ${db.table('tenants')} t ON t.tenant_id = k.tenant_id
         WHERE k.key_hash = ? LIMIT 1`,
@@ -25,20 +39,45 @@ async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<{
     );
     const row = res.rows[0];
     if (!row || row.status !== 'active' || row.tenant_status !== 'active') return null;
+    let scopes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.scopes_json || '[]') as unknown;
+      if (Array.isArray(parsed)) scopes = parsed.map((s) => String(s));
+    } catch {
+      scopes = [];
+    }
     await db.query(`UPDATE ${db.table('api_keys')} SET last_used_at = ? WHERE key_id = ?`, [new Date().toISOString(), row.key_id]);
-    return { ok: true, tenantId: row.tenant_id, actor: `api_key:${row.name}`, authType: 'api_key' };
+    return { ok: true, tenantId: row.tenant_id, actor: `api_key:${row.name}`, authType: 'api_key', scopes };
   }
   if (req.cmsSession) {
     const t = await resolveActiveTenant(req, ctx);
     if (t.activeTenant.status !== 'active' && req.cmsSession.role !== 'super_admin') return null;
-    return { ok: true, tenantId: t.activeTenant.tenant_id, actor: req.cmsSession.email, authType: 'session' };
+    return {
+      ok: true,
+      tenantId: t.activeTenant.tenant_id,
+      actor: req.cmsSession.email,
+      authType: 'session',
+      adminId: req.cmsSession.adminId,
+      role: req.cmsSession.role,
+    };
   }
   return null;
 }
 
+async function callerCanAccess(ctx: AppContext, caller: ApiCaller, permissionCode: string): Promise<boolean> {
+  if (caller.authType === 'api_key') {
+    const scopes = caller.scopes || [];
+    return scopes.includes('platform:super:all') || scopes.includes(permissionCode);
+  }
+  if (typeof caller.adminId === 'number' && caller.role) {
+    return hasPermission(ctx, caller.adminId, caller.role, permissionCode, caller.tenantId);
+  }
+  return false;
+}
+
 /**
  * Versioned Universal REST API (/api/v1/*) per PDF Section 17.
- * Strictly tenant-scoped, consistent errors, calls shared CMS services.
+ * Strictly tenant-scoped, RBAC-enforced, calls shared CMS services.
  */
 export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/health', async (_req, reply) => {
@@ -55,6 +94,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/tenant', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
     const db = ctx.dbManager.get();
     const res = await db.query(
       `SELECT tenant_id, name, slug, status, is_primary, created_at FROM ${db.table('tenants')} WHERE tenant_id = ? LIMIT 1`,
@@ -66,6 +108,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/application', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
     const db = ctx.dbManager.get();
     const res = await db.query(
       `SELECT app_id, slug, name, description, theme_slug, status
@@ -78,6 +123,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/applications', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
     const db = ctx.dbManager.get();
     const res = await db.query(
       `SELECT app_id, slug, name, description, theme_slug, status
@@ -90,6 +138,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/search', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
     const q = String((req.query as { q?: string }).q || '').trim();
     const db = ctx.dbManager.get();
     const params: unknown[] = [caller.tenantId];
@@ -106,6 +157,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/files', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
+    }
     const db = ctx.dbManager.get();
     const res = await db.query(
       `SELECT file_id, original_name, mime_type, size_bytes, checksum_sha256, visibility, category, created_at
@@ -120,6 +174,14 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post('/api/v1/analytics/events', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (caller.authType === 'api_key') {
+      const scopes = caller.scopes || [];
+      if (!scopes.includes('platform:super:all') && !scopes.includes('analytics:write') && !scopes.includes('tenant:app:read')) {
+        return reply.code(403).send({ error: 'Forbidden: API key lacks analytics:write scope.' });
+      }
+    } else if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
     const body = (req.body || {}) as Record<string, unknown>;
     const eventName = String(body.event_name || '').trim();
     if (!eventName || !/^[a-z0-9_.-]{2,64}$/i.test(eventName)) {
@@ -138,6 +200,9 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/modules', async (req, reply) => {
     const caller = await resolveApiCaller(req, ctx);
     if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
     const db = ctx.dbManager.get();
     const res = await db.query(
       `SELECT module_key, module_number, name, contract_version, active_provider, local_status, central_status, health_status, removal_unlocked
@@ -145,5 +210,41 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
         ORDER BY module_number ASC`
     );
     return reply.send({ ok: true, data: res.rows });
+  });
+
+  // Governed Plugin SDK Gateway (PDF Section 17 & 18)
+  app.get('/api/v1/plugins/:pluginId/:operation', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    const { pluginId, operation } = req.params as { pluginId: string; operation: string };
+    const outcome = await executeGovernedPluginOperation(ctx, {
+      pluginId,
+      operationSegment: operation,
+      method: 'GET',
+      caller,
+      idempotencyKey: typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined,
+    });
+    if (!outcome.ok) {
+      return reply.code(outcome.statusCode).send({ ok: false, error: outcome.error });
+    }
+    return reply.code(outcome.statusCode).send(outcome.body);
+  });
+
+  app.post('/api/v1/plugins/:pluginId/:operation', async (req, reply) => {
+    const caller = await resolveApiCaller(req, ctx);
+    if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    const { pluginId, operation } = req.params as { pluginId: string; operation: string };
+    const outcome = await executeGovernedPluginOperation(ctx, {
+      pluginId,
+      operationSegment: operation,
+      method: 'POST',
+      caller,
+      payload: (req.body || {}) as Record<string, unknown>,
+      idempotencyKey: typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined,
+    });
+    if (!outcome.ok) {
+      return reply.code(outcome.statusCode).send({ ok: false, error: outcome.error });
+    }
+    return reply.code(outcome.statusCode).send(outcome.body);
   });
 }

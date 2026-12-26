@@ -12,10 +12,12 @@ import { formatBytes } from '../utilities/format.js';
 import { loadTrustedPublicKeys } from '../updater/crypto.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
+import { requirePermission } from '../enterprise/rbac-service.js';
 
 export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/updates', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     const cfg = ctx.configStore.get()!;
 
@@ -72,6 +74,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Streaming ZIP upload & cryptographic validation
   app.post('/updates/upload', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
 
     // Verify CSRF token from header (multipart fields are streamed after header check)
@@ -153,6 +156,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Remove a staged package
   app.post('/updates/staged/:stagedId/remove', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
@@ -168,6 +172,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Start update installation (requires password reauthentication + explicit confirmation)
   app.post('/updates/install', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
@@ -221,6 +226,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Live HTMX progress polling endpoint (survives refreshes and restarts)
   app.get('/updates/jobs/:jobId/status', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const { jobId } = req.params as { jobId: string };
     const job = await ctx.updateEngine.getJob(jobId);
     if (!job) {
@@ -237,6 +243,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Manual backup creation
   app.post('/updates/backups/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
@@ -263,6 +270,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   // Controlled rollback (requires password reauthentication)
   app.post('/updates/rollback', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 

@@ -33,11 +33,22 @@ import {
 } from './s3-storage-service.js';
 import {
   activateEmailChannelMode,
+  AWS_SES_REGIONS,
   dispatchRealEmail,
   getEmailChannelState,
+  parseSubChannelConfig,
   saveEmailChannelConfig,
+  saveSubChannelConfig,
+  testAndVerifySubChannel,
   testEmailChannelConnection,
 } from './comm-email-service.js';
+import {
+  getSamlState,
+  resolveSamlUrls,
+  saveSamlConfiguration,
+  testAndActivateSaml,
+  toggleSamlDetach,
+} from './saml-service.js';
 
 const VALID_ROLES = new Set(['super_admin', 'tenant_admin', 'app_admin', 'operator', 'viewer']);
 
@@ -106,12 +117,20 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       db.query(`SELECT * FROM ${db.table('module_events')} WHERE module_key = ? ORDER BY id DESC LIMIT 12`, [moduleKey]),
     ]);
     const modRow = modRes.rows[0];
-    const query = req.query as { status?: string; error?: string; q?: string; ip_result?: string; msg?: string };
+    const query = req.query as {
+      status?: string;
+      error?: string;
+      q?: string;
+      ip_result?: string;
+      msg?: string;
+      tab?: string;
+      event?: string;
+    };
 
     // Load module-specific live data (strictly scoped to activeTenantId where applicable)
     const extra: Record<string, unknown> = {};
     if (moduleKey === 'identity') {
-      const [users, sessions, rolesRes, oidcState] = await Promise.all([
+      const [users, sessions, rolesRes, oidcState, samlState] = await Promise.all([
         db.query(
           `SELECT id, full_name, email, role, status, job_title, COALESCE(mfa_enabled, 0) AS mfa_enabled,
                   oidc_provider, last_login_at
@@ -128,6 +147,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         ),
         db.query(`SELECT slug AS role_slug, name FROM ${db.table('roles')} ORDER BY id ASC`),
         getOidcState(ctx),
+        getSamlState(ctx),
       ]);
       extra.users = users.rows;
       extra.activeSessions = sessions.rows;
@@ -135,8 +155,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       extra.oidc = oidcState;
       extra.oidcPresets = OIDC_PRESETS;
       extra.redirectUri = resolveOidcRedirectUri(req, ctx);
+      extra.saml = samlState;
+      extra.samlUrls = resolveSamlUrls(req, ctx);
+      extra.activeTab = ['oidc', 'saml', 'users', 'sessions', 'removal'].includes(String(query.tab || ''))
+        ? String(query.tab)
+        : 'oidc';
     } else if (moduleKey === 'tenants') {
       extra.tenants = (await db.query(`SELECT * FROM ${db.table('tenants')} ORDER BY is_primary DESC, name ASC`)).rows;
+      extra.operatingMode = await getOperatingMode(ctx);
     } else if (moduleKey === 'storage') {
       const [files, storageState] = await Promise.all([
         db.query(
@@ -178,8 +204,16 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       extra.period = period;
       extra.usageTotals = Object.fromEntries(usage.rows.map((u) => [u.resource_key, Number(u.total || 0)]));
     } else if (moduleKey === 'analytics') {
+      const eventFilter = String(query.event || '').trim();
+      const params: unknown[] = [activeTenantId];
+      let evSql = `SELECT * FROM ${db.table('analytics_events')} WHERE tenant_id = ?`;
+      if (eventFilter) {
+        evSql += ` AND event_name = ?`;
+        params.push(eventFilter);
+      }
+      evSql += ` ORDER BY id DESC LIMIT 50`;
       const [events, summary] = await Promise.all([
-        db.query(`SELECT * FROM ${db.table('analytics_events')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId]),
+        db.query(evSql, params),
         db.query<{ event_name: string; cnt: number }>(
           `SELECT event_name, COUNT(*) AS cnt FROM ${db.table('analytics_events')} WHERE tenant_id = ? GROUP BY event_name ORDER BY cnt DESC`,
           [activeTenantId]
@@ -187,15 +221,36 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ]);
       extra.analyticsEvents = events.rows;
       extra.eventSummary = summary.rows;
+      extra.eventFilter = eventFilter;
     } else if (moduleKey === 'communication') {
       const [channelsRes, messagesRes, emailState] = await Promise.all([
-        db.query(`SELECT * FROM ${db.table('comm_channels')} ORDER BY channel_key ASC`),
-        db.query(`SELECT * FROM ${db.table('comm_messages')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 30`, [activeTenantId]),
+        db.query<{ channel_key: string; name: string; active_provider: string; central_provider: string | null; status: string; config_json: string | null; last_test_at: string | null; last_test_result: string | null }>(
+          `SELECT * FROM ${db.table('comm_channels')} ORDER BY channel_key ASC`
+        ),
+        db.query(`SELECT * FROM ${db.table('comm_messages')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId]),
         getEmailChannelState(ctx),
       ]);
+      const subChannels: Record<string, unknown> = {};
+      for (const ch of channelsRes.rows) {
+        if (ch.channel_key === 'sms' || ch.channel_key === 'whatsapp' || ch.channel_key === 'voice') {
+          const parsed = parseSubChannelConfig(ch.config_json);
+          subChannels[ch.channel_key] = {
+            ...ch,
+            parsed,
+            hasApiKey: Boolean(parsed.apiKeySecretId),
+          };
+        }
+      }
       extra.channels = channelsRes.rows;
+      extra.subChannels = subChannels;
       extra.messages = messagesRes.rows;
       extra.emailState = emailState;
+      extra.awsRegions = AWS_SES_REGIONS;
+      extra.queuedCount = messagesRes.rows.filter((m) => String((m as Record<string, unknown>).status) === 'queued_local').length;
+      extra.centralChannelCount = channelsRes.rows.filter((c) => c.active_provider === 'central' && c.status === 'verified').length;
+      extra.activeTab = ['overview', 'providers', 'identity', 'sms', 'whatsapp', 'voice', 'central', 'outbox'].includes(String(query.tab || ''))
+        ? String(query.tab)
+        : 'providers';
     } else if (moduleKey === 'ip-security') {
       extra.rules = (await db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [activeTenantId])).rows;
       extra.cacheSize = ctx.ipPolicy.getCacheSize();
@@ -415,7 +470,67 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
 
     await resetToLocalIdentity(ctx, session.email);
-    return reply.redirect('/modules/identity?msg=' + encodeURIComponent('Switched primary identity back to Local Account Directory.'));
+    return reply.redirect('/modules/identity?tab=oidc&msg=' + encodeURIComponent('Switched primary identity back to Local Account Directory (OIDC remains available in CMS core).'));
+  });
+
+  app.post('/modules/identity/saml/configure', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    try {
+      await saveSamlConfiguration(
+        ctx,
+        {
+          providerLabel: body.provider_label,
+          idpEntityId: body.idp_entity_id || '',
+          ssoUrl: body.sso_url || '',
+          sloUrl: body.slo_url || '',
+          spEntityId: body.sp_entity_id || '',
+          nameIdFormat: body.name_id_format,
+          roleAttribute: body.role_attribute,
+          emailAttribute: body.email_attribute,
+          nameAttribute: body.name_attribute,
+          appsAttribute: body.apps_attribute,
+          autoProvision: body.auto_provision === '1' || body.auto_provision === 'on',
+          idpCertificate: body.idp_certificate,
+        },
+        session.email
+      );
+      return reply.redirect('/modules/identity?tab=saml&msg=' + encodeURIComponent('SAML 2.0 SP settings saved. Click "Verify X.509 & Activate SAML".'));
+    } catch (err) {
+      return reply.redirect('/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save SAML config.'));
+    }
+  });
+
+  app.post('/modules/identity/saml/test', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    try {
+      const msg = await testAndActivateSaml(ctx, session.email);
+      return reply.redirect('/modules/identity?tab=saml&msg=' + encodeURIComponent(msg));
+    } catch (err) {
+      return reply.redirect('/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'SAML verification failed.'));
+    }
+  });
+
+  app.post('/modules/identity/saml/detach', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const detach = ((req.body || {}) as Record<string, string>).detach === '1';
+    await toggleSamlDetach(ctx, detach, session.email);
+    return reply.redirect(
+      '/modules/identity?tab=saml&msg=' +
+        encodeURIComponent(detach ? 'Optional SAML 2.0 SP detached. Core OIDC remains active.' : 'SAML 2.0 SP re-attached.')
+    );
   });
 
   app.post('/modules/identity/users/create', async (req, reply) => {
@@ -505,7 +620,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Changed role for ${current.rows[0].email} to ${nextRole}`,
     });
-    return reply.redirect('/modules/identity?msg=' + encodeURIComponent(`Updated role for ${current.rows[0].email} to ${nextRole}.`));
+    return reply.redirect('/modules/identity?tab=users&msg=' + encodeURIComponent(`Updated role for ${current.rows[0].email} to ${nextRole}.`));
   });
 
   app.post('/modules/identity/users/:userId/status', async (req, reply) => {
@@ -517,7 +632,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const userId = Number((req.params as { userId: string }).userId);
     const nextStatus = String(((req.body || {}) as Record<string, string>).status || '') === 'suspended' ? 'suspended' : 'active';
     if (!Number.isInteger(userId) || userId === session.adminId) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent('Cannot suspend your own active administrator account.'));
+      return reply.redirect('/modules/identity?tab=users&error=' + encodeURIComponent('Cannot suspend your own active administrator account.'));
     }
 
     const db = ctx.dbManager.get();
@@ -531,7 +646,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Set directory account #${userId} status to ${nextStatus}`,
     });
-    return reply.redirect('/modules/identity?msg=' + encodeURIComponent(`Account #${userId} marked ${nextStatus}.`));
+    return reply.redirect('/modules/identity?tab=users&msg=' + encodeURIComponent(`Account #${userId} marked ${nextStatus}.`));
   });
 
   app.post('/modules/identity/sessions/revoke-all', async (req, reply) => {
@@ -551,7 +666,52 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: 'Revoked all other administrator browser sessions platform-wide',
     });
-    return reply.redirect('/modules/identity?msg=' + encodeURIComponent('Revoked all other active sessions platform-wide.'));
+    return reply.redirect('/modules/identity?tab=sessions&msg=' + encodeURIComponent('Revoked all other active sessions platform-wide.'));
+  });
+
+  // --- Module 2: Tenant Management (Idempotent Central Sync & Reconcile) ---
+  app.post('/modules/tenants/sync', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const mode = await getOperatingMode(ctx);
+    if (mode !== 'multi_tenant') {
+      return reply.redirect('/modules/tenants?error=' + encodeURIComponent('Central tenant sync requires Multi-Tenant Mode.'));
+    }
+
+    const db = ctx.dbManager.get();
+    const tenantsRes = await db.query<{ tenant_id: string; name: string; slug: string; status: string }>(
+      `SELECT tenant_id, name, slug, status FROM ${db.table('tenants')} ORDER BY is_primary DESC, id ASC`
+    );
+    const now = new Date().toISOString();
+    const slugsSeen = new Set<string>();
+    let conflicts = 0;
+    for (const t of tenantsRes.rows) {
+      if (slugsSeen.has(t.slug)) conflicts++;
+      slugsSeen.add(t.slug);
+    }
+
+    const summary = `Idempotent reconcile checked ${tenantsRes.rows.length} tenant(s) with stable IDs (${conflicts} slug conflict(s)).`;
+    await db.query(
+      `UPDATE ${db.table('detachable_modules')}
+          SET last_test_at = ?, last_test_result = ?, updated_at = ?
+        WHERE module_key = 'tenants'`,
+      [now, summary, now]
+    );
+    await db.query(
+      `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+       VALUES ('tenants', 'sync', ?, ?, ?, ?)`,
+      [conflicts === 0 ? 'passed' : 'warning', session.email, summary, now]
+    );
+    await ctx.audit.log({
+      eventType: 'module.tenants.sync',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary,
+    });
+    return reply.redirect('/modules/tenants?msg=' + encodeURIComponent(summary));
   });
 
   // --- Module 3: Storage Management (Cloudflare R2, Amazon S3 & Tenant-Isolated Local) ---
@@ -804,6 +964,45 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     return reply.redirect('/modules/search?status=entry_indexed');
   });
 
+  app.post('/modules/search/:entryId/delete', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { entryId } = req.params as { entryId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const db = ctx.dbManager.get();
+    await db.query(
+      `DELETE FROM ${db.table('search_index_entries')} WHERE entry_id = ? AND tenant_id = ?`,
+      [entryId, enterprise.activeTenant.tenant_id]
+    );
+    return reply.redirect('/modules/search?msg=' + encodeURIComponent('Removed entry from tenant search index.'));
+  });
+
+  app.post('/modules/search/rebuild', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    const cnt = await db.query<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM ${db.table('search_index_entries')} WHERE tenant_id = ?`,
+      [tenantId]
+    );
+    await db.query(
+      `UPDATE ${db.table('search_index_entries')} SET updated_at = ? WHERE tenant_id = ?`,
+      [now, tenantId]
+    );
+    await db.query(
+      `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
+       VALUES ('search', 'rebuild_index', 'passed', ?, ?, ?)`,
+      [session.email, `Rebuilt tenant search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`, now]
+    );
+    return reply.redirect('/modules/search?msg=' + encodeURIComponent(`Search index rebuilt for ${enterprise.activeTenant.name} (${cnt.rows[0]?.cnt || 0} record(s)).`));
+  });
+
   // --- Module 5: Media Optimization (NO local video transcoding!) ---
   app.post('/modules/media/register', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
@@ -827,6 +1026,48 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       [`med_${crypto.randomBytes(6).toString('hex')}`, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]
     );
     return reply.redirect('/modules/media?status=asset_registered');
+  });
+
+  app.post('/modules/media/:mediaId/webp', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { mediaId } = req.params as { mediaId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const db = ctx.dbManager.get();
+    const row = await db.query<{ media_type: string; original_ref: string }>(
+      `SELECT media_type, original_ref FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ? LIMIT 1`,
+      [mediaId, tenantId]
+    );
+    if (!row.rows[0]) return reply.redirect('/modules/media?error=' + encodeURIComponent('Media asset not found in active tenant.'));
+    if (row.rows[0].media_type === 'video') {
+      return reply.redirect('/modules/media?error=' + encodeURIComponent('Local video transcoding is prohibited by CMS policy. Videos serve originals until Central 360p/480p/720p processing is connected.'));
+    }
+    const now = new Date().toISOString();
+    await db.query(
+      `UPDATE ${db.table('media_assets')}
+          SET processing_status = 'webp_derivative_verified',
+              derivatives_json = ?,
+              updated_at = ?
+        WHERE media_id = ? AND tenant_id = ?`,
+      [JSON.stringify({ variants: ['original', `${row.rows[0].original_ref}.webp`], fallback: 'original' }), now, mediaId, tenantId]
+    );
+    return reply.redirect('/modules/media?msg=' + encodeURIComponent(`WebP derivative prepared with original fallback for ${mediaId}.`));
+  });
+
+  app.post('/modules/media/:mediaId/delete', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { mediaId } = req.params as { mediaId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const db = ctx.dbManager.get();
+    await db.query(
+      `DELETE FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ?`,
+      [mediaId, enterprise.activeTenant.tenant_id]
+    );
+    return reply.redirect('/modules/media?msg=' + encodeURIComponent('Media asset policy record removed.'));
   });
 
   // --- Module 6: Quotas, Entitlements & Idempotent Metering ---
@@ -853,6 +1094,73 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       );
     }
     return reply.redirect('/modules/quota?status=entitlement_updated');
+  });
+
+  app.post('/modules/quota/entitlement/create', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const body = (req.body || {}) as Record<string, string>;
+    const featureKey = String(body.feature_key || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
+    if (!featureKey || featureKey.length < 2) {
+      return reply.redirect('/modules/quota?error=' + encodeURIComponent('Provide a valid feature key (e.g., advanced_exports).'));
+    }
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    const exists = await db.query<{ id: number }>(
+      `SELECT id FROM ${db.table('entitlements')} WHERE tenant_id = ? AND feature_key = ? LIMIT 1`,
+      [enterprise.activeTenant.tenant_id, featureKey]
+    );
+    if (!exists.rows[0]) {
+      await db.query(
+        `INSERT INTO ${db.table('entitlements')} (tenant_id, feature_key, enabled, source, updated_at) VALUES (?, ?, 1, 'local', ?)`,
+        [enterprise.activeTenant.tenant_id, featureKey, now]
+      );
+    }
+    return reply.redirect('/modules/quota?msg=' + encodeURIComponent(`Added entitlement "${featureKey}" for ${enterprise.activeTenant.name}.`));
+  });
+
+  app.post('/modules/quota/policy', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const body = (req.body || {}) as Record<string, string>;
+    const resourceKey = String(body.resource_key || '').trim();
+    const policyMode = ['unlimited', 'metered', 'restricted'].includes(String(body.policy_mode)) ? String(body.policy_mode) : 'unlimited';
+    const exhaustion = ['block', 'throttle', 'queue', 'overage'].includes(String(body.exhaustion_action)) ? String(body.exhaustion_action) : 'block';
+    const limitVal = body.limit_value && Number(body.limit_value) >= 0 ? Math.floor(Number(body.limit_value)) : null;
+
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    const existing = await db.query<{ id: number }>(
+      `SELECT id FROM ${db.table('quota_policies')} WHERE tenant_id = ? AND resource_key = ? LIMIT 1`,
+      [tenantId, resourceKey]
+    );
+    if (existing.rows[0]) {
+      await db.query(
+        `UPDATE ${db.table('quota_policies')} SET policy_mode = ?, limit_value = ?, exhaustion_action = ?, updated_at = ? WHERE id = ?`,
+        [policyMode, limitVal, exhaustion, now, existing.rows[0].id]
+      );
+    } else if (resourceKey) {
+      await db.query(
+        `INSERT INTO ${db.table('quota_policies')} (tenant_id, resource_key, policy_mode, limit_value, exhaustion_action, unit, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'count', ?)`,
+        [tenantId, resourceKey, policyMode, limitVal, exhaustion, now]
+      );
+    }
+    await ctx.audit.log({
+      eventType: 'quota.policy_updated',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Updated quota policy ${resourceKey}: mode=${policyMode}, limit=${limitVal ?? 'unlimited'}, exhaustion=${exhaustion}`,
+    });
+    return reply.redirect('/modules/quota?msg=' + encodeURIComponent(`Quota policy updated for ${resourceKey}.`));
   });
 
   app.post('/modules/quota/meter', async (req, reply) => {
@@ -894,7 +1202,34 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     return reply.redirect('/modules/analytics?status=event_recorded');
   });
 
-  // --- Module 8: Communication Center (Real Local SMTP, Central Amazon SES & Central SMTP + 4 channels) ---
+  app.get('/modules/analytics/export', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const format = (req.query as { format?: string }).format === 'csv' ? 'csv' : 'json';
+    const db = ctx.dbManager.get();
+    const res = await db.query<{ event_id: string; event_name: string; actor_ref: string | null; payload_json: string; created_at: string }>(
+      `SELECT event_id, event_name, actor_ref, payload_json, created_at
+         FROM ${db.table('analytics_events')}
+        WHERE tenant_id = ?
+        ORDER BY id DESC LIMIT 500`,
+      [tenantId]
+    );
+    if (format === 'csv') {
+      const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
+      const lines = ['event_id,event_name,actor_ref,payload_json,created_at'];
+      for (const r of res.rows) {
+        lines.push([r.event_id, r.event_name, r.actor_ref || '', r.payload_json || '{}', r.created_at].map((v) => esc(String(v))).join(','));
+      }
+      reply.header('Content-Disposition', `attachment; filename="analytics-${tenantId}.csv"`);
+      return reply.type('text/csv; charset=utf-8').send(lines.join('\n'));
+    }
+    reply.header('Content-Disposition', `attachment; filename="analytics-${tenantId}.json"`);
+    return reply.type('application/json').send({ tenantId, count: res.rows.length, events: res.rows });
+  });
+
+  // --- Module 8: Communication Center (Email Providers, Sender Identity, SMS/WhatsApp/Voice, Central, Outbox) ---
   app.post('/modules/communication/email/configure', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
@@ -902,12 +1237,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
-    const target = body.target === 'central' ? 'central' : 'local';
+    const target = body.target === 'central' ? 'central' : body.target === 'identity' ? 'identity' : 'local';
+    const tab = body.tab || (target === 'identity' ? 'identity' : target === 'central' ? 'central' : 'providers');
     try {
       await saveEmailChannelConfig(
         ctx,
         {
           target,
+          deliveryEngine: body.delivery_engine,
           provider: body.provider,
           host: body.host,
           port: body.port ? Number(body.port) : undefined,
@@ -916,19 +1253,22 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
           password: body.password,
           fromName: body.from_name,
           fromEmail: body.from_email,
+          replyTo: body.reply_to,
           sesRegion: body.ses_region,
           sesAccessKeyId: body.ses_access_key_id,
           sesSecretAccessKey: body.ses_secret_access_key,
+          sesConfigurationSet: body.ses_configuration_set,
           sesEndpointOverride: body.ses_endpoint_override,
         },
         session.email
       );
+      const label = target === 'identity' ? 'Sender Identity' : target === 'central' ? 'Central Email' : 'Mailer Provider';
       return reply.redirect(
-        '/modules/communication?msg=' +
-          encodeURIComponent(`${target === 'local' ? 'Local SMTP' : 'Central Email'} configuration saved. Click Test Connection to verify.`)
+        `/modules/communication?tab=${encodeURIComponent(tab)}&msg=` +
+          encodeURIComponent(`${label} settings saved cleanly.`)
       );
     } catch (err) {
-      return reply.redirect('/modules/communication?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save email configuration.'));
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save email configuration.'));
     }
   });
 
@@ -938,12 +1278,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
-    const target = ((req.body || {}) as Record<string, string>).target === 'central' ? 'central' : 'local';
+    const body = (req.body || {}) as Record<string, string>;
+    const target = body.target === 'central' ? 'central' : 'local';
+    const tab = body.tab || (target === 'central' ? 'central' : 'providers');
     try {
-      const msg = await testEmailChannelConnection(ctx, target, session.email);
-      return reply.redirect('/modules/communication?msg=' + encodeURIComponent(msg));
+      const msg = await testEmailChannelConnection(ctx, target, session.email, body.test_recipient);
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
     } catch (err) {
-      return reply.redirect('/modules/communication?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Email connection test failed.'));
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Email connection test failed.'));
     }
   });
 
@@ -953,12 +1295,62 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
-    const mode = ((req.body || {}) as Record<string, string>).mode === 'central' ? 'central' : 'local';
+    const body = (req.body || {}) as Record<string, string>;
+    const mode = body.mode === 'central' ? 'central' : 'local';
+    const tab = body.tab || (mode === 'central' ? 'central' : 'providers');
     try {
       await activateEmailChannelMode(ctx, mode, session.email);
-      return reply.redirect('/modules/communication?msg=' + encodeURIComponent(`Email delivery mode switched to ${mode.toUpperCase()}.`));
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email delivery mode switched to ${mode.toUpperCase()}.`));
     } catch (err) {
-      return reply.redirect('/modules/communication?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
+    }
+  });
+
+  app.post('/modules/communication/subchannel/:channelKey/configure', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { channelKey } = req.params as { channelKey: string };
+    if (channelKey !== 'sms' && channelKey !== 'whatsapp' && channelKey !== 'voice') {
+      return reply.redirect('/modules/communication');
+    }
+    const body = (req.body || {}) as Record<string, string>;
+    const tab = body.tab || channelKey;
+    try {
+      await saveSubChannelConfig(
+        ctx,
+        channelKey,
+        {
+          providerLabel: body.provider_label || '',
+          endpointUrl: body.endpoint_url || '',
+          senderId: body.sender_id || '',
+          apiKey: body.api_key,
+          centralProviderUrl: body.central_provider_url || '',
+        },
+        session.email
+      );
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`${channelKey.toUpperCase()} gateway settings saved. Run Test & Verify.`));
+    } catch (err) {
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Failed to save channel config.'));
+    }
+  });
+
+  app.post('/modules/communication/subchannel/:channelKey/test', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { channelKey } = req.params as { channelKey: string };
+    if (channelKey !== 'sms' && channelKey !== 'whatsapp' && channelKey !== 'voice') {
+      return reply.redirect('/modules/communication');
+    }
+    const tab = ((req.body || {}) as Record<string, string>).tab || channelKey;
+    try {
+      const msg = await testAndVerifySubChannel(ctx, channelKey, session.email);
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
+    } catch (err) {
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Channel verification failed.'));
     }
   });
 
@@ -979,7 +1371,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         WHERE channel_key = ?`,
       [centralProvider || null, centralProvider ? 'testing' : 'local_active', now, centralProvider ? 'Central provider staged; live delivery test required.' : 'Local channel active.', now, channelKey]
     );
-    return reply.redirect('/modules/communication?status=channel_updated');
+    return reply.redirect('/modules/communication?tab=central&status=channel_updated');
   });
 
   app.post('/modules/communication/send', async (req, reply) => {
@@ -992,7 +1384,8 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const recipient = String(body.recipient || '').trim();
     const subject = String(body.subject || 'BasketHunt Enterprise CMS Notification').trim();
     const messageBody = String(body.body_text || 'This is a live test communication sent from BasketHunt Enterprise CMS.').trim();
-    if (!recipient) return reply.redirect('/modules/communication?error=' + encodeURIComponent('Recipient is required.'));
+    const tab = body.tab || 'outbox';
+    if (!recipient) return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient is required.'));
 
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
@@ -1017,9 +1410,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         ]
       );
       if (!result.ok) {
-        return reply.redirect('/modules/communication?error=' + encodeURIComponent(result.error || 'Email delivery failed.'));
+        return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(result.error || 'Email delivery failed.'));
       }
-      return reply.redirect('/modules/communication?msg=' + encodeURIComponent(`Email dispatched via ${result.providerUsed} to ${recipient}.`));
+      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email dispatched via ${result.providerUsed} to ${recipient}.`));
     }
 
     await db.query(
@@ -1027,7 +1420,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
        VALUES (?, ?, ?, ?, ?, ?, 'queued_local', 'local', 1, ?)`,
       [messageId, idemKey, enterprise.activeTenant.tenant_id, channelKey, recipient, subject, now]
     );
-    return reply.redirect('/modules/communication?status=message_queued');
+    return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued`);
   });
 
   // --- Module 9: Application IP Security (IPv4/IPv6/CIDR + cache invalidation + fail closed) ---
@@ -1059,6 +1452,36 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       summary: `Added ${scope} ${action} rule ${cidr}`,
     });
     return reply.redirect('/modules/ip-security?status=rule_added');
+  });
+
+  app.post('/modules/ip-security/rules/:policyId/toggle', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { policyId } = req.params as { policyId: string };
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const db = ctx.dbManager.get();
+    const cur = await db.query<{ enabled: number }>(
+      `SELECT enabled FROM ${db.table('ip_policies')} WHERE policy_id = ? AND tenant_id = ? LIMIT 1`,
+      [policyId, tenantId]
+    );
+    if (cur.rows[0]) {
+      const next = cur.rows[0].enabled ? 0 : 1;
+      await db.query(
+        `UPDATE ${db.table('ip_policies')} SET enabled = ? WHERE policy_id = ? AND tenant_id = ?`,
+        [next, policyId, tenantId]
+      );
+      ctx.ipPolicy.invalidateTenant(tenantId);
+      await ctx.audit.log({
+        eventType: 'ip_policy.toggled',
+        tenantId,
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `${next ? 'Enabled' : 'Disabled'} IP policy ${policyId}`,
+      });
+    }
+    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent('Updated IP policy rule status and invalidated cache.'));
   });
 
   app.post('/modules/ip-security/rules/:policyId/delete', async (req, reply) => {

@@ -13,6 +13,7 @@ export interface ActiveSession {
   userAgent: string;
   reauthVerifiedAt: string | null;
   oidcIdToken: string | null;
+  activeTenantId: string | null;
   expiresAt: string;
   createdAt: string;
   lastSeenAt: string;
@@ -80,32 +81,49 @@ export class SessionService {
     const sessionsTbl = db.table('sessions');
     const adminsTbl = db.table('administrators');
 
-    const res = await db.query<{
-      id: string;
-      admin_id: number;
-      csrf_token: string;
-      ip_address: string;
-      user_agent: string;
-      reauth_verified_at: string | null;
-      oidc_id_token: string | null;
-      expires_at: string;
-      created_at: string;
-      last_seen_at: string;
-      revoked_at: string | null;
-      email: string;
-      full_name: string;
-      role: string;
-      status: string;
-    }>(
-      `SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
-              s.oidc_id_token, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
-              a.email, a.full_name, a.role, a.status
-         FROM ${sessionsTbl} s
-         JOIN ${adminsTbl} a ON a.id = s.admin_id
-        WHERE s.id = ?
-        LIMIT 1`,
-      [idHash]
-    );
+    let res: {
+      rows: Array<{
+        id: string;
+        admin_id: number;
+        csrf_token: string;
+        ip_address: string;
+        user_agent: string;
+        reauth_verified_at: string | null;
+        oidc_id_token: string | null;
+        active_tenant_id?: string | null;
+        expires_at: string;
+        created_at: string;
+        last_seen_at: string;
+        revoked_at: string | null;
+        email: string;
+        full_name: string;
+        role: string;
+        status: string;
+      }>;
+    };
+    try {
+      res = await db.query(
+        `SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
+                s.oidc_id_token, s.active_tenant_id, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
+                a.email, a.full_name, a.role, a.status
+           FROM ${sessionsTbl} s
+           JOIN ${adminsTbl} a ON a.id = s.admin_id
+          WHERE s.id = ?
+          LIMIT 1`,
+        [idHash]
+      );
+    } catch {
+      res = await db.query(
+        `SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
+                s.oidc_id_token, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
+                a.email, a.full_name, a.role, a.status
+           FROM ${sessionsTbl} s
+           JOIN ${adminsTbl} a ON a.id = s.admin_id
+          WHERE s.id = ?
+          LIMIT 1`,
+        [idHash]
+      );
+    }
 
     const row = res.rows[0];
     if (!row) return null;
@@ -135,10 +153,23 @@ export class SessionService {
       userAgent: row.user_agent,
       reauthVerifiedAt: row.reauth_verified_at,
       oidcIdToken: row.oidc_id_token || null,
+      activeTenantId: row.active_tenant_id || null,
       expiresAt: row.expires_at,
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
     };
+  }
+
+  public async setActiveTenant(sessionIdHash: string, tenantId: string | null): Promise<void> {
+    const db = this.getDb();
+    try {
+      await db.query(
+        `UPDATE ${db.table('sessions')} SET active_tenant_id = ? WHERE id = ?`,
+        [tenantId || null, sessionIdHash]
+      );
+    } catch {
+      // Migration 0005 may not exist in early test fixtures
+    }
   }
 
   public isReauthFresh(session: ActiveSession): boolean {

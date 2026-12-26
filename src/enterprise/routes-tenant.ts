@@ -7,6 +7,7 @@ import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp } from '../middleware/security.js';
 import { assertTenantAccess, buildEnterpriseViewData } from './enterprise-context.js';
 import { isValidCidrOrIp } from './ip-policy.js';
+import { requirePermission } from './rbac-service.js';
 
 /**
  * Isolated Tenant Administrator / Application Admin panel.
@@ -112,13 +113,21 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
     }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:users:manage', tenantId))) {
+      return;
+    }
 
     const body = (req.body || {}) as Record<string, string>;
     const fullName = String(body.full_name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const requestedRole = String(body.role_slug || 'app_admin');
-    const safeRole = ['tenant_admin', 'app_admin', 'viewer'].includes(requestedRole) ? requestedRole : 'app_admin';
+    const requestedRole = String(body.role_slug || 'app_admin').trim();
+    const dbCheck = ctx.dbManager.get();
+    const roleCheck = await dbCheck.query<{ slug: string; scope: string }>(
+      `SELECT slug, scope FROM ${dbCheck.table('roles')} WHERE slug = ? AND scope = 'tenant' LIMIT 1`,
+      [requestedRole]
+    );
+    const safeRole = roleCheck.rows[0]?.slug || 'app_admin';
 
     if (fullName.length < 2 || !email.includes('@')) {
       return reply.redirect('/tenant/users?error=' + encodeURIComponent('Provide a valid full name and email address.'));
@@ -184,6 +193,9 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
     }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
+    }
 
     const body = (req.body || {}) as Record<string, string>;
     const cidr = String(body.cidr_rule || '').trim();
@@ -219,6 +231,9 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (!(await requirePermission(req, reply, ctx, 'tenant:ip:manage', tenantId))) {
+      return;
     }
 
     const { policyId } = req.params as { policyId: string };

@@ -4,16 +4,42 @@ import tls from 'node:tls';
 import type { AppContext } from '../core/app-context.js';
 
 export type SmtpSecurityMode = 'starttls' | 'tls' | 'plain';
+export type LocalDeliveryEngine = 'smtp' | 'amazon_ses';
 export type CentralEmailProvider = 'amazon_ses' | 'central_smtp';
 
+export const AWS_SES_REGIONS: Array<{ code: string; label: string }> = [
+  { code: 'ap-south-1', label: 'ap-south-1 — Asia Pacific (Mumbai)' },
+  { code: 'ap-south-2', label: 'ap-south-2 — Asia Pacific (Hyderabad)' },
+  { code: 'us-east-1', label: 'us-east-1 — US East (N. Virginia)' },
+  { code: 'us-east-2', label: 'us-east-2 — US East (Ohio)' },
+  { code: 'us-west-1', label: 'us-west-1 — US West (N. California)' },
+  { code: 'us-west-2', label: 'us-west-2 — US West (Oregon)' },
+  { code: 'eu-west-1', label: 'eu-west-1 — Europe (Ireland)' },
+  { code: 'eu-west-2', label: 'eu-west-2 — Europe (London)' },
+  { code: 'eu-central-1', label: 'eu-central-1 — Europe (Frankfurt)' },
+  { code: 'ap-southeast-1', label: 'ap-southeast-1 — Asia Pacific (Singapore)' },
+  { code: 'ap-southeast-2', label: 'ap-southeast-2 — Asia Pacific (Sydney)' },
+  { code: 'ap-northeast-1', label: 'ap-northeast-1 — Asia Pacific (Tokyo)' },
+  { code: 'me-south-1', label: 'me-south-1 — Middle East (Bahrain)' },
+  { code: 'ca-central-1', label: 'ca-central-1 — Canada (Central)' },
+  { code: 'sa-east-1', label: 'sa-east-1 — South America (São Paulo)' },
+];
+
 export interface LocalSmtpConfig {
+  deliveryEngine: LocalDeliveryEngine;
   host: string;
   port: number;
   security: SmtpSecurityMode;
   username: string;
   passwordSecretId: string | null;
+  sesRegion: string;
+  sesAccessKeySecretId: string | null;
+  sesSecretKeySecretId: string | null;
+  sesConfigurationSet: string;
+  sesEndpointOverride: string;
   fromName: string;
   fromEmail: string;
+  replyTo: string;
   verifiedAt: string | null;
 }
 
@@ -27,6 +53,7 @@ export interface CentralEmailConfig {
   sesRegion: string;
   sesAccessKeySecretId: string | null;
   sesSecretKeySecretId: string | null;
+  sesConfigurationSet: string;
   sesEndpointOverride: string;
   fromName: string;
   fromEmail: string;
@@ -41,20 +68,37 @@ export interface EmailChannelState {
   local: LocalSmtpConfig;
   central: CentralEmailConfig;
   hasLocalPassword: boolean;
+  hasLocalSesKeys: boolean;
   hasCentralPassword: boolean;
   hasSesKeys: boolean;
+}
+
+export interface SubChannelConfig {
+  providerLabel: string;
+  endpointUrl: string;
+  senderId: string;
+  apiKeySecretId: string | null;
+  centralProviderUrl: string;
+  verifiedAt: string | null;
 }
 
 function defaultEmailConfig(): { local: LocalSmtpConfig; central: CentralEmailConfig } {
   return {
     local: {
+      deliveryEngine: 'smtp',
       host: '',
       port: 587,
       security: 'starttls',
       username: '',
       passwordSecretId: null,
+      sesRegion: 'ap-south-1',
+      sesAccessKeySecretId: null,
+      sesSecretKeySecretId: null,
+      sesConfigurationSet: '',
+      sesEndpointOverride: '',
       fromName: 'BasketHunt CMS',
       fromEmail: '',
+      replyTo: '',
       verifiedAt: null,
     },
     central: {
@@ -64,9 +108,10 @@ function defaultEmailConfig(): { local: LocalSmtpConfig; central: CentralEmailCo
       security: 'starttls',
       username: '',
       passwordSecretId: null,
-      sesRegion: 'us-east-1',
+      sesRegion: 'ap-south-1',
       sesAccessKeySecretId: null,
       sesSecretKeySecretId: null,
+      sesConfigurationSet: '',
       sesEndpointOverride: '',
       fromName: 'BasketHunt Central Mail',
       fromEmail: '',
@@ -81,8 +126,15 @@ function parseEmailConfigJson(raw: string | null | undefined): { local: LocalSmt
   try {
     const parsed = JSON.parse(raw) as Partial<{ local: Partial<LocalSmtpConfig>; central: Partial<CentralEmailConfig> }>;
     return {
-      local: { ...def.local, ...(parsed.local || {}) },
-      central: { ...def.central, ...(parsed.central || {}) },
+      local: {
+        ...def.local,
+        ...(parsed.local || {}),
+        deliveryEngine: parsed.local?.deliveryEngine === 'amazon_ses' ? 'amazon_ses' : 'smtp',
+      },
+      central: {
+        ...def.central,
+        ...(parsed.central || {}),
+      },
     };
   } catch {
     return def;
@@ -113,6 +165,7 @@ export async function getEmailChannelState(ctx: AppContext): Promise<EmailChanne
     local: cfg.local,
     central: cfg.central,
     hasLocalPassword: Boolean(cfg.local.passwordSecretId),
+    hasLocalSesKeys: Boolean(cfg.local.sesAccessKeySecretId && cfg.local.sesSecretKeySecretId),
     hasCentralPassword: Boolean(cfg.central.passwordSecretId),
     hasSesKeys: Boolean(cfg.central.sesAccessKeySecretId && cfg.central.sesSecretKeySecretId),
   };
@@ -120,7 +173,7 @@ export async function getEmailChannelState(ctx: AppContext): Promise<EmailChanne
 
 function assertValidHostOrEndpoint(host: string): void {
   const h = host.trim().toLowerCase();
-  if (!h) throw new Error('SMTP host is required.');
+  if (!h) throw new Error('Host is required.');
   if (h === '169.254.169.254' || h === 'metadata.google.internal') {
     throw new Error('Metadata IP/host is not permitted.');
   }
@@ -326,6 +379,7 @@ export async function sendSmtpEmail(params: {
   password: string;
   fromName: string;
   fromEmail: string;
+  replyTo?: string;
   to: string;
   subject: string;
   textBody: string;
@@ -346,9 +400,10 @@ export async function sendSmtpEmail(params: {
       .replace(/\r?\n/g, '\r\n')
       .replace(/^\./gm, '..');
 
-    const rawMime = [
+    const headers = [
       `From: "${safeFromName}" <${params.fromEmail}>`,
       `To: <${params.to}>`,
+      ...(params.replyTo ? [`Reply-To: <${params.replyTo.replace(/[\r\n<>]/g, '')}>`] : []),
       `Subject: ${safeSubject}`,
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: ${msgId}`,
@@ -357,9 +412,9 @@ export async function sendSmtpEmail(params: {
       '',
       safeBody,
       '.',
-    ].join('\r\n');
+    ];
 
-    socket.write(`${rawMime}\r\n`);
+    socket.write(`${headers.join('\r\n')}\r\n`);
     await reader.readResponse([250]);
     reader.sendLine('QUIT');
     await reader.readResponse([221]).catch(() => undefined);
@@ -373,7 +428,7 @@ function hmacSha256(key: Buffer | string, data: string): Buffer {
   return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
 }
 
-async function signedSesFetch(params: {
+export async function signedSesFetch(params: {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
@@ -381,7 +436,7 @@ async function signedSesFetch(params: {
   method: 'GET' | 'POST';
   path: string;
   bodyObj?: Record<string, unknown>;
-}): Promise<{ ok: boolean; status: number; data: Record<string, unknown>; rawText: string }> {
+}): Promise<{ ok: boolean; status: number; data: Record<string, unknown>; rawText: string; errorType: string }> {
   const endpointRaw = params.endpointOverride?.trim()
     ? params.endpointOverride.trim()
     : `https://email.${params.region}.amazonaws.com`;
@@ -446,22 +501,173 @@ async function signedSesFetch(params: {
       signal: controller.signal,
     });
     const rawText = await res.text();
+    const errorType = String(res.headers.get('x-amzn-errortype') || '');
     let data: Record<string, unknown> = {};
     try {
       data = JSON.parse(rawText) as Record<string, unknown>;
     } catch {
       // ignore non-json
     }
-    return { ok: res.ok, status: res.status, data, rawText };
+    return { ok: res.ok, status: res.status, data, rawText, errorType };
   } finally {
     clearTimeout(timer);
   }
 }
 
+const INVALID_SIGV4_CRED_PATTERNS = [
+  'InvalidSignatureException',
+  'SignatureDoesNotMatch',
+  'InvalidClientTokenId',
+  'UnrecognizedClientException',
+  'IncompleteSignature',
+  'ExpiredTokenException',
+  'InvalidAccessKeyId',
+];
+
+async function verifySesCredentialsOrSendTest(params: {
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  configurationSet?: string;
+  endpointOverride?: string;
+  fromName?: string;
+  fromEmail?: string;
+  testRecipient?: string;
+}): Promise<string> {
+  const probe = await signedSesFetch({
+    region: params.region,
+    accessKeyId: params.accessKeyId,
+    secretAccessKey: params.secretAccessKey,
+    endpointOverride: params.endpointOverride,
+    method: 'GET',
+    path: '/v2/email/account',
+  });
+
+  if (probe.ok) {
+    if (params.testRecipient && params.fromEmail) {
+      const testSend = await sendViaSesV2({
+        region: params.region,
+        accessKeyId: params.accessKeyId,
+        secretAccessKey: params.secretAccessKey,
+        configurationSet: params.configurationSet,
+        endpointOverride: params.endpointOverride,
+        fromName: params.fromName || 'BasketHunt CMS',
+        fromEmail: params.fromEmail,
+        to: params.testRecipient,
+        subject: 'BasketHunt CMS · Amazon SES v2 Connection Test',
+        body: 'This test confirms Amazon SES v2 outbound delivery is working cleanly.',
+      });
+      if (!testSend.ok) {
+        throw new Error(testSend.error || 'Amazon SES account probe succeeded, but outbound test email failed.');
+      }
+      return `Amazon SES v2 (${params.region}) verified & live test sent to ${params.testRecipient} (MessageId: ${testSend.externalId || 'ok'}).`;
+    }
+    return `Amazon SES v2 (${params.region}) verified cleanly.`;
+  }
+
+  const combinedErr = `${probe.errorType} ${probe.rawText}`;
+  if (INVALID_SIGV4_CRED_PATTERNS.some((pat) => combinedErr.includes(pat))) {
+    throw new Error(`Amazon SES authentication failed: Invalid IAM Access Key ID or Secret Access Key signature.`);
+  }
+
+  // Send-only IAM policies intentionally omit `ses:GetAccount` and return HTTP 403 AccessDeniedException
+  // AFTER AWS SigV4 verifies the IAM user identity (e.g. `User: arn:aws:iam::...:user/... is not authorized to perform: ses:GetAccount`).
+  const isSendOnlyGetAccountDenied =
+    probe.status === 403 &&
+    (combinedErr.includes('ses:GetAccount') ||
+      combinedErr.includes('AccessDenied') ||
+      combinedErr.includes('is not authorized to perform'));
+
+  if (!isSendOnlyGetAccountDenied) {
+    throw new Error(`Amazon SES connection probe failed (HTTP ${probe.status}): ${probe.rawText.slice(0, 220)}`);
+  }
+
+  if (params.testRecipient) {
+    if (!params.fromEmail) {
+      throw new Error('Save a Verified Sender Email under Sender Identity before running a live test delivery.');
+    }
+    const testSend = await sendViaSesV2({
+      region: params.region,
+      accessKeyId: params.accessKeyId,
+      secretAccessKey: params.secretAccessKey,
+      configurationSet: params.configurationSet,
+      endpointOverride: params.endpointOverride,
+      fromName: params.fromName || 'BasketHunt CMS',
+      fromEmail: params.fromEmail,
+      to: params.testRecipient,
+      subject: 'BasketHunt CMS · Amazon SES v2 Live Send Test',
+      body: 'Your send-only IAM credentials signed and delivered this outbound email through Amazon SES v2.',
+    });
+    if (!testSend.ok) {
+      throw new Error(testSend.error || 'Amazon SES send-only probe failed outbound delivery.');
+    }
+    return `Amazon SES v2 (${params.region}) IAM signature & ses:SendEmail verified via live test to ${params.testRecipient}.`;
+  }
+
+  return `Amazon SES v2 (${params.region}) SigV4 IAM signature verified (send-only IAM policy supported; ses:GetAccount optional).`;
+}
+
+async function sendViaSesV2(params: {
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  configurationSet?: string;
+  endpointOverride?: string;
+  fromName: string;
+  fromEmail: string;
+  replyTo?: string;
+  to: string;
+  subject: string;
+  body: string;
+}): Promise<{ ok: boolean; externalId?: string; error?: string }> {
+  const fromFormatted = params.fromName
+    ? `${params.fromName.replace(/[<>"]/g, '')} <${params.fromEmail}>`
+    : params.fromEmail;
+
+  const bodyObj: Record<string, unknown> = {
+    FromEmailAddress: fromFormatted,
+    Destination: { ToAddresses: [params.to] },
+    Content: {
+      Simple: {
+        Subject: { Data: params.subject, Charset: 'UTF-8' },
+        Body: { Text: { Data: params.body, Charset: 'UTF-8' } },
+      },
+    },
+  };
+  if (params.replyTo && params.replyTo.includes('@')) {
+    bodyObj.ReplyToAddresses = [params.replyTo.trim()];
+  }
+  if (params.configurationSet && params.configurationSet.trim()) {
+    bodyObj.ConfigurationSetName = params.configurationSet.trim();
+  }
+
+  const res = await signedSesFetch({
+    region: params.region,
+    accessKeyId: params.accessKeyId,
+    secretAccessKey: params.secretAccessKey,
+    endpointOverride: params.endpointOverride,
+    method: 'POST',
+    path: '/v2/email/outbound-emails',
+    bodyObj,
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: `SES HTTP ${res.status}: ${res.rawText.slice(0, 200)}`,
+    };
+  }
+  return {
+    ok: true,
+    externalId: String(res.data.MessageId || ''),
+  };
+}
+
 export async function saveEmailChannelConfig(
   ctx: AppContext,
   input: {
-    target: 'local' | 'central';
+    target: 'local' | 'central' | 'identity';
+    deliveryEngine?: string;
     provider?: string;
     host?: string;
     port?: number;
@@ -470,9 +676,11 @@ export async function saveEmailChannelConfig(
     password?: string;
     fromName?: string;
     fromEmail?: string;
+    replyTo?: string;
     sesRegion?: string;
     sesAccessKeyId?: string;
     sesSecretAccessKey?: string;
+    sesConfigurationSet?: string;
     sesEndpointOverride?: string;
   },
   actorEmail: string
@@ -488,45 +696,94 @@ export async function saveEmailChannelConfig(
   const secMode: SmtpSecurityMode =
     input.security === 'tls' || input.security === 'plain' ? input.security : 'starttls';
 
-  if (input.target === 'local') {
-    const host = String(input.host || '').trim();
-    assertValidHostOrEndpoint(host);
+  if (input.target === 'identity') {
     const fromEmail = String(input.fromEmail || '').trim();
     if (!fromEmail || !fromEmail.includes('@')) {
-      throw new Error('Provide a valid From Email address for Local SMTP.');
+      throw new Error('Provide a valid Verified From Email address.');
     }
-    let passwordSecretId = nextLocal.passwordSecretId;
-    if (String(input.password || '').trim()) {
-      passwordSecretId = await ctx.vault.store({
-        name: 'comm_local_smtp_password',
-        value: String(input.password).trim(),
-        scope: 'module:communication',
-        providerTag: 'local_smtp',
-        actorEmail,
-      });
-    }
-    nextLocal.host = host;
-    nextLocal.port = Math.min(65535, Math.max(1, Number(input.port || 587)));
-    nextLocal.security = secMode;
-    nextLocal.username = String(input.username || '').trim();
-    nextLocal.passwordSecretId = passwordSecretId;
-    nextLocal.fromName = String(input.fromName || 'BasketHunt CMS').trim();
+    const fromName = String(input.fromName || 'BasketHunt CMS').trim() || 'BasketHunt CMS';
+    const replyTo = String(input.replyTo || '').trim();
+    nextLocal.fromName = fromName;
     nextLocal.fromEmail = fromEmail;
+    nextLocal.replyTo = replyTo;
+    nextCentral.fromName = fromName;
+    nextCentral.fromEmail = fromEmail;
+    summaryText = `Updated Sender Identity (${fromName} <${fromEmail}>)`;
+  } else if (input.target === 'local') {
+    const engine: LocalDeliveryEngine = input.deliveryEngine === 'amazon_ses' ? 'amazon_ses' : 'smtp';
+    nextLocal.deliveryEngine = engine;
     nextLocal.verifiedAt = null;
-    summaryText = `Saved Local SMTP relay ${host}:${nextLocal.port}`;
+    if (input.fromName !== undefined && input.fromName.trim()) {
+      nextLocal.fromName = input.fromName.trim();
+    }
+    if (input.fromEmail !== undefined && input.fromEmail.trim()) {
+      if (!input.fromEmail.includes('@')) {
+        throw new Error('Provide a valid From Email address.');
+      }
+      nextLocal.fromEmail = input.fromEmail.trim();
+    }
+    if (input.replyTo !== undefined) {
+      nextLocal.replyTo = input.replyTo.trim();
+    }
+
+    if (engine === 'amazon_ses') {
+      nextLocal.sesRegion = String(input.sesRegion || nextLocal.sesRegion || 'ap-south-1').trim() || 'ap-south-1';
+      nextLocal.sesConfigurationSet = String(input.sesConfigurationSet ?? nextLocal.sesConfigurationSet ?? '').trim();
+      nextLocal.sesEndpointOverride = String(input.sesEndpointOverride ?? nextLocal.sesEndpointOverride ?? '').trim();
+      if (String(input.sesAccessKeyId || '').trim()) {
+        nextLocal.sesAccessKeySecretId = await ctx.vault.store({
+          name: 'comm_local_ses_access_key',
+          value: String(input.sesAccessKeyId).trim(),
+          scope: 'module:communication',
+          providerTag: 'local_amazon_ses',
+          actorEmail,
+        });
+      }
+      if (String(input.sesSecretAccessKey || '').trim()) {
+        nextLocal.sesSecretKeySecretId = await ctx.vault.store({
+          name: 'comm_local_ses_secret_key',
+          value: String(input.sesSecretAccessKey).trim(),
+          scope: 'module:communication',
+          providerTag: 'local_amazon_ses',
+          actorEmail,
+        });
+      }
+      if (!nextLocal.sesAccessKeySecretId || !nextLocal.sesSecretKeySecretId) {
+        throw new Error('IAM Access Key ID and IAM Secret Access Key are required for Amazon SES v2.');
+      }
+      summaryText = `Saved Local Mailer provider Amazon SES v2 (${nextLocal.sesRegion})`;
+    } else {
+      const host = String(input.host || '').trim();
+      assertValidHostOrEndpoint(host);
+      if (String(input.password || '').trim()) {
+        nextLocal.passwordSecretId = await ctx.vault.store({
+          name: 'comm_local_smtp_password',
+          value: String(input.password).trim(),
+          scope: 'module:communication',
+          providerTag: 'local_smtp',
+          actorEmail,
+        });
+      }
+      nextLocal.host = host;
+      nextLocal.port = Math.min(65535, Math.max(1, Number(input.port || 587)));
+      nextLocal.security = secMode;
+      nextLocal.username = String(input.username || '').trim();
+      summaryText = `Saved Local SMTP relay ${host}:${nextLocal.port}`;
+    }
   } else {
     const provider: CentralEmailProvider = input.provider === 'central_smtp' ? 'central_smtp' : 'amazon_ses';
-    const fromEmail = String(input.fromEmail || '').trim();
+    const fromEmail = String(input.fromEmail || nextCentral.fromEmail || nextLocal.fromEmail || '').trim();
     if (!fromEmail || !fromEmail.includes('@')) {
       throw new Error('Provide a valid From Email address for Central Email.');
     }
     nextCentral.provider = provider;
-    nextCentral.fromName = String(input.fromName || 'BasketHunt Central Mail').trim();
+    nextCentral.fromName = String(input.fromName || nextCentral.fromName || 'BasketHunt Central Mail').trim();
     nextCentral.fromEmail = fromEmail;
     nextCentral.verifiedAt = null;
 
     if (provider === 'amazon_ses') {
-      nextCentral.sesRegion = String(input.sesRegion || 'us-east-1').trim() || 'us-east-1';
+      nextCentral.sesRegion = String(input.sesRegion || nextCentral.sesRegion || 'ap-south-1').trim() || 'ap-south-1';
+      nextCentral.sesConfigurationSet = String(input.sesConfigurationSet ?? nextCentral.sesConfigurationSet ?? '').trim();
       nextCentral.sesEndpointOverride = String(input.sesEndpointOverride || '').trim();
       if (String(input.sesAccessKeyId || '').trim()) {
         nextCentral.sesAccessKeySecretId = await ctx.vault.store({
@@ -580,7 +837,7 @@ export async function saveEmailChannelConfig(
     [
       nextCentral.provider === 'amazon_ses' ? 'Amazon SES' : nextCentral.host || 'Central SMTP',
       JSON.stringify({ local: nextLocal, central: nextCentral }),
-      `${summaryText}. Run Live Connection Test to verify.`,
+      `${summaryText}.`,
       now,
     ]
   );
@@ -596,7 +853,8 @@ export async function saveEmailChannelConfig(
 export async function testEmailChannelConnection(
   ctx: AppContext,
   target: 'local' | 'central',
-  actorEmail: string
+  actorEmail: string,
+  testRecipient?: string
 ): Promise<string> {
   const state = await getEmailChannelState(ctx);
   const now = new Date().toISOString();
@@ -604,41 +862,61 @@ export async function testEmailChannelConnection(
 
   let resultMessage = '';
   if (target === 'local') {
-    if (!state.local.host) throw new Error('Save Local SMTP host settings before testing.');
-    const password = state.local.passwordSecretId
-      ? (await ctx.vault.getPlaintextForService(state.local.passwordSecretId)) || ''
-      : '';
-    await verifySmtpConnection({
-      host: state.local.host,
-      port: state.local.port,
-      security: state.local.security,
-      username: state.local.username,
-      password,
-    });
-    state.local.verifiedAt = now;
-    resultMessage = `Local SMTP verified (${state.local.host}:${state.local.port} via ${state.local.security}).`;
+    if (state.local.deliveryEngine === 'amazon_ses') {
+      if (!state.local.sesAccessKeySecretId || !state.local.sesSecretKeySecretId) {
+        throw new Error('Save Amazon SES IAM Access Key ID and Secret Access Key before testing.');
+      }
+      const [ak, sk] = await Promise.all([
+        ctx.vault.getPlaintextForService(state.local.sesAccessKeySecretId),
+        ctx.vault.getPlaintextForService(state.local.sesSecretKeySecretId),
+      ]);
+      if (!ak || !sk) throw new Error('Amazon SES credentials missing from Secrets Vault.');
+      resultMessage = await verifySesCredentialsOrSendTest({
+        region: state.local.sesRegion,
+        accessKeyId: ak,
+        secretAccessKey: sk,
+        configurationSet: state.local.sesConfigurationSet,
+        endpointOverride: state.local.sesEndpointOverride,
+        fromName: state.local.fromName,
+        fromEmail: state.local.fromEmail,
+        testRecipient: testRecipient?.trim(),
+      });
+      state.local.verifiedAt = now;
+    } else {
+      if (!state.local.host) throw new Error('Save Local SMTP host settings before testing.');
+      const password = state.local.passwordSecretId
+        ? (await ctx.vault.getPlaintextForService(state.local.passwordSecretId)) || ''
+        : '';
+      await verifySmtpConnection({
+        host: state.local.host,
+        port: state.local.port,
+        security: state.local.security,
+        username: state.local.username,
+        password,
+      });
+      state.local.verifiedAt = now;
+      resultMessage = `Local SMTP verified (${state.local.host}:${state.local.port} via ${state.local.security}).`;
+    }
   } else if (state.central.provider === 'amazon_ses') {
     if (!state.central.sesAccessKeySecretId || !state.central.sesSecretKeySecretId) {
-      throw new Error('Save Amazon SES credentials before testing.');
+      throw new Error('Save Central Amazon SES credentials before testing.');
     }
     const [ak, sk] = await Promise.all([
       ctx.vault.getPlaintextForService(state.central.sesAccessKeySecretId),
       ctx.vault.getPlaintextForService(state.central.sesSecretKeySecretId),
     ]);
     if (!ak || !sk) throw new Error('Amazon SES credentials missing from Secrets Vault.');
-    const res = await signedSesFetch({
+    resultMessage = await verifySesCredentialsOrSendTest({
       region: state.central.sesRegion,
       accessKeyId: ak,
       secretAccessKey: sk,
+      configurationSet: state.central.sesConfigurationSet,
       endpointOverride: state.central.sesEndpointOverride,
-      method: 'GET',
-      path: '/v2/email/account',
+      fromName: state.central.fromName,
+      fromEmail: state.central.fromEmail,
+      testRecipient: testRecipient?.trim(),
     });
-    if (!res.ok) {
-      throw new Error(`Amazon SES account probe failed (HTTP ${res.status}): ${res.rawText.slice(0, 200)}`);
-    }
     state.central.verifiedAt = now;
-    resultMessage = `Central Amazon SES (${state.central.sesRegion}) verified.`;
   } else {
     if (!state.central.host) throw new Error('Save Central SMTP settings before testing.');
     const password = state.central.passwordSecretId
@@ -687,7 +965,7 @@ export async function activateEmailChannelMode(
 ): Promise<void> {
   const state = await getEmailChannelState(ctx);
   if (mode === 'local' && !state.local.verifiedAt) {
-    throw new Error('Test and verify Local SMTP before activating Local email delivery.');
+    throw new Error('Test and verify the local email provider before activating.');
   }
   if (mode === 'central' && !state.central.verifiedAt) {
     throw new Error('Test and verify Central Email (Amazon SES or Central SMTP) before activating.');
@@ -726,36 +1004,19 @@ export async function dispatchRealEmail(
         if (!ak || !sk) {
           return { ok: false, providerUsed: 'central:amazon_ses', error: 'Amazon SES credentials missing.' };
         }
-        const res = await signedSesFetch({
+        const sent = await sendViaSesV2({
           region: state.central.sesRegion,
           accessKeyId: ak,
           secretAccessKey: sk,
+          configurationSet: state.central.sesConfigurationSet,
           endpointOverride: state.central.sesEndpointOverride,
-          method: 'POST',
-          path: '/v2/email/outbound-emails',
-          bodyObj: {
-            FromEmailAddress: `${state.central.fromName} <${state.central.fromEmail}>`,
-            Destination: { ToAddresses: [params.to] },
-            Content: {
-              Simple: {
-                Subject: { Data: params.subject, Charset: 'UTF-8' },
-                Body: { Text: { Data: params.body, Charset: 'UTF-8' } },
-              },
-            },
-          },
+          fromName: state.central.fromName,
+          fromEmail: state.central.fromEmail,
+          to: params.to,
+          subject: params.subject,
+          body: params.body,
         });
-        if (!res.ok) {
-          return {
-            ok: false,
-            providerUsed: 'central:amazon_ses',
-            error: `SES HTTP ${res.status}: ${res.rawText.slice(0, 180)}`,
-          };
-        }
-        return {
-          ok: true,
-          providerUsed: 'central:amazon_ses',
-          externalId: String(res.data.MessageId || ''),
-        };
+        return { ...sent, providerUsed: 'central:amazon_ses' };
       } catch (err) {
         return {
           ok: false,
@@ -792,12 +1053,54 @@ export async function dispatchRealEmail(
     }
   }
 
+  // Local Amazon SES v2 (when selected in Mailer Settings)
+  if (state.local.deliveryEngine === 'amazon_ses') {
+    if (!state.local.fromEmail) {
+      return {
+        ok: false,
+        providerUsed: 'local:amazon_ses',
+        error: 'Set Verified From Email under Sender Identity before sending via Amazon SES v2.',
+      };
+    }
+    try {
+      const ak = state.local.sesAccessKeySecretId
+        ? await ctx.vault.getPlaintextForService(state.local.sesAccessKeySecretId)
+        : null;
+      const sk = state.local.sesSecretKeySecretId
+        ? await ctx.vault.getPlaintextForService(state.local.sesSecretKeySecretId)
+        : null;
+      if (!ak || !sk) {
+        return { ok: false, providerUsed: 'local:amazon_ses', error: 'Amazon SES IAM credentials not configured.' };
+      }
+      const sent = await sendViaSesV2({
+        region: state.local.sesRegion,
+        accessKeyId: ak,
+        secretAccessKey: sk,
+        configurationSet: state.local.sesConfigurationSet,
+        endpointOverride: state.local.sesEndpointOverride,
+        fromName: state.local.fromName,
+        fromEmail: state.local.fromEmail,
+        replyTo: state.local.replyTo,
+        to: params.to,
+        subject: params.subject,
+        body: params.body,
+      });
+      return { ...sent, providerUsed: 'local:amazon_ses' };
+    } catch (err) {
+      return {
+        ok: false,
+        providerUsed: 'local:amazon_ses',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
   // Local SMTP
   if (!state.local.host || !state.local.fromEmail) {
     return {
       ok: false,
       providerUsed: 'local:unconfigured',
-      error: 'Local SMTP is not configured. Save and test SMTP settings in the Email card above.',
+      error: 'Local SMTP is not configured. Save and test SMTP settings under Email Providers.',
     };
   }
   try {
@@ -812,6 +1115,7 @@ export async function dispatchRealEmail(
       password,
       fromName: state.local.fromName,
       fromEmail: state.local.fromEmail,
+      replyTo: state.local.replyTo,
       to: params.to,
       subject: params.subject,
       textBody: params.body,
@@ -824,4 +1128,155 @@ export async function dispatchRealEmail(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+export function parseSubChannelConfig(raw: string | null | undefined): SubChannelConfig {
+  const def: SubChannelConfig = {
+    providerLabel: '',
+    endpointUrl: '',
+    senderId: '',
+    apiKeySecretId: null,
+    centralProviderUrl: '',
+    verifiedAt: null,
+  };
+  if (!raw) return def;
+  try {
+    return { ...def, ...(JSON.parse(raw) as Partial<SubChannelConfig>) };
+  } catch {
+    return def;
+  }
+}
+
+export async function saveSubChannelConfig(
+  ctx: AppContext,
+  channelKey: 'sms' | 'whatsapp' | 'voice',
+  input: {
+    providerLabel: string;
+    endpointUrl: string;
+    senderId: string;
+    apiKey?: string;
+    centralProviderUrl?: string;
+  },
+  actorEmail: string
+): Promise<void> {
+  const db = ctx.dbManager.get();
+  const rowRes = await db.query<{ config_json: string | null }>(
+    `SELECT config_json FROM ${db.table('comm_channels')} WHERE channel_key = ? LIMIT 1`,
+    [channelKey]
+  );
+  const existing = parseSubChannelConfig(rowRes.rows[0]?.config_json);
+  const endpointUrl = String(input.endpointUrl || '').trim();
+  if (endpointUrl) {
+    const parsed = new URL(endpointUrl);
+    if (parsed.protocol !== 'https:' && !(process.env.BH_ALLOW_LOCAL_COMM_TEST === 'true' && parsed.hostname === '127.0.0.1')) {
+      throw new Error('Channel gateway endpoint must use https://.');
+    }
+    assertValidHostOrEndpoint(parsed.hostname);
+  }
+  const centralUrl = String(input.centralProviderUrl || '').trim();
+  if (centralUrl) {
+    const parsed = new URL(centralUrl);
+    if (parsed.protocol !== 'https:' && !(process.env.BH_ALLOW_LOCAL_COMM_TEST === 'true' && parsed.hostname === '127.0.0.1')) {
+      throw new Error('Central gateway endpoint must use https://.');
+    }
+    assertValidHostOrEndpoint(parsed.hostname);
+  }
+
+  let apiKeySecretId = existing.apiKeySecretId;
+  if (String(input.apiKey || '').trim()) {
+    apiKeySecretId = await ctx.vault.store({
+      name: `comm_${channelKey}_api_key`,
+      value: String(input.apiKey).trim(),
+      scope: 'module:communication',
+      providerTag: channelKey,
+      actorEmail,
+    });
+  }
+
+  const nextCfg: SubChannelConfig = {
+    providerLabel: String(input.providerLabel || channelKey.toUpperCase()).trim(),
+    endpointUrl,
+    senderId: String(input.senderId || '').trim(),
+    apiKeySecretId,
+    centralProviderUrl: centralUrl,
+    verifiedAt: null,
+  };
+  const now = new Date().toISOString();
+  await db.query(
+    `UPDATE ${db.table('comm_channels')}
+        SET central_provider = ?,
+            config_json = ?,
+            status = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE channel_key = ?`,
+    [
+      centralUrl || null,
+      JSON.stringify(nextCfg),
+      centralUrl ? 'testing' : 'local_active',
+      `Saved ${channelKey.toUpperCase()} channel settings.`,
+      now,
+      channelKey,
+    ]
+  );
+  await ctx.audit.log({
+    eventType: `module.communication.${channelKey}.configure`,
+    actorEmail,
+    summary: `Configured ${channelKey.toUpperCase()} channel (${nextCfg.providerLabel || 'local'})`,
+  });
+}
+
+export async function testAndVerifySubChannel(
+  ctx: AppContext,
+  channelKey: 'sms' | 'whatsapp' | 'voice',
+  actorEmail: string
+): Promise<string> {
+  const db = ctx.dbManager.get();
+  const rowRes = await db.query<{ config_json: string | null }>(
+    `SELECT config_json FROM ${db.table('comm_channels')} WHERE channel_key = ? LIMIT 1`,
+    [channelKey]
+  );
+  const cfg = parseSubChannelConfig(rowRes.rows[0]?.config_json);
+  const now = new Date().toISOString();
+  const targetUrl = cfg.centralProviderUrl || cfg.endpointUrl;
+  if (!targetUrl) {
+    throw new Error(`Configure a ${channelKey.toUpperCase()} gateway endpoint URL before testing.`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const apiKey = cfg.apiKeySecretId ? await ctx.vault.getPlaintextForService(cfg.apiKeySecretId) : null;
+    const res = await fetch(targetUrl, {
+      method: 'HEAD',
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      signal: controller.signal,
+    }).catch(() => null);
+    if (!res) {
+      throw new Error(`Unable to reach ${targetUrl}.`);
+    }
+    if (res.status >= 500) {
+      throw new Error(`Gateway returned HTTP ${res.status}.`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  cfg.verifiedAt = now;
+  const msg = `${channelKey.toUpperCase()} gateway verified (${cfg.providerLabel || targetUrl}).`;
+  await db.query(
+    `UPDATE ${db.table('comm_channels')}
+        SET config_json = ?,
+            active_provider = ?,
+            status = 'verified',
+            last_test_at = ?,
+            last_test_result = ?,
+            updated_at = ?
+      WHERE channel_key = ?`,
+    [JSON.stringify(cfg), cfg.centralProviderUrl ? 'central' : 'local', now, msg, now, channelKey]
+  );
+  await ctx.audit.log({
+    eventType: `module.communication.${channelKey}.verified`,
+    actorEmail,
+    summary: msg,
+  });
+  return msg;
 }

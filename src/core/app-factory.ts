@@ -30,6 +30,7 @@ import { MigrationEngine } from '../database/migrations.js';
 import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_cms_schema.js';
 import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
 import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
+import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { SecretsVaultService } from '../enterprise/crypto-vault.js';
 import { IpPolicyService } from '../enterprise/ip-policy.js';
@@ -93,7 +94,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
       // Safely apply additive enterprise schema migration & idempotent seed (preserves existing Super Admin account)
       const migEngine = new MigrationEngine(dbManager.get(), paths.updateStateDir);
-      await migEngine.runUp([enterpriseCmsSchemaMigration, tenantIsolationAndBrandingMigration, directoryStorageCommMigration]);
+      await migEngine.runUp([
+        enterpriseCmsSchemaMigration,
+        tenantIsolationAndBrandingMigration,
+        directoryStorageCommMigration,
+        enterpriseRbacSamlIsolationMigration,
+      ]);
       await seedEnterpriseBaseline(dbManager.get(), existingConfig.siteName);
       logger.info('enterprise', 'Enterprise schema and baseline verified.');
     } catch (err) {

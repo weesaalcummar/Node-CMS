@@ -236,6 +236,20 @@ export async function seedEnterpriseBaseline(db: DatabaseAdapter, siteName?: str
         );
       }
     }
+    try {
+      const roleRow = await db.query<{ permissions_json: string | null }>(
+        `SELECT permissions_json FROM ${db.table('roles')} WHERE slug = ? LIMIT 1`,
+        [roleSlug]
+      );
+      if (roleRow.rows[0] && !roleRow.rows[0].permissions_json) {
+        await db.query(
+          `UPDATE ${db.table('roles')} SET permissions_json = ? WHERE slug = ?`,
+          [JSON.stringify(codes), roleSlug]
+        );
+      }
+    } catch {
+      // Migration 0005 may not yet exist in older unit-test fixtures
+    }
   }
 
   // Exact 9 Detachable Modules (all start Local Active, Removal Locked)

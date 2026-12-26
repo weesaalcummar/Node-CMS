@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { PRIMARY_TENANT_ID } from './bootstrap.js';
+import type { DirectoryAppItem } from './enterprise-context.js';
 
 export type OidcPreset = 'baskethunt' | 'google' | 'custom';
 
@@ -763,6 +764,28 @@ export async function handleOidcCallback(
   const fullName = String(claims.name || email.split('@')[0] || 'CMS User').trim().slice(0, 120);
   const mappedRole = mapClaimsToCmsRole(claims, cfg);
 
+  const rawAppsClaim = claims.apps ?? claims.applications ?? claims.authorized_apps ?? [];
+  const directoryApps: DirectoryAppItem[] = [];
+  if (Array.isArray(rawAppsClaim)) {
+    for (const item of rawAppsClaim) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const name = String(rec.name || rec.label || rec.slug || '').trim();
+        const launchUrl = String(rec.launchUrl || rec.launch_url || rec.url || '').trim();
+        if (name && (/^https?:\/\//i.test(launchUrl) || launchUrl.startsWith('/'))) {
+          directoryApps.push({
+            slug: String(rec.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-')),
+            name,
+            launchUrl,
+            description: rec.description ? String(rec.description) : undefined,
+            role: rec.role ? String(rec.role) : undefined,
+          });
+        }
+      }
+    }
+  }
+  const appsJson = JSON.stringify(directoryApps.slice(0, 24));
+
   const db = ctx.dbManager.get();
   const now = new Date().toISOString();
 
@@ -788,12 +811,21 @@ export async function handleOidcCallback(
       throw new Error('Your account directory status is suspended or inactive.');
     }
     const nextRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : adminRow.role;
-    await db.query(
-      `UPDATE ${db.table('administrators')}
-          SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, last_login_at = ?, updated_at = ?
-        WHERE id = ?`,
-      [cfg.preset, subject, fullName, nextRole, now, now, adminRow.id]
-    );
+    try {
+      await db.query(
+        `UPDATE ${db.table('administrators')}
+            SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, directory_apps_json = ?, last_login_at = ?, updated_at = ?
+          WHERE id = ?`,
+        [cfg.preset, subject, fullName, nextRole, appsJson, now, now, adminRow.id]
+      );
+    } catch {
+      await db.query(
+        `UPDATE ${db.table('administrators')}
+            SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, last_login_at = ?, updated_at = ?
+          WHERE id = ?`,
+        [cfg.preset, subject, fullName, nextRole, now, now, adminRow.id]
+      );
+    }
     resolvedAdmin = {
       ...adminRow,
       full_name: fullName,
@@ -805,13 +837,24 @@ export async function handleOidcCallback(
     }
     const assignedRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : 'viewer';
     const randomUnusablePass = `oidc:${crypto.randomBytes(24).toString('hex')}`;
-    const insertRes = await db.query(
-      `INSERT INTO ${db.table('administrators')}
-        (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, last_login_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
-      [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, now, now, now]
-    );
-    const createdId = Number(insertRes.insertId);
+    let createdId = 0;
+    try {
+      const insertRes = await db.query(
+        `INSERT INTO ${db.table('administrators')}
+          (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, directory_apps_json, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+        [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, appsJson, now, now, now]
+      );
+      createdId = Number(insertRes.insertId);
+    } catch {
+      const insertRes = await db.query(
+        `INSERT INTO ${db.table('administrators')}
+          (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+        [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, now, now, now]
+      );
+      createdId = Number(insertRes.insertId);
+    }
     await db.query(
       `INSERT INTO ${db.table('tenant_memberships')} (tenant_id, admin_id, role_slug, status, created_at)
        VALUES (?, ?, ?, 'active', ?)`,
