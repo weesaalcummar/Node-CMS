@@ -31,8 +31,16 @@ function openSqlite(filePath: string): { db: SqliteDatabase; version: string } {
   const mod = require('node:sqlite') as { DatabaseSync: new (p: string) => SqliteDatabase };
   const db = new mod.DatabaseSync(filePath);
   db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 5000;');
+  if (filePath !== ':memory:') {
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Ignore if not currently in WAL mode
+    }
+    db.exec('PRAGMA journal_mode = DELETE;');
+    db.exec('PRAGMA synchronous = FULL;');
+  }
   const row = db.prepare('SELECT sqlite_version() AS ver').all()[0];
   return { db, version: String(row?.ver || 'unknown') };
 }

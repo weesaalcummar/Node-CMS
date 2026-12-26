@@ -29,6 +29,7 @@ import { registerUpdaterRoutes } from '../updater/updater-routes.js';
 import { MigrationEngine } from '../database/migrations.js';
 import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_cms_schema.js';
 import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
+import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { SecretsVaultService } from '../enterprise/crypto-vault.js';
 import { IpPolicyService } from '../enterprise/ip-policy.js';
@@ -92,7 +93,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
       // Safely apply additive enterprise schema migration & idempotent seed (preserves existing Super Admin account)
       const migEngine = new MigrationEngine(dbManager.get(), paths.updateStateDir);
-      await migEngine.runUp([enterpriseCmsSchemaMigration, tenantIsolationAndBrandingMigration]);
+      await migEngine.runUp([enterpriseCmsSchemaMigration, tenantIsolationAndBrandingMigration, directoryStorageCommMigration]);
       await seedEnterpriseBaseline(dbManager.get(), existingConfig.siteName);
       logger.info('enterprise', 'Enterprise schema and baseline verified.');
     } catch (err) {
@@ -283,11 +284,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       reply.header('Pragma', 'no-cache');
     }
 
-    // Controlled maintenance mode gate (allow health, assets, and update job polling)
+    // Controlled maintenance mode gate (allow health, assets, public branding, and update job polling)
     if (
       ctx.maintenance.isActive() &&
       !urlPath.startsWith('/health') &&
       !urlPath.startsWith('/assets/') &&
+      !urlPath.startsWith('/branding/public/') &&
       !urlPath.startsWith('/updates/jobs/')
     ) {
       const state = ctx.maintenance.getState();
@@ -298,7 +300,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
     }
 
-    if (!urlPath.startsWith('/assets/') && urlPath !== '/health') {
+    if (!urlPath.startsWith('/assets/') && !urlPath.startsWith('/branding/public/') && urlPath !== '/health') {
       await attachSessionIfPresent(req, ctx);
     }
   });

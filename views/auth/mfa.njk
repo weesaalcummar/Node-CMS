@@ -1,0 +1,30 @@
+{% extends "layouts/auth.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block card %}
+<div class="bh-auth-card">
+  <h1 class="bh-page-title" style="font-size:19px;">Two-Factor Verification</h1>
+  <p class="bh-page-subtitle" style="margin-bottom:16px;">Enter the 6-digit authenticator code or a single-use recovery code for <strong>{{ email }}</strong>.</p>
+
+  {% if error %}
+  <div class="bh-alert bh-alert-error" role="alert">
+    {{ icon('x-circle') }}
+    <span>{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <form method="post" action="/login/mfa" style="display:flex; flex-direction:column; gap:12px;">
+    <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+
+    <div class="bh-field">
+      <label class="bh-label" for="code">Authenticator or Recovery Code</label>
+      <input class="bh-input mono" type="text" id="code" name="code" required autofocus autocomplete="one-time-code" placeholder="123456 or ABCD-EF12" />
+    </div>
+
+    <button type="submit" class="bh-btn bh-btn-primary" style="width:100%; margin-top:4px;">
+      {{ icon('fingerprint') }}
+      <span>Verify &amp; Sign In</span>
+    </button>
+    <a href="/login" class="bh-btn bh-btn-soft" style="width:100%;">Back to Sign In</a>
+  </form>
+</div>
+{% endblock %}

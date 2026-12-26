@@ -14,6 +14,7 @@ import {
   setSettingValue,
   setTenantCookie,
 } from './enterprise-context.js';
+import { buildOidcLogoutUrl } from './oidc-service.js';
 
 function slugify(raw: string): string {
   return raw
@@ -101,19 +102,23 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
-    const db = ctx.dbManager.get();
-    await db.query(
-      `UPDATE ${db.table('sessions')} SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL`,
-      [new Date().toISOString(), session.adminId]
-    );
+    const revokedCount = await ctx.sessions.revokeAllSessions(session.adminId);
     await ctx.audit.log({
       eventType: 'auth.global_logout',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: 'Signed out everywhere (all active sessions revoked)',
+      summary: `Signed out everywhere (${revokedCount} session(s) revoked)`,
     });
     clearSessionCookie(req, reply);
-    return reply.redirect('/login?message=logged_out');
+
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0]?.trim();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0]?.trim();
+    const postLogoutUri = host ? `${proto}://${host}/login?message=logged_out_everywhere` : '/login?message=logged_out_everywhere';
+    const oidcEndUrl = await buildOidcLogoutUrl(ctx, session.oidcIdToken, postLogoutUri);
+    if (oidcEndUrl) {
+      return reply.redirect(oidcEndUrl);
+    }
+    return reply.redirect('/login?message=logged_out_everywhere');
   });
 
   // Organization Profile

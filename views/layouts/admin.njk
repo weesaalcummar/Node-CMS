@@ -42,7 +42,6 @@
       </div>
       {% endif %}
       {% else %}
-      {# Super Admin Panel: Matches reference screenshots 5.19.42 / 5.20.39 + all 15 PDF Section 26 groups #}
       <div class="bh-nav-group">
         <button type="button" class="bh-nav-group-head" @click="toggleGroup('core')" :class="{ open: openGroup === 'core' }">
           <span class="bh-nav-group-icon">{{ icon('settings') }}</span>
@@ -145,10 +144,16 @@
     <div class="bh-sidebar-footer">
       {% if session %}
       <div class="bh-sidebar-user">
-        <div class="bh-avatar-orange">{{ adminInitials or (session.fullName | initials) }}</div>
+        <div class="bh-avatar-orange">
+          {% if adminAvatarUrl %}
+          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          {% else %}
+          {{ adminInitials or (session.fullName | initials) }}
+          {% endif %}
+        </div>
         <div class="bh-sidebar-user-meta">
           <div class="bh-sidebar-user-name">{{ session.fullName }}</div>
-          <div class="bh-sidebar-user-role">{% if panelMode == 'tenant_admin' %}Tenant Admin{% else %}Super Administrator{% endif %}</div>
+          <div class="bh-sidebar-user-role">{% if panelMode == 'tenant_admin' %}Tenant Admin{% elif isSuperAdmin %}Super Administrator{% else %}{{ session.role }}{% endif %}</div>
         </div>
         <form method="post" action="/logout" class="bh-logout-form">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
@@ -176,7 +181,7 @@
           <span>CMS v{{ cmsVersion }}</span>
         </span>
 
-        {# Organization / Tenant Switcher Dropdown (Screenshot 5.20.39) #}
+        {# Organization / Tenant Switcher Dropdown #}
         <div class="bh-popover-wrap" @click.outside="orgMenuOpen = false">
           <button
             type="button"
@@ -220,7 +225,6 @@
       </div>
 
       <div class="bh-topbar-right">
-        {# Quick Settings / Control Sliders Popover (shown in all screenshots) #}
         <div class="bh-popover-wrap" @click.outside="quickMenuOpen = false">
           <button
             type="button"
@@ -250,7 +254,6 @@
           </div>
         </div>
 
-        {# Administration Panels Dropdown (Screenshot 5.19.42) #}
         <div class="bh-popover-wrap" @click.outside="panelMenuOpen = false">
           <button
             type="button"
@@ -299,7 +302,6 @@
           </div>
         </div>
 
-        {# Single-Application Workspace Switcher Popover #}
         <div class="bh-popover-wrap" @click.outside="appsMenuOpen = false">
           <button
             type="button"
@@ -346,7 +348,6 @@
           </div>
         </div>
 
-        {# User Chip triggering Slide-Over Account Drawer (Screenshot 5.20.10) #}
         {% if session %}
         <button
           type="button"
@@ -354,7 +355,13 @@
           @click="accountDrawerOpen = true; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false"
           aria-label="Open account menu"
         >
-          <span class="bh-topbar-avatar">{{ adminInitials or (session.fullName | initials) }}</span>
+          <span class="bh-topbar-avatar">
+            {% if adminAvatarUrl %}
+            <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+            {% else %}
+            {{ adminInitials or (session.fullName | initials) }}
+            {% endif %}
+          </span>
           <span class="bh-hide-sm">{{ session.fullName }}</span>
           <span class="bh-user-square-icon bh-hide-md"></span>
         </button>
@@ -362,9 +369,55 @@
       </div>
     </header>
 
-    <main class="bh-content">
-      {% block content %}{% endblock %}
-    </main>
+    <div class="bh-content-stage">
+      {# Skeleton-First Preloader (Matches Ultra-Wide Dashboard & Governance Layout) #}
+      <div id="bh-page-skeleton" class="bh-skeleton-overlay" aria-hidden="true">
+        <div class="bh-skel-head">
+          <div>
+            <div class="bh-skel-bar bh-skel-title"></div>
+            <div class="bh-skel-bar bh-skel-sub"></div>
+          </div>
+          <div class="bh-skel-bar bh-skel-chip"></div>
+        </div>
+        <div class="bh-skel-kpi-grid">
+          <div class="bh-skel-kpi"><div class="bh-skel-bar bh-skel-icon"></div><div class="bh-skel-kpi-lines"><div class="bh-skel-bar bh-skel-sm"></div><div class="bh-skel-bar bh-skel-md"></div></div></div>
+          <div class="bh-skel-kpi"><div class="bh-skel-bar bh-skel-icon"></div><div class="bh-skel-kpi-lines"><div class="bh-skel-bar bh-skel-sm"></div><div class="bh-skel-bar bh-skel-md"></div></div></div>
+          <div class="bh-skel-kpi"><div class="bh-skel-bar bh-skel-icon"></div><div class="bh-skel-kpi-lines"><div class="bh-skel-bar bh-skel-sm"></div><div class="bh-skel-bar bh-skel-md"></div></div></div>
+          <div class="bh-skel-kpi"><div class="bh-skel-bar bh-skel-icon"></div><div class="bh-skel-kpi-lines"><div class="bh-skel-bar bh-skel-sm"></div><div class="bh-skel-bar bh-skel-md"></div></div></div>
+        </div>
+        <div class="bh-skel-split">
+          <div class="bh-skel-card">
+            <div class="bh-skel-card-head"><div class="bh-skel-bar bh-skel-md"></div><div class="bh-skel-bar bh-skel-pill"></div></div>
+            <div class="bh-skel-card-body">
+              <div class="bh-skel-bar bh-skel-line-lg"></div>
+              <div class="bh-skel-bar bh-skel-line-md"></div>
+              <div class="bh-skel-bar bh-skel-row"></div>
+              <div class="bh-skel-bar bh-skel-row"></div>
+            </div>
+          </div>
+          <div class="bh-skel-card">
+            <div class="bh-skel-card-head"><div class="bh-skel-bar bh-skel-md"></div></div>
+            <div class="bh-skel-card-body">
+              <div class="bh-skel-bar bh-skel-row"></div>
+              <div class="bh-skel-bar bh-skel-row"></div>
+              <div class="bh-skel-bar bh-skel-row"></div>
+            </div>
+          </div>
+        </div>
+        <div class="bh-skel-card" style="margin-top:12px;">
+          <div class="bh-skel-card-head"><div class="bh-skel-bar bh-skel-md"></div></div>
+          <div class="bh-skel-card-body">
+            <div class="bh-skel-bar bh-skel-row"></div>
+            <div class="bh-skel-bar bh-skel-row"></div>
+            <div class="bh-skel-bar bh-skel-row"></div>
+          </div>
+        </div>
+      </div>
+
+      <main class="bh-content">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
 
     <footer class="bh-footer">
       <span>BasketHunt Enterprise CMS · Version <span class="tabular">{{ cmsVersion }}</span> · {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}</span>
@@ -372,13 +425,19 @@
     </footer>
   </div>
 
-  {# Slide-Over Account Drawer (Screenshot 5.20.10) #}
+  {# Slide-Over Account Drawer #}
   {% if session %}
   <div class="bh-drawer-backdrop" x-show="accountDrawerOpen" x-cloak x-transition.opacity.duration.150ms @click="accountDrawerOpen = false"></div>
   <aside class="bh-account-drawer" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" aria-label="Account drawer">
     <div class="bh-drawer-head">
       <div class="bh-drawer-user">
-        <div class="bh-drawer-avatar">{{ adminInitials or (session.fullName | initials) }}</div>
+        <div class="bh-drawer-avatar">
+          {% if adminAvatarUrl %}
+          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          {% else %}
+          {{ adminInitials or (session.fullName | initials) }}
+          {% endif %}
+        </div>
         <div>
           <div class="bh-drawer-name">{{ session.fullName }}</div>
           <div class="bh-drawer-email">{{ session.email }}</div>
@@ -398,9 +457,12 @@
         <div class="bh-drawer-card-label">BASKETHUNT ACCOUNT</div>
         <a href="/profile" class="bh-drawer-link">{{ icon('user') }}<span>My Account</span></a>
         <a href="/profile#photo" class="bh-drawer-link">{{ icon('image') }}<span>Profile &amp; Photo</span></a>
-        <a href="/security" class="bh-drawer-link">{{ icon('shield-check') }}<span>Security &amp; Privacy</span></a>
+        <a href="{{ '/security' if isSuperAdmin else '/profile#security' }}" class="bh-drawer-link">{{ icon('shield-check') }}<span>Security &amp; Privacy</span></a>
         <a href="/profile#password" class="bh-drawer-link">{{ icon('key') }}<span>Password Management</span></a>
-        <a href="/profile#mfa" class="bh-drawer-link">{{ icon('fingerprint') }}<span>MFA &amp; Passkeys</span></a>
+        <a href="/profile#mfa" class="bh-drawer-link" style="justify-content:space-between;">
+          <span style="display:inline-flex; align-items:center; gap:11px;">{{ icon('fingerprint') }}<span>MFA &amp; Passkeys</span></span>
+          <span class="bh-pill {% if adminMfaEnabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Active' if adminMfaEnabled else 'Off' }}</span>
+        </a>
       </div>
     </div>
 

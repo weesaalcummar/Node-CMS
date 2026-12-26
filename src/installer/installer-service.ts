@@ -11,6 +11,7 @@ import { MigrationEngine } from '../database/migrations.js';
 import { initialSchemaMigration, PHASE1_TABLE_NAMES } from '../../migrations/0001_initial_schema.js';
 import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_cms_schema.js';
 import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
+import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { CMS_VERSION, PRODUCT_ID, SUPPORTED_LANGUAGES, SUPPORTED_TIMEZONES } from '../core/constants.js';
@@ -175,8 +176,13 @@ export class InstallerService {
 
       // 2. Run version-controlled schema migrations
       const migrationEngine = new MigrationEngine(adapter, this.paths.updateStateDir);
-      await migrationEngine.runUp([initialSchemaMigration, enterpriseCmsSchemaMigration, tenantIsolationAndBrandingMigration]);
-      steps.push('Executed database schema migrations (0001 + 0002 + 0003)');
+      await migrationEngine.runUp([
+        initialSchemaMigration,
+        enterpriseCmsSchemaMigration,
+        tenantIsolationAndBrandingMigration,
+        directoryStorageCommMigration,
+      ]);
+      steps.push('Executed database schema migrations (0001 - 0004)');
 
       // 3. Generate secure secrets & installation ID
       const installationId = `bh_${crypto.randomBytes(12).toString('hex')}`;

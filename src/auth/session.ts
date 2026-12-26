@@ -12,6 +12,7 @@ export interface ActiveSession {
   ipAddress: string;
   userAgent: string;
   reauthVerifiedAt: string | null;
+  oidcIdToken: string | null;
   expiresAt: string;
   createdAt: string;
   lastSeenAt: string;
@@ -43,6 +44,7 @@ export class SessionService {
     adminId: number;
     ipAddress: string;
     userAgent: string;
+    oidcIdToken?: string | null;
   }): Promise<{ rawToken: string; sessionIdHash: string; csrfToken: string; expiresAt: string }> {
     const db = this.getDb();
     const rawToken = crypto.randomBytes(32).toString('base64url');
@@ -53,14 +55,15 @@ export class SessionService {
 
     await db.query(
       `INSERT INTO ${db.table('sessions')}
-        (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, expires_at, created_at, last_seen_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+        (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, expires_at, created_at, last_seen_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL)`,
       [
         sessionIdHash,
         params.adminId,
         csrfToken,
         params.ipAddress.slice(0, 64),
         params.userAgent.slice(0, 255),
+        params.oidcIdToken ? params.oidcIdToken.slice(0, 4096) : null,
         expiresAt,
         now.toISOString(),
         now.toISOString(),
@@ -84,6 +87,7 @@ export class SessionService {
       ip_address: string;
       user_agent: string;
       reauth_verified_at: string | null;
+      oidc_id_token: string | null;
       expires_at: string;
       created_at: string;
       last_seen_at: string;
@@ -94,7 +98,7 @@ export class SessionService {
       status: string;
     }>(
       `SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
-              s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
+              s.oidc_id_token, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
               a.email, a.full_name, a.role, a.status
          FROM ${sessionsTbl} s
          JOIN ${adminsTbl} a ON a.id = s.admin_id
@@ -130,6 +134,7 @@ export class SessionService {
       ipAddress: row.ip_address,
       userAgent: row.user_agent,
       reauthVerifiedAt: row.reauth_verified_at,
+      oidcIdToken: row.oidc_id_token || null,
       expiresAt: row.expires_at,
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
@@ -162,6 +167,15 @@ export class SessionService {
     const res = await db.query(
       `UPDATE ${db.table('sessions')} SET revoked_at = ? WHERE admin_id = ? AND id <> ? AND revoked_at IS NULL`,
       [new Date().toISOString(), adminId, keepHash]
+    );
+    return res.affectedRows;
+  }
+
+  public async revokeAllSessions(adminId: number): Promise<number> {
+    const db = this.getDb();
+    const res = await db.query(
+      `UPDATE ${db.table('sessions')} SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL`,
+      [new Date().toISOString(), adminId]
     );
     return res.affectedRows;
   }

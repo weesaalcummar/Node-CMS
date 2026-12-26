@@ -1,4 +1,7 @@
-import type { FastifyInstance } from 'fastify';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
@@ -9,16 +12,103 @@ import {
   extractCsrfFromRequest,
   getClientIp,
   isSameOriginRequest,
+  resolveCookieOptions,
   setSessionCookie,
+  verifyCsrfToken,
   verifyPreAuthCsrf,
 } from '../middleware/security.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
-import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
+import { buildEnterpriseViewData, getPublicPrimaryBranding } from '../enterprise/enterprise-context.js';
+import {
+  createAuthorizationRequest,
+  getOidcState,
+  handleOidcCallback,
+} from '../enterprise/oidc-service.js';
+import {
+  buildOtpAuthUri,
+  consumeRecoveryCode,
+  generateBase32Secret,
+  generateRecoveryCodes,
+  hashRecoveryCode,
+  verifyTotpCode,
+} from './totp.js';
+
+const OIDC_TX_COOKIE = 'bh_cms_oidc_tx';
+const MFA_TX_COOKIE = 'bh_cms_mfa_tx';
+const MFA_SETUP_COOKIE = 'bh_cms_mfa_setup';
+const MFA_RECOVERY_FLASH_COOKIE = 'bh_cms_mfa_rec';
 
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Enter a valid email address.'),
   password: z.string().min(1, 'Password is required.').max(256),
 });
+
+async function safeLoginBranding(ctx: AppContext) {
+  try {
+    return await getPublicPrimaryBranding(ctx);
+  } catch {
+    return undefined;
+  }
+}
+
+async function safeOidcBanner(ctx: AppContext) {
+  try {
+    const s = await getOidcState(ctx);
+    return {
+      enabled: s.enabled,
+      providerLabel: s.providerLabel,
+      preset: s.preset,
+    };
+  } catch {
+    return { enabled: false, providerLabel: 'Central OIDC', preset: 'baskethunt' };
+  }
+}
+
+function setEncryptedCookie(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  name: string,
+  ctx: AppContext,
+  payload: unknown,
+  maxAgeSeconds: number
+): void {
+  const enc = ctx.vault.encrypt(JSON.stringify(payload));
+  const raw = Buffer.from(JSON.stringify(enc), 'utf8').toString('base64url');
+  reply.setCookie(name, raw, resolveCookieOptions(req, maxAgeSeconds, true));
+}
+
+function readEncryptedCookie<T>(req: FastifyRequest, ctx: AppContext, name: string): T | null {
+  const raw = req.cookies?.[name];
+  if (!raw) return null;
+  try {
+    const enc = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as {
+      ciphertext: string;
+      iv: string;
+      authTag: string;
+    };
+    return JSON.parse(ctx.vault.decrypt(enc)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function clearTempCookie(req: FastifyRequest, reply: FastifyReply, name: string): void {
+  reply.clearCookie(name, { ...resolveCookieOptions(req, 0, true), maxAge: 0 });
+}
+
+function detectImageExt(buf: Buffer): { ext: string; mime: string } | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: '.png', mime: 'image/png' };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+  return null;
+}
 
 export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/login', async (req, reply) => {
@@ -30,13 +120,23 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
     const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
     const query = req.query as { message?: string; error?: string };
+    const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
+    const notice =
+      query.message === 'logged_out'
+        ? 'You have been signed out safely.'
+        : query.message === 'logged_out_everywhere'
+          ? 'All active sessions across all applications have been revoked.'
+          : null;
+
     return reply.view('auth/login.njk', {
       title: `Sign In · ${PRODUCT_NAME}`,
       productName: PRODUCT_NAME,
       siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
       cmsVersion: ctx.configStore.getCurrentVersion() || CMS_VERSION,
+      activeBranding,
+      oidcConfig,
       csrfToken,
-      notice: query.message === 'logged_out' ? 'You have been signed out safely.' : null,
+      notice,
       error: query.error || null,
     });
   });
@@ -58,11 +158,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         origin: String(req.headers.origin || ''),
         host: String(req.headers['x-forwarded-host'] || req.headers.host || ''),
       });
+      const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
       return reply.code(403).view('auth/login.njk', {
         title: `Sign In · ${PRODUCT_NAME}`,
         productName: PRODUCT_NAME,
         siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
         cmsVersion: ctx.configStore.getCurrentVersion(),
+        activeBranding,
+        oidcConfig,
         csrfToken: expectedCsrf,
         error: 'Your security token expired. Please submit the form again.',
       });
@@ -70,11 +173,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
 
     const parsed = loginSchema.safeParse(req.body || {});
     if (!parsed.success) {
+      const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
       return reply.code(400).view('auth/login.njk', {
         title: `Sign In · ${PRODUCT_NAME}`,
         productName: PRODUCT_NAME,
         siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
         cmsVersion: ctx.configStore.getCurrentVersion(),
+        activeBranding,
+        oidcConfig,
         csrfToken: expectedCsrf,
         error: parsed.error.issues[0]?.message || 'Please enter valid credentials.',
       });
@@ -89,11 +195,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         ipAddress: ip,
         summary: `Login temporarily blocked due to repeated failed attempts`,
       });
+      const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
       return reply.code(429).view('auth/login.njk', {
         title: `Sign In · ${PRODUCT_NAME}`,
         productName: PRODUCT_NAME,
         siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
         cmsVersion: ctx.configStore.getCurrentVersion(),
+        activeBranding,
+        oidcConfig,
         csrfToken: expectedCsrf,
         error: `Too many failed sign-in attempts. Please wait ${Math.ceil(rate.retryAfterSec / 60)} minute(s) before trying again.`,
       });
@@ -107,8 +216,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       password_hash: string;
       role: string;
       status: string;
+      mfa_enabled: number;
     }>(
-      `SELECT id, full_name, email, password_hash, role, status
+      `SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled
          FROM ${db.table('administrators')}
         WHERE email = ?
         LIMIT 1`,
@@ -126,20 +236,43 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         ipAddress: ip,
         summary: 'Failed administrator sign-in attempt',
       });
+      const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
       return reply.code(401).view('auth/login.njk', {
         title: `Sign In · ${PRODUCT_NAME}`,
         productName: PRODUCT_NAME,
         siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
         cmsVersion: ctx.configStore.getCurrentVersion(),
+        activeBranding,
+        oidcConfig,
         csrfToken: expectedCsrf,
         email,
         error: 'Invalid email address or password.',
       });
     }
 
-    // Revoke any old session cookie if present (session regeneration/rotation)
     if (req.cmsSession) {
       await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+    }
+
+    await ctx.rateLimiter.record(email, ip, true);
+
+    // Enforce TOTP MFA verification before granting full session when MFA is enabled
+    if (Number(admin.mfa_enabled) === 1) {
+      setEncryptedCookie(
+        req,
+        reply,
+        MFA_TX_COOKIE,
+        ctx,
+        {
+          adminId: Number(admin.id),
+          email: admin.email,
+          method: 'password',
+          oidcIdToken: null,
+          createdAt: Date.now(),
+        },
+        300
+      );
+      return reply.redirect('/login/mfa');
     }
 
     const newSession = await ctx.sessions.create({
@@ -148,7 +281,6 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       userAgent: String(req.headers['user-agent'] || 'unknown'),
     });
 
-    await ctx.rateLimiter.record(email, ip, true);
     await db.query(
       `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
       [new Date().toISOString(), admin.id]
@@ -157,11 +289,211 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       eventType: 'auth.login_success',
       actorEmail: admin.email,
       ipAddress: ip,
-      summary: 'Super Admin signed in',
+      summary: `${admin.role === 'super_admin' ? 'Super Admin' : 'User'} signed in via Local Directory`,
     });
 
     setSessionCookie(req, reply, newSession.rawToken);
     return reply.redirect('/');
+  });
+
+  // TOTP Step-Up Verification Challenge
+  app.get('/login/mfa', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    if (req.cmsSession) return reply.redirect('/');
+    const tx = readEncryptedCookie<{ adminId: number; email: string; createdAt: number }>(req, ctx, MFA_TX_COOKIE);
+    if (!tx || Date.now() - tx.createdAt > 5 * 60 * 1000) {
+      clearTempCookie(req, reply, MFA_TX_COOKIE);
+      return reply.redirect('/login?error=' + encodeURIComponent('MFA challenge expired. Sign in again.'));
+    }
+    const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
+    const activeBranding = await safeLoginBranding(ctx);
+    const query = req.query as { error?: string };
+    return reply.view('auth/mfa.njk', {
+      title: `Two-Factor Verification · ${PRODUCT_NAME}`,
+      productName: PRODUCT_NAME,
+      siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
+      cmsVersion: ctx.configStore.getCurrentVersion() || CMS_VERSION,
+      activeBranding,
+      csrfToken,
+      email: tx.email,
+      error: query.error || null,
+    });
+  });
+
+  app.post('/login/mfa', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    const secret = ctx.configStore.getSessionSecret();
+    const expectedCsrf = ensurePreAuthCsrfCookie(req, reply, secret);
+    const providedCsrf = extractCsrfFromRequest(req);
+    if (!verifyPreAuthCsrf(req, req.cookies?.['bh_cms_csrf'], providedCsrf, secret)) {
+      return reply.redirect('/login/mfa?error=' + encodeURIComponent('Security token expired. Try again.'));
+    }
+
+    const tx = readEncryptedCookie<{
+      adminId: number;
+      email: string;
+      method: string;
+      oidcIdToken: string | null;
+      createdAt: number;
+    }>(req, ctx, MFA_TX_COOKIE);
+    if (!tx || Date.now() - tx.createdAt > 5 * 60 * 1000) {
+      clearTempCookie(req, reply, MFA_TX_COOKIE);
+      return reply.redirect('/login?error=' + encodeURIComponent('MFA session expired. Please sign in again.'));
+    }
+
+    const body = (req.body || {}) as Record<string, string>;
+    const code = String(body.code || '').trim();
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{
+      id: number;
+      email: string;
+      role: string;
+      status: string;
+      mfa_secret_id: string | null;
+      mfa_recovery_hashes_json: string | null;
+    }>(
+      `SELECT id, email, role, status, mfa_secret_id, mfa_recovery_hashes_json
+         FROM ${db.table('administrators')}
+        WHERE id = ? LIMIT 1`,
+      [tx.adminId]
+    );
+    const admin = adminRes.rows[0];
+    if (!admin || admin.status !== 'active' || !admin.mfa_secret_id) {
+      clearTempCookie(req, reply, MFA_TX_COOKIE);
+      return reply.redirect('/login?error=' + encodeURIComponent('MFA configuration unavailable.'));
+    }
+
+    const totpSecret = await ctx.vault.getPlaintextForService(admin.mfa_secret_id);
+    let verified = Boolean(totpSecret && verifyTotpCode(totpSecret, code));
+    let usedRecovery = false;
+
+    if (!verified) {
+      const rec = consumeRecoveryCode(admin.mfa_recovery_hashes_json, code);
+      if (rec.matched) {
+        verified = true;
+        usedRecovery = true;
+        await db.query(
+          `UPDATE ${db.table('administrators')} SET mfa_recovery_hashes_json = ?, updated_at = ? WHERE id = ?`,
+          [rec.remainingHashesJson, new Date().toISOString(), admin.id]
+        );
+      }
+    }
+
+    if (!verified) {
+      const activeBranding = await safeLoginBranding(ctx);
+      return reply.code(401).view('auth/mfa.njk', {
+        title: `Two-Factor Verification · ${PRODUCT_NAME}`,
+        productName: PRODUCT_NAME,
+        siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
+        cmsVersion: ctx.configStore.getCurrentVersion() || CMS_VERSION,
+        activeBranding,
+        csrfToken: expectedCsrf,
+        email: admin.email,
+        error: 'Invalid 6-digit authenticator code or recovery code.',
+      });
+    }
+
+    clearTempCookie(req, reply, MFA_TX_COOKIE);
+    const ip = getClientIp(req);
+    const newSession = await ctx.sessions.create({
+      adminId: Number(admin.id),
+      ipAddress: ip,
+      userAgent: String(req.headers['user-agent'] || 'unknown'),
+      oidcIdToken: tx.oidcIdToken,
+    });
+    await db.query(
+      `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
+      [new Date().toISOString(), admin.id]
+    );
+    await ctx.audit.log({
+      eventType: 'auth.mfa_verified',
+      actorEmail: admin.email,
+      ipAddress: ip,
+      summary: usedRecovery ? 'Completed sign-in using single-use MFA recovery code' : 'Completed sign-in with TOTP MFA verification',
+    });
+    setSessionCookie(req, reply, newSession.rawToken);
+    return reply.redirect('/');
+  });
+
+  // OIDC Authorization Flow
+  app.get('/auth/oidc/login', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    try {
+      const { authorizeUrl, encryptedTxCookie } = await createAuthorizationRequest(req, ctx);
+      reply.setCookie(OIDC_TX_COOKIE, encryptedTxCookie, resolveCookieOptions(req, 600, true));
+      return reply.redirect(authorizeUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start OIDC sign-in.';
+      return reply.redirect('/login?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  app.get('/auth/oidc/callback', async (req, reply) => {
+    if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
+    const query = (req.query || {}) as {
+      code?: string;
+      state?: string;
+      error?: string;
+      error_description?: string;
+    };
+    const encryptedTxCookie = req.cookies?.[OIDC_TX_COOKIE];
+    clearTempCookie(req, reply, OIDC_TX_COOKIE);
+
+    try {
+      const result = await handleOidcCallback(ctx, encryptedTxCookie, {
+        code: query.code,
+        state: query.state,
+        error: query.error,
+        errorDescription: query.error_description,
+      });
+
+      const ip = getClientIp(req);
+      if (req.cmsSession) {
+        await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+      }
+
+      if (Number(result.admin.mfa_enabled) === 1) {
+        setEncryptedCookie(
+          req,
+          reply,
+          MFA_TX_COOKIE,
+          ctx,
+          {
+            adminId: result.admin.id,
+            email: result.admin.email,
+            method: 'oidc',
+            oidcIdToken: result.idToken,
+            createdAt: Date.now(),
+          },
+          300
+        );
+        return reply.redirect('/login/mfa');
+      }
+
+      const newSession = await ctx.sessions.create({
+        adminId: result.admin.id,
+        ipAddress: ip,
+        userAgent: String(req.headers['user-agent'] || 'unknown'),
+        oidcIdToken: result.idToken,
+      });
+      await ctx.audit.log({
+        eventType: 'auth.oidc_login_success',
+        actorEmail: result.admin.email,
+        ipAddress: ip,
+        summary: `Signed in via OIDC (${result.providerLabel}) as ${result.admin.role}`,
+      });
+      setSessionCookie(req, reply, newSession.rawToken);
+      return reply.redirect('/');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'OIDC authentication failed.';
+      await ctx.audit.log({
+        eventType: 'auth.oidc_login_failed',
+        actorEmail: 'oidc-callback',
+        ipAddress: getClientIp(req),
+        summary: `OIDC callback failed: ${msg}`,
+      });
+      return reply.redirect('/login?error=' + encodeURIComponent(msg));
+    }
   });
 
   app.post('/logout', async (req, reply) => {
@@ -174,53 +506,114 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         eventType: 'auth.logout',
         actorEmail: req.cmsSession.email,
         ipAddress: getClientIp(req),
-        summary: 'Super Admin signed out',
+        summary: 'Administrator signed out of current session',
       });
     }
     clearSessionCookie(req, reply);
     return reply.redirect('/login?message=logged_out');
   });
 
+  // My Account, Profile & Photo, Security & Privacy Prefs, Password Management, MFA & Recovery
   app.get('/profile', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     const db = ctx.dbManager.get();
-    const sessions = await ctx.sessions.listForAdmin(session.adminId, session.idHash);
-    const audits = await db.query<{
-      event_type: string;
-      ip_address: string;
-      summary: string;
-      created_at: string;
-    }>(
-      `SELECT event_type, ip_address, summary, created_at
-         FROM ${db.table('audit_logs')}
-        WHERE actor_email = ?
-        ORDER BY id DESC
-        LIMIT 20`,
-      [session.email]
+
+    const [sessions, audits, adminRes, enterprise] = await Promise.all([
+      ctx.sessions.listForAdmin(session.adminId, session.idHash),
+      db.query<{
+        event_type: string;
+        ip_address: string;
+        summary: string;
+        created_at: string;
+      }>(
+        `SELECT event_type, ip_address, summary, created_at
+           FROM ${db.table('audit_logs')}
+          WHERE actor_email = ?
+          ORDER BY id DESC
+          LIMIT 20`,
+        [session.email]
+      ),
+      db.query<{
+        full_name: string;
+        email: string;
+        role: string;
+        job_title: string | null;
+        phone: string | null;
+        avatar_ref: string | null;
+        mfa_enabled: number;
+        oidc_provider: string | null;
+        oidc_subject: string | null;
+        security_prefs_json: string | null;
+        created_at: string;
+        last_login_at: string | null;
+      }>(
+        `SELECT full_name, email, role, job_title, phone, avatar_ref, COALESCE(mfa_enabled, 0) AS mfa_enabled,
+                oidc_provider, oidc_subject, security_prefs_json, created_at, last_login_at
+           FROM ${db.table('administrators')}
+          WHERE id = ?
+          LIMIT 1`,
+        [session.adminId]
+      ),
+      buildEnterpriseViewData(req, ctx),
+    ]);
+
+    const adminRow = adminRes.rows[0];
+    let securityPrefs = { loginAlerts: true, requireReauthSensitive: true, sessionTimeoutHours: 8 };
+    if (adminRow?.security_prefs_json) {
+      try {
+        securityPrefs = { ...securityPrefs, ...JSON.parse(adminRow.security_prefs_json) };
+      } catch {
+        // default
+      }
+    }
+
+    const pendingMfaSetup = readEncryptedCookie<{ adminId: number; secretBase32: string; otpAuthUri: string; createdAt: number }>(
+      req,
+      ctx,
+      MFA_SETUP_COOKIE
     );
+    const activePendingMfa =
+      pendingMfaSetup &&
+      pendingMfaSetup.adminId === session.adminId &&
+      Date.now() - pendingMfaSetup.createdAt < 15 * 60 * 1000
+        ? pendingMfaSetup
+        : null;
+
+    const newRecoveryCodes = readEncryptedCookie<string[]>(req, ctx, MFA_RECOVERY_FLASH_COOKIE);
+    if (newRecoveryCodes) {
+      clearTempCookie(req, reply, MFA_RECOVERY_FLASH_COOKIE);
+    }
 
     const query = req.query as { status?: string; error?: string };
-    const enterprise = await buildEnterpriseViewData(req, ctx);
+    const noticeMap: Record<string, string> = {
+      password_changed: 'Password updated successfully. Other active sessions were signed out.',
+      sessions_revoked: 'All other active sessions have been revoked.',
+      profile_saved: 'Account directory details saved.',
+      avatar_saved: 'Profile photo updated.',
+      avatar_reset: 'Profile photo removed; initials badge restored.',
+      security_saved: 'Security & privacy preferences saved.',
+      mfa_started: 'Authenticator secret generated. Enter the 6-digit code below to activate TOTP MFA.',
+      mfa_enabled: 'TOTP Two-Factor Authentication is now enabled. Store your recovery codes safely.',
+      mfa_disabled: 'TOTP Two-Factor Authentication has been disabled.',
+    };
+
     return reply.view('dashboard/profile.njk', {
-      title: `My Profile · ${PRODUCT_NAME}`,
+      title: `My Account · ${PRODUCT_NAME}`,
       activeNav: 'profile',
       session,
       ...enterprise,
+      adminProfile: adminRow,
+      securityPrefs,
+      pendingMfa: activePendingMfa,
+      newRecoveryCodes,
       csrfToken: session.csrfToken,
       siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
       cmsVersion: ctx.configStore.getCurrentVersion(),
       activeSessions: sessions,
       authHistory: audits.rows,
       timezone: ctx.configStore.get()?.timezone || 'UTC',
-      notice:
-        query.status === 'password_changed'
-          ? 'Password updated successfully. Other active sessions were signed out.'
-          : query.status === 'sessions_revoked'
-            ? 'All other active sessions have been revoked.'
-            : query.status === 'profile_saved'
-              ? 'Profile details saved.'
-              : null,
+      notice: (query.status && noticeMap[query.status]) || null,
       error: query.error || null,
     });
   });
@@ -232,22 +625,283 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
 
     const body = (req.body || {}) as Record<string, string>;
     const fullName = String(body.full_name || '').trim();
+    const jobTitle = String(body.job_title || '').trim().slice(0, 120);
+    const phone = String(body.phone || '').trim().slice(0, 48);
     if (fullName.length < 2 || fullName.length > 120) {
       return reply.redirect('/profile?error=' + encodeURIComponent('Full name must be between 2 and 120 characters.'));
     }
 
     const db = ctx.dbManager.get();
     await db.query(
-      `UPDATE ${db.table('administrators')} SET full_name = ?, updated_at = ? WHERE id = ?`,
-      [fullName, new Date().toISOString(), session.adminId]
+      `UPDATE ${db.table('administrators')} SET full_name = ?, job_title = ?, phone = ?, updated_at = ? WHERE id = ?`,
+      [fullName, jobTitle || null, phone || null, new Date().toISOString(), session.adminId]
     );
     await ctx.audit.log({
       eventType: 'profile.updated',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: 'Updated Super Admin profile name',
+      summary: 'Updated account directory profile details',
     });
     return reply.redirect('/profile?status=profile_saved');
+  });
+
+  app.post('/profile/avatar', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const headerCsrf = req.headers['x-csrf-token'];
+    const queryCsrf = (req.query as { _csrf?: string })._csrf;
+    const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : queryCsrf;
+    if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('Invalid security token (CSRF).'));
+    }
+
+    const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+    if (!part) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('Select a PNG, JPEG, or WebP photo (max 2 MB).'));
+    }
+    const buf = await part.toBuffer();
+    if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('Photo must be between 1 byte and 2 MB.'));
+    }
+    const sig = detectImageExt(buf);
+    if (!sig) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('Unsupported image format. Upload PNG, JPG, or WebP.'));
+    }
+
+    const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
+    fs.mkdirSync(avatarDir, { recursive: true, mode: 0o750 });
+    const fileName = `avatar_${crypto.randomBytes(8).toString('hex')}${sig.ext}`;
+    const fullPath = path.resolve(avatarDir, fileName);
+    if (!fullPath.startsWith(avatarDir + path.sep)) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('Invalid file path.'));
+    }
+
+    const db = ctx.dbManager.get();
+    const prev = await db.query<{ avatar_ref: string | null }>(
+      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    fs.writeFileSync(fullPath, buf, { mode: 0o640 });
+    await db.query(
+      `UPDATE ${db.table('administrators')} SET avatar_ref = ?, updated_at = ? WHERE id = ?`,
+      [fileName, new Date().toISOString(), session.adminId]
+    );
+
+    const prevRef = prev.rows[0]?.avatar_ref;
+    if (prevRef && prevRef !== fileName) {
+      const prevPath = path.resolve(avatarDir, path.basename(prevRef));
+      if (prevPath.startsWith(avatarDir + path.sep) && fs.existsSync(prevPath)) {
+        try {
+          fs.unlinkSync(prevPath);
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+
+    await ctx.audit.log({
+      eventType: 'profile.avatar_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: 'Updated profile avatar photo',
+    });
+    return reply.redirect('/profile?status=avatar_saved#photo');
+  });
+
+  app.post('/profile/avatar/reset', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const db = ctx.dbManager.get();
+    const prev = await db.query<{ avatar_ref: string | null }>(
+      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const prevRef = prev.rows[0]?.avatar_ref;
+    await db.query(
+      `UPDATE ${db.table('administrators')} SET avatar_ref = NULL, updated_at = ? WHERE id = ?`,
+      [new Date().toISOString(), session.adminId]
+    );
+    if (prevRef) {
+      const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
+      const fullPath = path.resolve(avatarDir, path.basename(prevRef));
+      if (fullPath.startsWith(avatarDir + path.sep) && fs.existsSync(fullPath)) {
+        try {
+          fs.unlinkSync(fullPath);
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+    return reply.redirect('/profile?status=avatar_reset#photo');
+  });
+
+  app.get('/profile/avatar/:adminId', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const { adminId } = req.params as { adminId: string };
+    const idNum = Number(adminId);
+    if (!Number.isInteger(idNum) || idNum <= 0) {
+      return reply.code(404).send();
+    }
+    const session = req.cmsSession!;
+    if (session.role !== 'super_admin' && session.adminId !== idNum) {
+      return reply.code(403).send({ error: 'Forbidden' });
+    }
+    const db = ctx.dbManager.get();
+    const res = await db.query<{ avatar_ref: string | null }>(
+      `SELECT avatar_ref FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [idNum]
+    );
+    const ref = res.rows[0]?.avatar_ref;
+    if (!ref) return reply.code(404).send();
+    const avatarDir = path.resolve(ctx.paths.storageDir, 'avatars', String(idNum));
+    const full = path.resolve(avatarDir, path.basename(ref));
+    if (!full.startsWith(avatarDir + path.sep) || !fs.existsSync(full)) {
+      return reply.code(404).send();
+    }
+    const ext = path.extname(full).toLowerCase();
+    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+    reply.header('Cache-Control', 'private, max-age=300');
+    return reply.type(mime).send(fs.createReadStream(full));
+  });
+
+  app.post('/profile/security-prefs', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const prefs = {
+      loginAlerts: body.login_alerts === 'on' || body.login_alerts === '1',
+      requireReauthSensitive: body.require_reauth_sensitive === 'on' || body.require_reauth_sensitive === '1',
+      sessionTimeoutHours: Math.min(24, Math.max(1, Number(body.session_timeout_hours || 8))),
+    };
+
+    const db = ctx.dbManager.get();
+    await db.query(
+      `UPDATE ${db.table('administrators')} SET security_prefs_json = ?, updated_at = ? WHERE id = ?`,
+      [JSON.stringify(prefs), new Date().toISOString(), session.adminId]
+    );
+    await ctx.audit.log({
+      eventType: 'profile.security_prefs_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: 'Updated account security and privacy preferences',
+      metadata: prefs,
+    });
+    return reply.redirect('/profile?status=security_saved#security');
+  });
+
+  app.post('/profile/mfa/begin', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const secretBase32 = generateBase32Secret(20);
+    const siteName = ctx.configStore.get()?.siteName || PRODUCT_NAME;
+    const otpAuthUri = buildOtpAuthUri({
+      issuer: siteName,
+      accountEmail: session.email,
+      secretBase32,
+    });
+
+    setEncryptedCookie(
+      req,
+      reply,
+      MFA_SETUP_COOKIE,
+      ctx,
+      {
+        adminId: session.adminId,
+        secretBase32,
+        otpAuthUri,
+        createdAt: Date.now(),
+      },
+      900
+    );
+    return reply.redirect('/profile?status=mfa_started#mfa');
+  });
+
+  app.post('/profile/mfa/confirm', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const pending = readEncryptedCookie<{ adminId: number; secretBase32: string; createdAt: number }>(
+      req,
+      ctx,
+      MFA_SETUP_COOKIE
+    );
+    if (!pending || pending.adminId !== session.adminId || Date.now() - pending.createdAt > 15 * 60 * 1000) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('MFA setup session expired. Click Start MFA Setup again.') + '#mfa');
+    }
+
+    const body = (req.body || {}) as Record<string, string>;
+    const code = String(body.totp_code || '').trim();
+    if (!verifyTotpCode(pending.secretBase32, code)) {
+      return reply.redirect('/profile?error=' + encodeURIComponent('The 6-digit authenticator code did not match. Check device clock and try again.') + '#mfa');
+    }
+
+    const secretId = await ctx.vault.store({
+      name: `mfa_totp_admin_${session.adminId}`,
+      value: pending.secretBase32,
+      scope: 'identity:mfa',
+      providerTag: 'totp',
+      actorEmail: session.email,
+    });
+
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = recoveryCodes.map((c) => hashRecoveryCode(c));
+
+    const db = ctx.dbManager.get();
+    await db.query(
+      `UPDATE ${db.table('administrators')}
+          SET mfa_enabled = 1, mfa_secret_id = ?, mfa_recovery_hashes_json = ?, updated_at = ?
+        WHERE id = ?`,
+      [secretId, JSON.stringify(recoveryHashes), new Date().toISOString(), session.adminId]
+    );
+
+    clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+    setEncryptedCookie(req, reply, MFA_RECOVERY_FLASH_COOKIE, ctx, recoveryCodes, 300);
+
+    await ctx.audit.log({
+      eventType: 'auth.mfa_enabled',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: 'Enabled TOTP Two-Factor Authentication with 8 recovery codes',
+    });
+    return reply.redirect('/profile?status=mfa_enabled#mfa');
+  });
+
+  app.post('/profile/mfa/disable', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const db = ctx.dbManager.get();
+    const row = await db.query<{ mfa_secret_id: string | null }>(
+      `SELECT mfa_secret_id FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const secretId = row.rows[0]?.mfa_secret_id;
+    if (secretId) {
+      await ctx.vault.revoke(secretId);
+    }
+
+    await db.query(
+      `UPDATE ${db.table('administrators')}
+          SET mfa_enabled = 0, mfa_secret_id = NULL, mfa_recovery_hashes_json = NULL, updated_at = ?
+        WHERE id = ?`,
+      [new Date().toISOString(), session.adminId]
+    );
+    clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+    await ctx.audit.log({
+      eventType: 'auth.mfa_disabled',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: 'Disabled TOTP Two-Factor Authentication',
+    });
+    return reply.redirect('/profile?status=mfa_disabled#mfa');
   });
 
   app.post('/profile/password', async (req, reply) => {
@@ -261,11 +915,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     const confirmPassword = String(body.confirm_password || '');
 
     if (newPassword !== confirmPassword) {
-      return reply.redirect('/profile?error=' + encodeURIComponent('New passwords do not match.'));
+      return reply.redirect('/profile?error=' + encodeURIComponent('New passwords do not match.') + '#password');
     }
     const strength = validatePasswordStrength(newPassword);
     if (!strength.valid) {
-      return reply.redirect('/profile?error=' + encodeURIComponent(strength.message || 'Weak password.'));
+      return reply.redirect('/profile?error=' + encodeURIComponent(strength.message || 'Weak password.') + '#password');
     }
 
     const db = ctx.dbManager.get();
@@ -275,7 +929,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     );
     const valid = res.rows[0] ? await verifyPassword(currentPassword, res.rows[0].password_hash) : false;
     if (!valid) {
-      return reply.redirect('/profile?error=' + encodeURIComponent('Current password is incorrect.'));
+      return reply.redirect('/profile?error=' + encodeURIComponent('Current password is incorrect.') + '#password');
     }
 
     const nextHash = await hashPassword(newPassword);
@@ -289,9 +943,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       eventType: 'auth.password_changed',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: 'Super Admin password changed and other sessions revoked',
+      summary: 'Password changed and other active sessions revoked',
     });
-    return reply.redirect('/profile?status=password_changed');
+    return reply.redirect('/profile?status=password_changed#password');
   });
 
   app.post('/profile/sessions/revoke-others', async (req, reply) => {
@@ -304,7 +958,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       eventType: 'auth.sessions_revoked',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: 'Revoked all other active administrator sessions',
+      summary: 'Revoked all other active sessions',
     });
     return reply.redirect('/profile?status=sessions_revoked');
   });

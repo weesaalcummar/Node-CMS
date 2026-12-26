@@ -38,6 +38,42 @@
     }
   });
 
+  // Skeleton-Based Preloader Controller
+  var skelTimer = null;
+  function showSkeleton() {
+    if (!document.getElementById('bh-page-skeleton')) return;
+    document.documentElement.classList.add('bh-skel-active');
+    if (skelTimer) clearTimeout(skelTimer);
+    skelTimer = setTimeout(hideSkeleton, 1800);
+  }
+  function hideSkeleton() {
+    if (skelTimer) {
+      clearTimeout(skelTimer);
+      skelTimer = null;
+    }
+    document.documentElement.classList.remove('bh-skel-active');
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(hideSkeleton, 140);
+  });
+  window.addEventListener('pageshow', hideSkeleton);
+  document.addEventListener('htmx:beforeRequest', showSkeleton);
+  document.addEventListener('htmx:afterRequest', hideSkeleton);
+  document.addEventListener('htmx:afterSettle', hideSkeleton);
+  document.addEventListener('htmx:responseError', hideSkeleton);
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var href = a.getAttribute('href') || '';
+    var target = a.getAttribute('target') || '';
+    if (!href || href.charAt(0) === '#' || target === '_blank' || a.hasAttribute('download')) return;
+    if (href.indexOf('/') === 0) {
+      showSkeleton();
+    }
+  });
+
   document.addEventListener('alpine:init', function () {
     if (!window.Alpine) return;
 

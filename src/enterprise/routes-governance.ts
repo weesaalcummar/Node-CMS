@@ -7,7 +7,7 @@ import { PRODUCT_NAME } from '../core/constants.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { formatBytes } from '../utilities/format.js';
-import { DEFAULT_APP_ID } from './bootstrap.js';
+import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
 import { assertTenantAccess, buildEnterpriseViewData, requireSuperAdmin } from './enterprise-context.js';
 import { validatePluginCompliance, type PluginManifest } from './plugin-validator.js';
 import { isSafeWebhookTargetUrl } from './webhook-service.js';
@@ -331,7 +331,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const now = new Date().toISOString();
 
     const exists = await db.query<{ id: number }>(
-      `SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? LIMIT 1`,
+      `SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
       [tenantId]
     );
     if (exists.rows[0]) {
@@ -403,10 +403,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
 
-    const existing = await db.query<{ id: number }>(
-      `SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? LIMIT 1`,
+    const existing = await db.query<Record<string, unknown>>(
+      `SELECT id, ${colName} AS prev_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
       [tenantId]
     );
+    const prevRef = existing.rows[0]?.prev_ref ? String(existing.rows[0].prev_ref) : null;
     if (existing.rows[0]) {
       await db.query(
         `UPDATE ${db.table('tenant_branding')} SET ${colName} = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
@@ -418,6 +419,18 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
          VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?)`,
         [tenantId, DEFAULT_APP_ID, fileName, session.email, now]
       );
+    }
+
+    // Safely remove superseded asset file in the same slot after DB persistence succeeds
+    if (prevRef && prevRef !== fileName) {
+      const prevFullPath = path.resolve(brandingRoot, path.basename(prevRef));
+      if (prevFullPath.startsWith(brandingRoot + path.sep) && fs.existsSync(prevFullPath)) {
+        try {
+          fs.unlinkSync(prevFullPath);
+        } catch {
+          // Non-fatal
+        }
+      }
     }
 
     await ctx.audit.log({
@@ -462,20 +475,18 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     return reply.redirect(`${backTo}?status=asset_reset`);
   });
 
-  app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
-    if (!requireAuth(req, reply, ctx)) return;
-    const session = req.cmsSession!;
-    const { tenantId, slot } = req.params as { tenantId: string; slot: string };
+  const serveTenantBrandingAsset = async (
+    tenantId: string,
+    slot: string,
+    isPublicPrimary: boolean,
+    reply: import('fastify').FastifyReply
+  ) => {
     const colName = BRANDING_SLOT_MAP[slot as BrandingSlot];
     if (!colName) return reply.code(404).send({ error: 'Branding slot not found.' });
 
-    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
-      return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
-    }
-
     const db = ctx.dbManager.get();
     const res = await db.query<Record<string, string | null>>(
-      `SELECT ${colName} AS asset_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? LIMIT 1`,
+      `SELECT ${colName} AS asset_ref FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`,
       [tenantId]
     );
     const assetRef = res.rows[0]?.asset_ref;
@@ -490,11 +501,35 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const ext = path.extname(resolved).toLowerCase();
     const mime = EXT_TO_MIME[ext] || 'application/octet-stream';
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'private, max-age=3600');
+    reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
     if (mime === 'image/svg+xml') {
       reply.header('Content-Security-Policy', 'sandbox');
     }
     return reply.type(mime).send(fs.createReadStream(resolved));
+  };
+
+  // Public primary-installation branding only (for /login & unauthenticated shell; strictly locked to primary tenant)
+  app.get('/branding/public/:slot', async (req, reply) => {
+    if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
+      return reply.code(404).send({ error: 'Branding asset unavailable.' });
+    }
+    const { slot } = req.params as { slot: string };
+    return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply);
+  });
+
+  app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const { tenantId, slot } = req.params as { tenantId: string; slot: string };
+    if (!BRANDING_SLOT_MAP[slot as BrandingSlot]) {
+      return reply.code(404).send({ error: 'Branding slot not found.' });
+    }
+
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
+    }
+
+    return serveTenantBrandingAsset(tenantId, slot, false, reply);
   });
 
   // ===== SECURITY & RBAC =====

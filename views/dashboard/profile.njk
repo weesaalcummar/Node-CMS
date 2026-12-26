@@ -1,11 +1,19 @@
 {% extends "layouts/admin.njk" %}
 {% from "components/icons.njk" import icon %}
-{% block topbarTitle %}My Profile &amp; Active Sessions{% endblock %}
+{% from "components/upload-dropzone.njk" import uploadDropzone %}
+{% block topbarTitle %}My Account · Profile, Security &amp; MFA{% endblock %}
 {% block content %}
 <div class="bh-page-head">
   <div>
-    <h1 class="bh-page-title">My Profile</h1>
-    <p class="bh-page-subtitle">Manage your Super Admin identity, password, and active browser sessions.</p>
+    <h1 class="bh-page-title">My Account</h1>
+    <p class="bh-page-subtitle">Manage your directory identity, profile photo, security &amp; privacy preferences, password, TOTP MFA, and active sessions.</p>
+  </div>
+  <div class="bh-actions-row">
+    <span class="bh-pill {% if adminProfile and adminProfile.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
+      {{ icon('fingerprint') }}
+      <span>MFA {{ 'Enabled' if adminProfile and adminProfile.mfa_enabled else 'Off' }}</span>
+    </span>
+    <span class="bh-pill bh-pill-blue">{{ adminProfile.oidc_provider if adminProfile and adminProfile.oidc_provider else 'Local Directory' }}</span>
   </div>
 </div>
 
@@ -23,91 +31,273 @@
 </div>
 {% endif %}
 
-<div class="bh-grid-2">
-  <section class="bh-panel">
+<div class="bh-grid-3" style="margin-bottom:14px;">
+  {# Card 1: Profile & Photo #}
+  <section class="bh-panel" id="photo">
     <div class="bh-panel-header">
-      <h2 class="bh-panel-title">Account Details</h2>
-      <span class="bh-panel-meta">Role: Super Admin</span>
+      <h2 class="bh-panel-title">Profile &amp; Photo</h2>
+      {% if adminAvatarUrl %}
+      <form method="post" action="/profile/avatar/reset" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset to Initials</button>
+      </form>
+      {% endif %}
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/profile/update" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="bh-profile-photo-row">
+        <div class="bh-profile-avatar-lg">
+          {% if adminAvatarUrl %}
+          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          {% else %}
+          {{ adminInitials or (session.fullName | initials) }}
+          {% endif %}
+        </div>
+        <div style="min-width:0;">
+          <div style="font-weight:700; font-size:14px; color:var(--text-primary);">{{ adminProfile.full_name if adminProfile else session.fullName }}</div>
+          <div class="mono" style="font-size:11.5px; color:var(--text-muted); word-break:break-all;">{{ session.email }}</div>
+          <div class="bh-hint" style="margin-top:3px;">PNG, JPEG, or WebP · max 2 MB</div>
+        </div>
+      </div>
+
+      <form method="post" action="/profile/avatar?_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        {{ uploadDropzone(name='avatar', accept='image/png,image/jpeg,image/webp', prompt='Drop profile photo or click to browse', hint='Displayed in topbar, sidebar & account drawer', submitLabel='Upload Photo', compact=true) }}
+      </form>
+    </div>
+  </section>
+
+  {# Card 2: Account Directory Details #}
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Directory Identity</h2>
+      <span class="bh-chip-subtle">{{ session.role }}</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/profile/update" class="bh-form-stack">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label" for="full_name">Full Name</label>
-          <input class="bh-input" id="full_name" name="full_name" type="text" value="{{ session.fullName }}" required />
+          <input class="bh-input" id="full_name" name="full_name" type="text" value="{{ adminProfile.full_name if adminProfile else session.fullName }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="job_title">Job Title / Team</label>
+          <input class="bh-input" id="job_title" name="job_title" type="text" value="{{ adminProfile.job_title or '' if adminProfile else '' }}" placeholder="e.g., Platform Architect" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="phone">Contact Phone</label>
+          <input class="bh-input" id="phone" name="phone" type="text" value="{{ adminProfile.phone or '' if adminProfile else '' }}" placeholder="+1 555-0100" />
         </div>
         <div class="bh-field">
           <label class="bh-label" for="email_ro">Email Address</label>
-          <input class="bh-input" id="email_ro" type="email" value="{{ session.email }}" disabled />
+          <input class="bh-input mono" id="email_ro" type="email" value="{{ session.email }}" disabled />
         </div>
         <div>
-          <button type="submit" class="bh-btn bh-btn-primary">Save Name</button>
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Save Directory Profile</button>
         </div>
       </form>
     </div>
   </section>
 
-  <section class="bh-panel">
+  {# Card 3: Security & Privacy Preferences #}
+  <section class="bh-panel" id="security">
     <div class="bh-panel-header">
-      <h2 class="bh-panel-title">Change Password</h2>
-      <span class="bh-panel-meta">Revokes other sessions</span>
+      <h2 class="bh-panel-title">Security &amp; Privacy</h2>
+      <span class="bh-panel-meta">Personal Policy</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/profile/password" style="display:flex; flex-direction:column; gap:14px;">
+      <form method="post" action="/profile/security-prefs" class="bh-form-stack">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="login_alerts" {% if securityPrefs.loginAlerts %}checked{% endif %} />
+          <span>Record security alert when a sign-in occurs from a new IP or browser.</span>
+        </label>
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="require_reauth_sensitive" {% if securityPrefs.requireReauthSensitive %}checked{% endif %} />
+          <span>Require fresh verification before password or vault changes.</span>
+        </label>
         <div class="bh-field">
-          <label class="bh-label" for="current_password">Current Password</label>
-          <input class="bh-input" id="current_password" name="current_password" type="password" required autocomplete="current-password" />
+          <label class="bh-label" for="session_timeout_hours">Idle Session Window (Hours)</label>
+          <input class="bh-input tabular" id="session_timeout_hours" name="session_timeout_hours" type="number" min="1" max="24" value="{{ securityPrefs.sessionTimeoutHours }}" />
         </div>
-        <div class="bh-field">
-          <label class="bh-label" for="new_password">New Password</label>
-          <input class="bh-input" id="new_password" name="new_password" type="password" required autocomplete="new-password" />
-          <span class="bh-hint">Minimum 10 characters with uppercase, lowercase, and a digit.</span>
-        </div>
-        <div class="bh-field">
-          <label class="bh-label" for="confirm_password">Confirm New Password</label>
-          <input class="bh-input" id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" />
+        <div class="bh-hint">
+          Identity source: <strong>{{ adminProfile.oidc_provider if adminProfile and adminProfile.oidc_provider else 'Local Directory' }}</strong>
+          {% if adminProfile and adminProfile.oidc_subject %}<br />Subject: <span class="mono">{{ adminProfile.oidc_subject }}</span>{% endif %}
         </div>
         <div>
-          <button type="submit" class="bh-btn bh-btn-primary">Update Password</button>
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Save Privacy Preferences</button>
         </div>
       </form>
     </div>
   </section>
 </div>
 
-<section class="bh-panel" style="margin-top:20px;">
-  <div class="bh-panel-header">
-    <h2 class="bh-panel-title">Active Sessions</h2>
-    <form method="post" action="/profile/sessions/revoke-others">
-      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Revoke Other Sessions</button>
-    </form>
-  </div>
-  <div class="bh-table-wrap">
-    <table class="bh-table">
-      <thead>
-        <tr>
-          <th>Session</th>
-          <th>IP Address</th>
-          <th>Last Active</th>
-          <th class="num">Expires</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for s in activeSessions %}
-        <tr>
-          <td>
-            <span class="mono">{{ s.idHashPrefix }}</span>
-            {% if s.isCurrent %}<span style="color:var(--success); font-weight:600; margin-left:8px;">Current</span>{% endif %}
-          </td>
-          <td class="mono">{{ s.ipAddress }}</td>
-          <td style="color:var(--text-secondary);">{{ s.lastSeenAt | datefmt(timezone) }}</td>
-          <td class="num" style="color:var(--text-muted);">{{ s.expiresAt | datefmt(timezone) }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
+<div class="bh-grid-2" style="margin-bottom:14px;">
+  {# Password Management #}
+  <section class="bh-panel" id="password">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Password Management</h2>
+      <span class="bh-panel-meta">Revokes other sessions on change</span>
+    </div>
+    <div class="bh-panel-body">
+      <form method="post" action="/profile/password" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field bh-field-full">
+          <label class="bh-label" for="current_password">Current Password</label>
+          <input class="bh-input" id="current_password" name="current_password" type="password" required autocomplete="current-password" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="new_password">New Password</label>
+          <input class="bh-input" id="new_password" name="new_password" type="password" required autocomplete="new-password" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="confirm_password">Confirm Password</label>
+          <input class="bh-input" id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" />
+        </div>
+        <div class="bh-field-full bh-actions-row" style="justify-content:space-between;">
+          <span class="bh-hint">Min 10 chars with uppercase, lowercase, and a digit.</span>
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  {# MFA & Passkeys / TOTP Authenticator #}
+  <section class="bh-panel" id="mfa">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Two-Factor Authentication (TOTP MFA)</h2>
+      <span class="bh-pill {% if adminProfile and adminProfile.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
+        {{ 'Active' if adminProfile and adminProfile.mfa_enabled else 'Not Enabled' }}
+      </span>
+    </div>
+    <div class="bh-panel-body">
+      {% if newRecoveryCodes and newRecoveryCodes.length %}
+      <div class="bh-alert bh-alert-warn" style="flex-direction:column; gap:8px;">
+        <strong>Save Your 8 Single-Use Recovery Codes Now (Shown Once):</strong>
+        <div class="bh-recovery-grid" style="width:100%;">
+          {% for rc in newRecoveryCodes %}
+          <code class="bh-recovery-code mono">{{ rc }}</code>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if pendingMfa %}
+      <div class="bh-form-stack">
+        <div class="bh-kv-list">
+          <div class="bh-kv-row">
+            <span class="bh-kv-key">Manual Base32 Secret</span>
+            <span class="bh-kv-val mono">{{ pendingMfa.secretBase32 }}</span>
+          </div>
+          <div class="bh-kv-row bh-kv-row-block">
+            <div class="bh-kv-key" style="margin-bottom:4px;">Authenticator URI (otpauth://)</div>
+            <input class="bh-input mono" type="text" readonly value="{{ pendingMfa.otpAuthUri }}" />
+          </div>
+        </div>
+        <form method="post" action="/profile/mfa/confirm" class="bh-actions-row">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <input class="bh-input mono" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required style="width:170px;" />
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Verify &amp; Activate MFA</button>
+        </form>
+      </div>
+      {% elif adminProfile and adminProfile.mfa_enabled %}
+      <p class="bh-hint" style="margin:0 0 12px;">
+        Your account requires a 6-digit TOTP authenticator code (or a single-use recovery code) on every password or OIDC sign-in. Secret material is encrypted in the CMS Secrets Vault.
+      </p>
+      <div class="bh-actions-row">
+        <form method="post" action="/profile/mfa/begin" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Rotate Authenticator Secret</button>
+        </form>
+        <form method="post" action="/profile/mfa/disable" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Disable TOTP MFA</button>
+        </form>
+      </div>
+      {% else %}
+      <p class="bh-hint" style="margin:0 0 12px;">
+        Protect your account with RFC 6238 TOTP authenticator apps (Google Authenticator, 1Password, Authy) plus 8 encrypted single-use recovery codes.
+      </p>
+      <form method="post" action="/profile/mfa/begin" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('fingerprint') }}<span>Start TOTP MFA Setup</span></button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<div class="bh-grid-2">
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Active Browser Sessions</h2>
+      <div class="bh-actions-row">
+        <form method="post" action="/profile/sessions/revoke-others" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Revoke Others</button>
+        </form>
+        <form method="post" action="/logout-all" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Global Sign-Out</button>
+        </form>
+      </div>
+    </div>
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Session</th>
+            <th>IP Address</th>
+            <th>Last Active</th>
+            <th class="num">Expires</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in activeSessions %}
+          <tr>
+            <td>
+              <span class="mono">{{ s.idHashPrefix }}</span>
+              {% if s.isCurrent %}<span class="bh-pill bh-pill-ok" style="margin-left:6px;">Current</span>{% endif %}
+            </td>
+            <td class="mono">{{ s.ipAddress }}</td>
+            <td style="color:var(--text-secondary);">{{ s.lastSeenAt | datefmt(timezone) }}</td>
+            <td class="num" style="color:var(--text-muted);">{{ s.expiresAt | datefmt(timezone) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Recent Security Activity</h2>
+      <span class="bh-panel-meta">Latest 20 events</span>
+    </div>
+    {% if authHistory and authHistory.length %}
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Summary</th>
+            <th>IP</th>
+            <th class="num">Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in authHistory %}
+          <tr>
+            <td><span class="bh-event-tag">{{ a.event_type }}</span></td>
+            <td>{{ a.summary }}</td>
+            <td class="mono">{{ a.ip_address }}</td>
+            <td class="num mono">{{ a.created_at | datefmt(timezone) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="bh-empty">No recent security events recorded for this account.</div>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}
