@@ -24,17 +24,27 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     const cfg = ctx.configStore.get()!;
 
-    const [history, backups, latestJob, enterprise] = await Promise.all([
+    const [history, backups, latestJob, enterprise, pendingMigrations] = await Promise.all([
       ctx.updateEngine.getHistory(30),
       ctx.backupService.listBackups(20),
       ctx.updateEngine.getLatestJob(),
       buildEnterpriseViewData(req, ctx),
+      ctx.gitReleaseService.inspectPendingMigrationsReadOnly().catch(() => ({
+        pendingCount: 0,
+        additiveCount: 0,
+        riskyCount: 0,
+        migrations: [],
+      })),
     ]);
     const stagedPackages = ctx.updateEngine.listStagedPackages();
     const trustedKeys = loadTrustedPublicKeys(ctx.paths.appRoot, [], ctx.paths.configDir);
     const trustSummary = ctx.updateTrustStore.getStatusSummary();
     const activePointer = ctx.releaseManager.getPointer();
     const latestLogs = latestJob ? await ctx.updateEngine.getJobLogs(latestJob.job_id) : [];
+    const gitState = ctx.gitReleaseService.getState();
+    const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
+    const releaseRegistry = ctx.releaseManager.listRegistry();
+    const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
@@ -54,6 +64,11 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       })),
       trustedKeys: trustedKeys.map((k) => ({ source: k.source, keyId: k.keyId, name: k.name })),
       trustSummary,
+      gitState,
+      gitBuild,
+      releaseRegistry,
+      deployLogs,
+      pendingMigrations,
       history,
       backups: backups.map((b) => ({
         ...b,
@@ -71,7 +86,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
             ? 'Staged update package removed.'
             : query.status === 'rollback_done'
               ? 'Rollback completed and health checks passed.'
-              : null,
+              : query.status === 'git_checked'
+                ? 'Checked GitHub production branch for new releases.'
+                : query.status === 'git_downloaded'
+                  ? 'Downloaded and validated staged production release.'
+                  : query.status === 'git_activated'
+                    ? 'Activated staged release and requested graceful application reload.'
+                    : null,
       error: query.error || null,
     });
   });
@@ -300,6 +321,127 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       return reply.redirect(
         '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
       );
+    }
+  });
+
+  // ===== GitHub Production Branch Release Pipeline =====
+  app.post('/updates/git/check', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const state = await ctx.gitReleaseService.checkForUpdates();
+    await ctx.audit.log({
+      eventType: 'release.check',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Checked production branch (${state.lastCheckStatus})`,
+    });
+
+    if (String(req.headers.accept || '').includes('application/json')) {
+      return reply.send({ ok: state.lastCheckStatus !== 'error', state });
+    }
+    if (state.lastCheckStatus === 'error') {
+      return reply.redirect('/updates?error=' + encodeURIComponent(state.lastError || 'Update check failed.'));
+    }
+    return reply.redirect('/updates?status=git_checked');
+  });
+
+  app.post('/updates/git/download', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    try {
+      const entry = await ctx.gitReleaseService.downloadAndStageUpdate({ actor: session.email });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, release: entry });
+      }
+      return reply.redirect('/updates?status=git_downloaded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to download staged release.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  app.post('/updates/git/activate', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const confirmed = body.confirm_activate === 'yes' || body.confirm_activate === 'on' || body.confirm_activate === 'true';
+    if (!confirmed) {
+      return reply.redirect('/updates?error=' + encodeURIComponent('Confirm release activation before proceeding.'));
+    }
+
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
+    }
+
+    try {
+      const res = await ctx.gitReleaseService.activateRelease({
+        releaseId: body.release_id ? String(body.release_id).trim() : undefined,
+        actor: session.email,
+        approveRiskyMigrations: body.approve_risky_migrations === 'yes',
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, ...res });
+      }
+      return reply.redirect('/updates?status=git_activated');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Release activation failed.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  app.post('/updates/git/rollback', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+    }
+
+    try {
+      const pointer = await ctx.gitReleaseService.rollbackRelease({
+        targetReleaseId: body.release_id ? String(body.release_id).trim() : undefined,
+        actor: session.email,
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, pointer });
+      }
+      return reply.redirect('/updates?status=rollback_done');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Release rollback failed.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
     }
   });
 }

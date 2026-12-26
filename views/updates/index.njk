@@ -115,6 +115,138 @@
     </div>
   </section>
 
+  <!-- GitHub Production Release Pipeline -->
+  <section class="bh-panel" style="margin-bottom:20px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('refresh') }}</span>
+        <h2 class="bh-panel-title">GitHub Production Release Pipeline</h2>
+      </div>
+      <div class="bh-actions-row">
+        <form method="post" action="/updates/git/check">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
+            {{ icon('refresh') }}
+            <span>Check for Updates</span>
+          </button>
+        </form>
+        <form method="post" action="/updates/git/download">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
+            {{ icon('download') }}
+            <span>Download Update</span>
+          </button>
+        </form>
+      </div>
+    </div>
+    <div class="bh-panel-body">
+      <div class="bh-form-grid" style="margin-bottom:16px;">
+        <div>
+          <div class="bh-hint">Installed Version &amp; Release</div>
+          <div class="mono" style="font-weight:600;">v{{ gitBuild.version }} ({{ activePointer.activeVersion if activePointer else 'root' }})</div>
+        </div>
+        <div>
+          <div class="bh-hint">Current Commit</div>
+          <div class="mono">{{ gitBuild.commitSha | shortid(12) if gitBuild.commitSha else '—' }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Available / Pending Version</div>
+          <div class="mono" style="font-weight:600;">
+            {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
+          </div>
+        </div>
+        <div>
+          <div class="bh-hint">Pending Commit</div>
+          <div class="mono">{{ gitState.availableCommitSha | shortid(12) if gitState.availableCommitSha else '—' }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Last Update Check</div>
+          <div class="mono">{{ gitState.lastCheckAt | datefmt(timezone) if gitState.lastCheckAt else 'Never' }} ({{ gitState.lastCheckStatus }})</div>
+        </div>
+        <div>
+          <div class="bh-hint">Download &amp; Validation</div>
+          <div>{{ gitState.downloadStage or 'idle' }} ({{ gitState.downloadProgress }}%)</div>
+        </div>
+        <div>
+          <div class="bh-hint">Database Migration Requirements</div>
+          <div>
+            {% if pendingMigrations.pendingCount == 0 %}
+              <span class="bh-pill bh-pill-ok">Up to date (0 pending)</span>
+            {% elif pendingMigrations.riskyCount > 0 %}
+              <span class="bh-pill bh-pill-warn">{{ pendingMigrations.pendingCount }} pending ({{ pendingMigrations.riskyCount }} require approval)</span>
+            {% else %}
+              <span class="bh-pill bh-pill-blue">{{ pendingMigrations.pendingCount }} additive migration(s)</span>
+            {% endif %}
+          </div>
+        </div>
+        <div>
+          <div class="bh-hint">Backup &amp; Rollback Availability</div>
+          <div>{{ backups.length }} snapshot(s) · {% if activePointer and activePointer.previousVersion %}Rollback ready ({{ activePointer.previousVersion }}){% else %}No previous release{% endif %}</div>
+        </div>
+      </div>
+
+      {% if gitState.pendingReleaseId %}
+      <div class="bh-alert bh-alert-ok" style="justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+          <strong>Release Ready for Activation:</strong> <span class="mono">{{ gitState.pendingReleaseId }}</span> has passed isolated dependency installation and startup preflight checks. The running application remains untouched until you activate.
+        </div>
+        <div class="bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ gitState.pendingReleaseId }}')">
+            {{ icon('zap') }}
+            <span>Activate and Restart</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if releaseRegistry and releaseRegistry.length > 0 %}
+      <div class="bh-table-wrap" style="margin-top:14px;">
+        <table class="bh-table">
+          <thead>
+            <tr>
+              <th>Release ID</th>
+              <th>Commit</th>
+              <th>Validation</th>
+              <th>Status</th>
+              <th>Downloaded</th>
+              <th class="num">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in releaseRegistry %}
+            <tr>
+              <td class="mono" style="font-weight:600;">{{ r.releaseId }}</td>
+              <td class="mono">{{ r.productionCommitSha | shortid(12) if r.productionCommitSha else '—' }}</td>
+              <td>{{ r.validationStatus }}</td>
+              <td>
+                {% if r.status == 'active' %}
+                <span class="bh-pill bh-pill-ok">Active</span>
+                {% elif r.status == 'staged' %}
+                <span class="bh-pill bh-pill-blue">Staged</span>
+                {% else %}
+                <span class="bh-chip-subtle">{{ r.status }}</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ r.downloadedAt | datefmt(timezone) }}</td>
+              <td class="num">
+                <div class="bh-actions-row" style="justify-content:flex-end;">
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes({{ r.releaseId | dump }}, {{ (r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
+                  {% if r.status == 'staged' %}
+                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Activate</button>
+                  {% elif r.status == 'previous' or r.status == 'rolled_back' %}
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Rollback</button>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
   <!-- TAB 1: Upload & Stage Signed Updates -->
   <div x-show="activeTab === 'install'">
     <div class="bh-protection-banner">
@@ -323,6 +455,71 @@
       </form>
     </div>
   </div>
+  <!-- Activate Staged Git Release Modal -->
+  <div class="bh-modal-overlay" x-show="activateGitModalOpen" x-cloak @keydown.escape.window="activateGitModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Activate Staged Release</h2>
+      <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
+        Activating <strong class="mono" x-text="activateReleaseId"></strong> will create a verified backup, run approved migrations, switch <span class="mono">current-release.json</span> atomically, and gracefully reload the application.
+      </p>
+      <form method="post" action="/updates/git/activate" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="release_id" :value="activateReleaseId" />
+        {% if pendingMigrations.riskyCount > 0 %}
+        <label class="bh-checkbox-row" style="color:var(--orange-500, #f97316); font-weight:600;">
+          <input type="checkbox" name="approve_risky_migrations" value="yes" required />
+          <span>I explicitly approve executing {{ pendingMigrations.riskyCount }} risky database migration(s) after backup verification.</span>
+        </label>
+        {% endif %}
+        <div class="bh-field">
+          <label class="bh-label">Super Admin Password</label>
+          <input class="bh-input" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="confirm_activate" value="yes" required />
+          <span>I confirm activating this release and restarting the CMS</span>
+        </label>
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="activateGitModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-primary">Activate and Restart</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rollback Git Release Modal -->
+  <div class="bh-modal-overlay" x-show="rollbackGitModalOpen" x-cloak @keydown.escape.window="rollbackGitModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Rollback to Previous Release</h2>
+      <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
+        Switch active release pointer back to <strong class="mono" x-text="rollbackGitReleaseId"></strong>. Note: database schema migrations are preserved and are not automatically reversed.
+      </p>
+      <form method="post" action="/updates/git/rollback" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="release_id" :value="rollbackGitReleaseId" />
+        <div class="bh-field">
+          <label class="bh-label">Super Admin Password</label>
+          <input class="bh-input" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="rollbackGitModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-danger">Rollback Release</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Release Notes Modal -->
+  <div class="bh-modal-overlay" x-show="releaseNotesModalOpen" x-cloak @keydown.escape.window="releaseNotesModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;" x-text="'Release Notes: ' + releaseNotesTitle"></h2>
+      <pre class="bh-log-box" style="max-height:320px; overflow:auto; white-space:pre-wrap;" x-text="releaseNotesContent"></pre>
+      <div class="bh-actions-row" style="justify-content:flex-end; margin-top:12px;">
+        <button type="button" class="bh-btn bh-btn-primary" @click="releaseNotesModalOpen = false">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Learn How Updates Work Modal -->
   <div class="bh-modal-overlay" x-show="howUpdatesWorkOpen" x-cloak @keydown.escape.window="howUpdatesWorkOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true" aria-labelledby="how-updates-title">

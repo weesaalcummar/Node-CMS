@@ -11,6 +11,7 @@ import type { AuditService } from '../services/audit-service.js';
 import type { BackupService } from '../updater/backup-service.js';
 import type { UpdateEngine } from '../updater/update-engine.js';
 import type { UpdateTrustStore } from '../updater/trust-store.js';
+import type { GitReleaseService } from '../updater/git-release-service.js';
 import type { InstallerService } from '../installer/installer-service.js';
 import type { SecretsVaultService } from '../enterprise/crypto-vault.js';
 import type { IpPolicyService } from '../enterprise/ip-policy.js';
@@ -32,6 +33,7 @@ export interface AppContext {
   backupService: BackupService;
   updateEngine: UpdateEngine;
   updateTrustStore: UpdateTrustStore;
+  gitReleaseService: GitReleaseService;
   installerService: InstallerService;
   vault: SecretsVaultService;
   ipPolicy: IpPolicyService;

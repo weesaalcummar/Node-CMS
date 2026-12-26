@@ -9,6 +9,7 @@
     "start": "node app.cjs",
     "preview": "node app.cjs",
     "migrate:prod": "node dist/src/database/migrate-cli.js",
+    "bhcms": "node dist/src/cli/bhcms.js",
     "prod:prepare": "node tools/prepare-production-tree.mjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",

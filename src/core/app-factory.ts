@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyFormbody from '@fastify/formbody';
@@ -20,6 +21,7 @@ import { AuditService } from '../services/audit-service.js';
 import { BackupService } from '../updater/backup-service.js';
 import { UpdateEngine } from '../updater/update-engine.js';
 import { UpdateTrustStore } from '../updater/trust-store.js';
+import { GitReleaseService } from '../updater/git-release-service.js';
 import { InstallerService } from '../installer/installer-service.js';
 import type { AppContext } from './app-context.js';
 import { attachSessionIfPresent, enforceAuthenticatedRequestIpPolicy } from '../middleware/auth-guard.js';
@@ -28,13 +30,7 @@ import { registerAuthRoutes } from '../auth/auth-routes.js';
 import { registerDashboardRoutes } from '../dashboard/dashboard-routes.js';
 import { registerUpdaterRoutes } from '../updater/updater-routes.js';
 import { MigrationEngine } from '../database/migrations.js';
-import { enterpriseCmsSchemaMigration } from '../../migrations/0002_enterprise_cms_schema.js';
-import { tenantIsolationAndBrandingMigration } from '../../migrations/0003_tenant_isolation_and_branding.js';
-import { directoryStorageCommMigration } from '../../migrations/0004_directory_storage_comm_providers.js';
-import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
-import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
-import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
-import { updateTrustAndTenantProfileMigration } from '../../migrations/0008_update_trust_and_tenant_profile.js';
+import { RUNTIME_ADDITIVE_MIGRATIONS } from '../database/all-migrations.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { SecretsVaultService } from '../enterprise/crypto-vault.js';
 import { IpPolicyService } from '../enterprise/ip-policy.js';
@@ -98,17 +94,22 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
         driver: existingConfig.database.driver,
         prefix: existingConfig.database.prefix,
       });
-      // Safely apply additive enterprise schema migration & idempotent seed (preserves existing Super Admin account)
+      // Safely apply ONLY additive, backward-compatible migrations on startup (never destructive/incompatible)
       const migEngine = new MigrationEngine(dbManager.get(), paths.updateStateDir);
-      await migEngine.runUp([
-        enterpriseCmsSchemaMigration,
-        tenantIsolationAndBrandingMigration,
-        directoryStorageCommMigration,
-        enterpriseRbacSamlIsolationMigration,
-        centralMediaManagementMigration,
-        vpnIpSecurityAndHealthMigration,
-        updateTrustAndTenantProfileMigration,
-      ]);
+      const pending = await migEngine.inspectPending(RUNTIME_ADDITIVE_MIGRATIONS);
+      const safePendingIds = pending.filter((p) => !p.requiresApproval).map((p) => p.id);
+      const riskyPending = pending.filter((p) => p.requiresApproval);
+      if (riskyPending.length > 0) {
+        logger.warn('database', 'Pending database migrations require explicit administrative approval', {
+          migrations: riskyPending.map((m) => `${m.id} (${m.classification})`),
+        });
+      }
+      if (safePendingIds.length > 0) {
+        await migEngine.runUp(
+          RUNTIME_ADDITIVE_MIGRATIONS.filter((m) => safePendingIds.includes(m.id)),
+          { allowRisky: false }
+        );
+      }
       await seedEnterpriseBaseline(dbManager.get(), existingConfig.siteName);
       logger.info('enterprise', 'Enterprise schema and baseline verified.');
     } catch (err) {
@@ -118,6 +119,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
     }
   } else {
+    const legacyCfgPath = path.join(paths.appRoot, 'private', 'config', 'app.json');
+    if (fs.existsSync(legacyCfgPath) && paths.configFile !== legacyCfgPath) {
+      logger.warn(
+        'config',
+        'Existing installation detected in private/config/app.json while active sharedRoot has no config. Run scripts/migrate-private-to-shared.mjs to migrate persistent storage safely.'
+      );
+    }
     if (options.consoleLogging !== false) {
       logger.info('installer', 'CMS not yet installed. Web installer is available at /install.');
     }
@@ -130,6 +138,15 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
   const backupService = new BackupService(paths, () => dbManager.get());
   const updateTrustStore = new UpdateTrustStore(paths, () => (dbManager.isConnected() ? dbManager.get() : null));
+  const gitReleaseService = new GitReleaseService({
+    paths,
+    configStore,
+    getDb: () => (dbManager.isConnected() ? dbManager.get() : null),
+    releaseManager,
+    backupService,
+    logger,
+    audit,
+  });
   const updateEngine = new UpdateEngine({
     paths,
     configStore,
@@ -172,6 +189,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     backupService,
     updateEngine,
     updateTrustStore,
+    gitReleaseService,
     installerService,
     vault,
     ipPolicy,

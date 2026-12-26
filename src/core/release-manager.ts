@@ -11,6 +11,42 @@ export interface ReleasePointer {
   rolledBackAt?: string;
   rollbackReason?: string;
   updatedBy?: string;
+  productionCommitSha?: string;
+  sourceCommitSha?: string;
+}
+
+export interface ReleaseMigrationSummary {
+  pendingCount: number;
+  additiveCount: number;
+  riskyCount: number;
+  migrations: Array<{
+    id: string;
+    description: string;
+    classification: string;
+    requiresApproval: boolean;
+  }>;
+}
+
+export interface ReleaseRegistryEntry {
+  releaseId: string;
+  version: string;
+  productionCommitSha: string | null;
+  sourceCommitSha: string | null;
+  buildTimestamp: string | null;
+  downloadedAt: string;
+  validationStatus: 'pending' | 'valid' | 'failed';
+  validationError?: string;
+  signatureVerified?: boolean;
+  migrationRequirements?: ReleaseMigrationSummary;
+  status: 'staged' | 'active' | 'previous' | 'failed' | 'rolled_back';
+  activatedAt?: string | null;
+  activatedBy?: string | null;
+  releaseNotes?: string;
+}
+
+interface ReleaseRegistryPayload {
+  version: 1;
+  releases: ReleaseRegistryEntry[];
 }
 
 export class ReleaseManager {
@@ -34,6 +70,31 @@ export class ReleaseManager {
     return this.getPointer()?.previousVersion || null;
   }
 
+  public getRegistryPath(): string {
+    return path.join(this.paths.updateStateDir, 'releases-registry.json');
+  }
+
+  public listRegistry(): ReleaseRegistryEntry[] {
+    const raw = readJsonIfExists<ReleaseRegistryPayload>(this.getRegistryPath());
+    return Array.isArray(raw?.releases) ? raw.releases : [];
+  }
+
+  public getRegistryEntry(releaseId: string): ReleaseRegistryEntry | null {
+    return this.listRegistry().find((r) => r.releaseId === releaseId) || null;
+  }
+
+  public upsertRegistryEntry(entry: ReleaseRegistryEntry): void {
+    fs.mkdirSync(this.paths.updateStateDir, { recursive: true, mode: 0o750 });
+    const releases = this.listRegistry();
+    const idx = releases.findIndex((r) => r.releaseId === entry.releaseId);
+    if (idx >= 0) {
+      releases[idx] = entry;
+    } else {
+      releases.unshift(entry);
+    }
+    atomicWriteJson(this.getRegistryPath(), { version: 1, releases: releases.slice(0, 100) }, 0o640);
+  }
+
   public listAvailableReleases(): string[] {
     if (!fs.existsSync(this.paths.releasesRoot)) return [];
     return fs
@@ -50,11 +111,17 @@ export class ReleaseManager {
     return fs.existsSync(dir);
   }
 
-  public switchReleaseAtomic(nextVersion: string, actor?: string, rollbackReason?: string): ReleasePointer {
+  public switchReleaseAtomic(
+    nextVersion: string,
+    actor?: string,
+    rollbackReason?: string,
+    meta?: { productionCommitSha?: string | null; sourceCommitSha?: string | null }
+  ): ReleasePointer {
     const current = this.getPointer();
-    const prev = current?.activeVersion && current.activeVersion !== nextVersion
-      ? current.activeVersion
-      : current?.previousVersion ?? CMS_VERSION;
+    const prev =
+      current?.activeVersion && current.activeVersion !== nextVersion
+        ? current.activeVersion
+        : current?.previousVersion ?? CMS_VERSION;
 
     const pointer: ReleasePointer = {
       activeVersion: nextVersion,
@@ -62,8 +129,27 @@ export class ReleaseManager {
       activatedAt: new Date().toISOString(),
       ...(actor ? { updatedBy: actor } : {}),
       ...(rollbackReason ? { rolledBackAt: new Date().toISOString(), rollbackReason } : {}),
+      ...(meta?.productionCommitSha ? { productionCommitSha: meta.productionCommitSha } : {}),
+      ...(meta?.sourceCommitSha ? { sourceCommitSha: meta.sourceCommitSha } : {}),
     };
     atomicWriteJson(this.paths.pointerFile, pointer, 0o640);
+
+    // Update registry statuses
+    const releases = this.listRegistry();
+    if (releases.length > 0) {
+      const now = pointer.activatedAt;
+      for (const r of releases) {
+        if (r.releaseId === nextVersion) {
+          r.status = 'active';
+          r.activatedAt = now;
+          r.activatedBy = actor || 'system';
+        } else if (r.status === 'active') {
+          r.status = rollbackReason ? 'rolled_back' : 'previous';
+        }
+      }
+      atomicWriteJson(this.getRegistryPath(), { version: 1, releases }, 0o640);
+    }
+
     return pointer;
   }
 

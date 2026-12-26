@@ -1,4 +1,4 @@
-name: Build and Publish Production Branch
+name: Build, Test, and Publish Production Branch
 
 on:
   push:
@@ -14,7 +14,54 @@ permissions:
   contents: write
 
 jobs:
+  mariadb-mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: baskethunt_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run MariaDB & MySQL live integration tests
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
+        run: npx tsx --test tests/mariadb-compatibility.test.ts
+
   validate-build-and-publish:
+    needs: mariadb-mysql-integration
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main
@@ -29,7 +76,7 @@ jobs:
           cache: 'npm'
 
       - name: Clean dependency installation
-        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Type check
         run: npm run lint
@@ -42,8 +89,10 @@ jobs:
       - name: Run automated test suite
         run: npm test
 
-      - name: Generate isolated production package
-        run: npm run prod:prepare -- --out /tmp/bh-prod-stage
+      - name: Generate isolated production package & checksums
+        run: |
+          npm run prod:prepare -- --out /tmp/bh-prod-stage
+          (cd /tmp/bh-prod-stage && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' | sort | xargs sha256sum > RELEASE-CHECKSUMS.sha256)
 
       - name: Validate production dependency installation and smoke test
         run: |
@@ -57,11 +106,13 @@ jobs:
           sleep 2
           curl -sf http://127.0.0.1:39888/livez | grep -q '"live":true'
           curl -sf -o /dev/null http://127.0.0.1:39888/install
+          node dist/src/cli/bhcms.js status >/dev/null
           kill "$PID"
           wait "$PID" || true
           rm -rf "$STAGE_TEST"
 
       - name: Publish validated build to production branch
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -79,9 +130,20 @@ jobs:
 
           if git diff --cached --quiet; then
             echo "No changes to publish to production."
-            exit 0
+          else
+            VERSION=$(cat VERSION)
+            git commit -m "chore(production): publish v${VERSION} from ${GITHUB_SHA} [skip ci]"
+            git push origin production
           fi
 
-          VERSION=$(cat VERSION)
-          git commit -m "chore(production): publish v${VERSION} from ${GITHUB_SHA} [skip ci]"
-          git push origin production
+      - name: Publish release ZIP artifact to GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}-build
+          name: BasketHunt Enterprise CMS Release #${{ github.run_number }}
+          prerelease: true
+          files: |
+            artifacts/production/BasketHunt-CMS-*.zip
+            artifacts/production/BasketHunt-CMS-*.zip.sha256
+            artifacts/production/release-manifest.json

@@ -1,0 +1,18 @@
+[Unit]
+Description=BasketHunt Enterprise CMS - Automatic Production Update Downloader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=baskethunt
+Group=baskethunt
+WorkingDirectory=/var/www/baskethunt-cms
+EnvironmentFile=-/var/www/baskethunt-cms/.env
+ExecStart=/usr/bin/env bash -lc 'node /var/www/baskethunt-cms/dist/src/cli/bhcms.js download'
+Nice=10
+ProtectSystem=full
+PrivateTmp=true
+NoNewPrivileges=true
+StandardOutput=append:/var/www/baskethunt-cms/shared/logs/updater-timer.log
+StandardError=append:/var/www/baskethunt-cms/shared/logs/updater-timer.log

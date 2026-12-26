@@ -5,13 +5,27 @@ import type { DatabaseAdapter } from './types.js';
 import { parseSqlStatements } from './sql-parser.js';
 import { acquireExclusiveLock, releaseExclusiveLock } from './schema-helpers.js';
 
+export type MigrationClassification =
+  | 'additive'
+  | 'data_transformation'
+  | 'destructive'
+  | 'backward_incompatible';
+
 export interface MigrationDefinition {
   id: string;
   description: string;
   checksum: string;
   reversible: boolean;
+  classification?: MigrationClassification;
   up: (db: DatabaseAdapter) => Promise<void>;
   down?: (db: DatabaseAdapter) => Promise<void>;
+}
+
+export interface PendingMigrationInfo {
+  id: string;
+  description: string;
+  classification: MigrationClassification;
+  requiresApproval: boolean;
 }
 
 export interface AppliedMigrationRecord {
@@ -188,12 +202,38 @@ export class MigrationEngine {
     return res.rows;
   }
 
-  public async runUp(migrations: MigrationDefinition[]): Promise<{ applied: string[]; skipped: string[] }> {
+  /**
+   * Read-only inspection of pending migrations without modifying the live database.
+   */
+  public async inspectPending(migrations: MigrationDefinition[]): Promise<PendingMigrationInfo[]> {
+    const existing = await this.getHistory();
+    const appliedMap = new Map(existing.map((r) => [r.id, r]));
+    const pending: PendingMigrationInfo[] = [];
+
+    for (const mig of migrations) {
+      const prev = appliedMap.get(mig.id);
+      if (prev && prev.status === 'applied') continue;
+      const classification: MigrationClassification = mig.classification || 'additive';
+      pending.push({
+        id: mig.id,
+        description: mig.description,
+        classification,
+        requiresApproval: classification !== 'additive',
+      });
+    }
+    return pending;
+  }
+
+  public async runUp(
+    migrations: MigrationDefinition[],
+    options?: { allowRisky?: boolean; approvedMigrationIds?: string[] }
+  ): Promise<{ applied: string[]; skipped: string[] }> {
     await this.ensureMigrationTable();
     this.acquireLock();
     const quotedTbl = this.quoteTable('schema_migrations');
     const applied: string[] = [];
     const skipped: string[] = [];
+    const approvedSet = new Set(options?.approvedMigrationIds || []);
 
     try {
       const existing = await this.getHistory();
@@ -211,6 +251,15 @@ export class MigrationEngine {
           }
           skipped.push(mig.id);
           continue;
+        }
+
+        const classification: MigrationClassification = mig.classification || 'additive';
+        if (classification !== 'additive' && !options?.allowRisky && !approvedSet.has(mig.id)) {
+          throw new MigrationExecutionError({
+            migrationId: mig.id,
+            message: `Migration ${mig.id} is classified as "${classification}" and requires explicit administrative approval before execution.`,
+            causeMessage: `Blocked automatic execution of ${classification} migration.`,
+          });
         }
 
         const start = Date.now();

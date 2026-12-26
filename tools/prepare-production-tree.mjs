@@ -168,8 +168,10 @@ fs.mkdirSync(outDir, { recursive: true });
 // 1. Copy compiled dist/ (excluding any aistudio dev assets or source maps)
 copyFiltered(path.join(ROOT, 'dist'), path.join(outDir, 'dist'), ['public/assets/aistudio']);
 
-// 2. Copy bootstrap/
+// 2. Copy bootstrap/, scripts/, deploy/
 copyFiltered(path.join(ROOT, 'bootstrap'), path.join(outDir, 'bootstrap'));
+copyFiltered(path.join(ROOT, 'scripts'), path.join(outDir, 'scripts'));
+copyFiltered(path.join(ROOT, 'deploy'), path.join(outDir, 'deploy'));
 
 // 3. Copy root production runtime files
 for (const file of ['app.cjs', 'ecosystem.config.cjs', 'package.json', 'package-lock.json', '.env.example']) {
