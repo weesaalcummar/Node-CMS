@@ -34,11 +34,13 @@ jobs:
       - name: Type check
         run: npm run lint
 
+      - name: Compile production build and release ZIP
+        run: |
+          npm run build
+          npm run release:build
+
       - name: Run automated test suite
         run: npm test
-
-      - name: Compile production build
-        run: npm run build
 
       - name: Generate isolated production package
         run: npm run prod:prepare -- --out /tmp/bh-prod-stage
