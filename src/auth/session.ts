@@ -46,6 +46,7 @@ export class SessionService {
     ipAddress: string;
     userAgent: string;
     oidcIdToken?: string | null;
+    activeTenantId?: string | null;
   }): Promise<{ rawToken: string; sessionIdHash: string; csrfToken: string; expiresAt: string }> {
     const db = this.getDb();
     const rawToken = crypto.randomBytes(32).toString('base64url');
@@ -70,6 +71,10 @@ export class SessionService {
         now.toISOString(),
       ]
     );
+
+    if (params.activeTenantId) {
+      await this.setActiveTenant(sessionIdHash, params.activeTenantId);
+    }
 
     return { rawToken, sessionIdHash, csrfToken, expiresAt };
   }

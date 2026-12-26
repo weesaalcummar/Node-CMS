@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCmsApp } from '../src/core/app-factory.js';
 import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from '../src/core/constants.js';
-import { ACTIVE_TENANT_COOKIE } from '../src/enterprise/enterprise-context.js';
+import { ACTIVE_PANEL_COOKIE, ACTIVE_TENANT_COOKIE } from '../src/enterprise/enterprise-context.js';
 import { ipMatchesRule, isValidCidrOrIp, IpPolicyService } from '../src/enterprise/ip-policy.js';
 import { validatePluginCompliance } from '../src/enterprise/plugin-validator.js';
 import {
@@ -571,6 +571,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }).toString(),
     });
     assert.equal(loginBPost.statusCode, 302);
+    assert.equal(loginBPost.headers.location, '/tenant/users');
     const sessionCookieB = extractCookieValue(loginBPost.headers['set-cookie'], SESSION_COOKIE_NAME)!;
     const tenantBPage = await app.inject({
       method: 'GET',
@@ -582,14 +583,54 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // Tenant B audit must NOT contain Tenant A's branding or organization updates
     assert.ok(!tenantBPage.body.includes('Uploaded custom header_logo for'));
 
-    // Cross-tenant protections:
-    // a) Cannot access Super Admin pages
-    const superBlocked = await app.inject({
+    // Cross-tenant protections & strict Super Admin Center lockdown for non-super-admin users:
+    // a) Root / redirects non-super-admin to /tenant/users and forged panel cookie cannot access Super Admin routes
+    const rootRedirectB = await app.inject({
       method: 'GET',
-      url: '/tenants',
-      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}` },
+      url: '/',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}; ${ACTIVE_PANEL_COOKIE}=super_admin` },
     });
-    assert.equal(superBlocked.statusCode, 403);
+    assert.equal(rootRedirectB.statusCode, 302);
+    assert.equal(rootRedirectB.headers.location, '/tenant/users');
+
+    for (const superRoute of [
+      '/settings',
+      '/tenants',
+      '/modules',
+      '/modules/identity',
+      '/modules/ip-security',
+      '/plugins',
+      '/themes',
+      '/design',
+      '/security',
+      '/media',
+      '/updates',
+      '/audit',
+      '/migrations',
+      '/settings/secrets',
+      '/operations/jobs',
+      '/developer/api',
+      '/organization-profile',
+      '/operating-mode',
+    ]) {
+      const superBlocked = await app.inject({
+        method: 'GET',
+        url: superRoute,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}; ${ACTIVE_PANEL_COOKIE}=super_admin` },
+      });
+      assert.equal(superBlocked.statusCode, 403, `Expected 403 for non-super-admin on ${superRoute}`);
+    }
+
+    const panelEscalateBlocked = await app.inject({
+      method: 'POST',
+      url: '/context/switch-panel',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({ _csrf: csrfB, panel: 'super_admin' }).toString(),
+    });
+    assert.equal(panelEscalateBlocked.statusCode, 403);
 
     // b) Cannot switch context to Tenant A (tn_primary_001)
     const switchBlocked = await app.inject({
@@ -639,12 +680,88 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.equal(addStaticIp.statusCode, 302);
     assert.match(String(addStaticIp.headers.location), /status=rule_added/);
 
+    // Disallowed IPs are immediately blocked mid-session on browser & API routes once allowlist exists
+    const midSessionBlocked = await app.inject({
+      method: 'GET',
+      url: '/tenant/users',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'x-forwarded-for': '192.0.2.99',
+      },
+    });
+    assert.equal(midSessionBlocked.statusCode, 403);
+    assert.match(midSessionBlocked.body, /IP Address Not Allowed/);
+
+    const apiBlocked = await app.inject({
+      method: 'GET',
+      url: '/api/v1/tenant',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'x-forwarded-for': '2a09:bac5:3aec:7eb::ca:1f9',
+      },
+    });
+    assert.equal(apiBlocked.statusCode, 403);
+    assert.equal(apiBlocked.json().code, 'IP_ADDRESS_NOT_ALLOWED');
+
+    const apiAllowed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/tenant',
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
+        'x-forwarded-for': '203.0.113.42',
+      },
+    });
+    assert.equal(apiAllowed.statusCode, 200);
+
+    // Post-authentication IP enforcement: valid password from disallowed IPv6 is blocked with 403 and no session cookie
+    const blockedLoginGet = await app.inject({ method: 'GET', url: '/login' });
+    const blockedLoginCsrf = extractCookieValue(blockedLoginGet.headers['set-cookie'], CSRF_COOKIE_NAME)!;
+    const blockedLoginPost = await app.inject({
+      method: 'POST',
+      url: '/login',
+      headers: {
+        cookie: `${CSRF_COOKIE_NAME}=${blockedLoginCsrf}`,
+        'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-for': '2a09:bac5:3aec:7eb::ca:1f9',
+      },
+      payload: new URLSearchParams({
+        _csrf: blockedLoginCsrf,
+        email: 'betaadmin@baskethunt.test',
+        password: 'BetaStrongPassword123!',
+      }).toString(),
+    });
+    assert.equal(blockedLoginPost.statusCode, 403);
+    assert.match(blockedLoginPost.body, /IP Address Not Allowed/);
+    assert.equal(Boolean(extractCookieValue(blockedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME)), false);
+
+    // Allowed static IP login succeeds and redirects to /tenant/users
+    const allowedLoginGet = await app.inject({ method: 'GET', url: '/login' });
+    const allowedLoginCsrf = extractCookieValue(allowedLoginGet.headers['set-cookie'], CSRF_COOKIE_NAME)!;
+    const allowedLoginPost = await app.inject({
+      method: 'POST',
+      url: '/login',
+      headers: {
+        cookie: `${CSRF_COOKIE_NAME}=${allowedLoginCsrf}`,
+        'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-for': '203.0.113.42',
+      },
+      payload: new URLSearchParams({
+        _csrf: allowedLoginCsrf,
+        email: 'betaadmin@baskethunt.test',
+        password: 'BetaStrongPassword123!',
+      }).toString(),
+    });
+    assert.equal(allowedLoginPost.statusCode, 302);
+    assert.equal(allowedLoginPost.headers.location, '/tenant/users');
+    assert.ok(extractCookieValue(allowedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME));
+
     const addVpnRes = await app.inject({
       method: 'POST',
       url: '/tenant/ip-security/vpn',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-for': '203.0.113.42',
       },
       payload: new URLSearchParams({
         _csrf: csrfB,
@@ -691,11 +808,22 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-for': '203.0.113.42',
       },
       payload: new URLSearchParams({ _csrf: csrfB }).toString(),
     });
     assert.equal(verifyVpnRes.statusCode, 302);
     assert.match(String(verifyVpnRes.headers.location), /msg=/);
+
+    // 14b. Concurrent cache writes to previously absent key succeed atomically (Bug 03 fix)
+    await Promise.all([
+      ctx.jobsCache.cacheSet(tenantBId, 'concurrent-ns', 'hot-key', { writer: 1, ok: true }, 60),
+      ctx.jobsCache.cacheSet(tenantBId, 'concurrent-ns', 'hot-key', { writer: 2, ok: true }, 60),
+      ctx.jobsCache.cacheSet(tenantBId, 'concurrent-ns', 'hot-key', { writer: 3, ok: true }, 60),
+    ]);
+    const cachedVal = await ctx.jobsCache.cacheGet<{ writer: number; ok: boolean }>(tenantBId, 'concurrent-ns', 'hot-key');
+    assert.equal(cachedVal?.ok, true);
+    assert.ok([1, 2, 3].includes(Number(cachedVal?.writer)));
 
     // 15. Separated Liveness, Database Connectivity, and Production Readiness (Bug 01 fix):
     // When an installed application loses database connectivity, liveness stays 200 (alive),

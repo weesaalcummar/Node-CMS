@@ -52,25 +52,38 @@ export class JobsAndCacheService {
 
     const now = new Date().toISOString();
     const jobId = `job_${crypto.randomBytes(10).toString('hex')}`;
-    await db.query(
-      `INSERT INTO ${db.table('background_jobs')}
-        (job_id, queue_name, job_type, tenant_id, app_id, idempotency_key, priority, status, attempts, max_attempts, payload_json, scheduled_for, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)`,
-      [
-        jobId,
-        params.queueName || 'default',
-        params.jobType,
-        params.tenantId,
-        params.appId || 'central-cms',
-        params.idempotencyKey || null,
-        params.priority ?? 5,
-        params.maxAttempts ?? 3,
-        params.payload ? JSON.stringify(params.payload) : null,
-        params.scheduledFor || now,
-        now,
-      ]
-    );
-    return { jobId, deduplicated: false };
+    try {
+      await db.query(
+        `INSERT INTO ${db.table('background_jobs')}
+          (job_id, queue_name, job_type, tenant_id, app_id, idempotency_key, priority, status, attempts, max_attempts, payload_json, scheduled_for, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)`,
+        [
+          jobId,
+          params.queueName || 'default',
+          params.jobType,
+          params.tenantId,
+          params.appId || 'central-cms',
+          params.idempotencyKey || null,
+          params.priority ?? 5,
+          params.maxAttempts ?? 3,
+          params.payload ? JSON.stringify(params.payload) : null,
+          params.scheduledFor || now,
+          now,
+        ]
+      );
+      return { jobId, deduplicated: false };
+    } catch (err) {
+      if (params.idempotencyKey) {
+        const existing = await db.query<{ job_id: string }>(
+          `SELECT job_id FROM ${db.table('background_jobs')} WHERE idempotency_key = ? LIMIT 1`,
+          [params.idempotencyKey]
+        );
+        if (existing.rows[0]) {
+          return { jobId: existing.rows[0].job_id, deduplicated: true };
+        }
+      }
+      throw err;
+    }
   }
 
   public async processNextBatch(limit = 5): Promise<{ processed: number; failed: number }> {
@@ -158,21 +171,32 @@ export class JobsAndCacheService {
     const scopedKey = this.buildScopedKey(tenantId, namespace, rawKey);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + Math.max(5, ttlSeconds) * 1000).toISOString();
+    const updatedAt = now.toISOString();
     const payload = JSON.stringify(value);
-    const exists = await db.query<{ cache_key: string }>(
-      `SELECT cache_key FROM ${db.table('cache_entries')} WHERE cache_key = ? LIMIT 1`,
-      [scopedKey]
-    );
-    if (exists.rows[0]) {
+    const table = db.table('cache_entries');
+
+    if (db.driver === 'mariadb') {
       await db.query(
-        `UPDATE ${db.table('cache_entries')} SET value_json = ?, expires_at = ?, updated_at = ? WHERE cache_key = ? AND tenant_id = ?`,
-        [payload, expiresAt, now.toISOString(), scopedKey, tenantId]
+        `INSERT INTO \`${table}\` (cache_key, tenant_id, namespace, value_json, expires_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           namespace = ?,
+           value_json = ?,
+           expires_at = ?,
+           updated_at = ?`,
+        [scopedKey, tenantId, namespace, payload, expiresAt, updatedAt, namespace, payload, expiresAt, updatedAt]
       );
     } else {
       await db.query(
-        `INSERT INTO ${db.table('cache_entries')} (cache_key, tenant_id, namespace, value_json, expires_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [scopedKey, tenantId, namespace, payload, expiresAt, now.toISOString()]
+        `INSERT INTO "${table}" (cache_key, tenant_id, namespace, value_json, expires_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET
+           namespace = excluded.namespace,
+           value_json = excluded.value_json,
+           expires_at = excluded.expires_at,
+           updated_at = excluded.updated_at
+         WHERE "${table}".tenant_id = excluded.tenant_id`,
+        [scopedKey, tenantId, namespace, payload, expiresAt, updatedAt]
       );
     }
     return scopedKey;

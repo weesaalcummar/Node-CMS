@@ -13,6 +13,8 @@ import {
   verifyPreAuthCsrf,
 } from '../middleware/security.js';
 
+import { InstallerDiagnosticError } from './installer-service.js';
+
 export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): void {
   const allowSqliteDriver = () => process.env.BH_ALLOW_SQLITE_TEST === 'true';
 
@@ -89,9 +91,15 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
         info,
       });
     } catch (err) {
+      const diagnostic = err instanceof InstallerDiagnosticError ? err.diagnostic : undefined;
+      ctx.logger.warn('installer', 'Database preflight test failed', {
+        error: err instanceof Error ? err.message : String(err),
+        diagnostic,
+      });
       return reply.code(400).view('installer/partials/db-test.njk', {
         ok: false,
         error: err instanceof Error ? err.message : 'Unable to connect to database.',
+        diagnostic,
       });
     }
   });
@@ -147,12 +155,16 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
       });
       return reply.send({ ok: true, ...result });
     } catch (err) {
-      ctx.logger.warn('installer', 'Installation attempt rejected', {
+      const diagnostic = err instanceof InstallerDiagnosticError ? err.diagnostic : undefined;
+      const statusCode = err instanceof InstallerDiagnosticError ? err.statusCode : 400;
+      ctx.logger.error('installer', 'Installation attempt failed', {
         error: err instanceof Error ? err.message : String(err),
+        diagnostic,
       });
-      return reply.code(400).send({
+      return reply.code(statusCode).send({
         ok: false,
         error: err instanceof Error ? err.message : 'Installation failed.',
+        diagnostic,
       });
     }
   });

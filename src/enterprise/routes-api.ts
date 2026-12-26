@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
+import { DEFAULT_APP_ID } from './bootstrap.js';
 import { resolveActiveTenant } from './enterprise-context.js';
 import { probeFullHealth } from '../core/health-service.js';
-import { verifyCsrfToken } from '../middleware/security.js';
+import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
 import { hasPermission } from './rbac-service.js';
 
@@ -17,11 +18,21 @@ interface ApiCaller {
   role?: string;
 }
 
-async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<ApiCaller | null> {
+async function authenticateApiCaller(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AppContext,
+  missingAuthMessage = 'Authentication required.'
+): Promise<ApiCaller | null> {
   const auth = String(req.headers.authorization || '');
+  const clientIp = getClientIp(req);
+
   if (auth.startsWith('Bearer ')) {
     const rawKey = auth.slice(7).trim();
-    if (!rawKey) return null;
+    if (!rawKey) {
+      void reply.code(401).send({ error: missingAuthMessage });
+      return null;
+    }
     const keyHash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
     const db = ctx.dbManager.get();
     const res = await db.query<{
@@ -39,7 +50,28 @@ async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<A
       [keyHash]
     );
     const row = res.rows[0];
-    if (!row || row.status !== 'active' || row.tenant_status !== 'active') return null;
+    if (!row || row.status !== 'active' || row.tenant_status !== 'active') {
+      void reply.code(401).send({ error: missingAuthMessage });
+      return null;
+    }
+
+    const ipEval = await ctx.ipPolicy.evaluate(row.tenant_id, DEFAULT_APP_ID, clientIp);
+    if (!ipEval.allowed) {
+      await ctx.audit.log({
+        eventType: 'ip_policy.blocked',
+        tenantId: row.tenant_id,
+        actorEmail: `api_key:${row.name}`,
+        ipAddress: clientIp,
+        summary: `Blocked API key request ${req.method} ${req.url} from IP ${clientIp}: ${ipEval.reason}`,
+      });
+      void reply.code(403).send({
+        error: `IP Address Not Allowed: ${ipEval.reason}`,
+        code: 'IP_ADDRESS_NOT_ALLOWED',
+        clientIp,
+      });
+      return null;
+    }
+
     let scopes: string[] = [];
     try {
       const parsed = JSON.parse(row.scopes_json || '[]') as unknown;
@@ -50,9 +82,31 @@ async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<A
     await db.query(`UPDATE ${db.table('api_keys')} SET last_used_at = ? WHERE key_id = ?`, [new Date().toISOString(), row.key_id]);
     return { ok: true, tenantId: row.tenant_id, actor: `api_key:${row.name}`, authType: 'api_key', scopes };
   }
+
   if (req.cmsSession) {
     const t = await resolveActiveTenant(req, ctx);
-    if (t.activeTenant.status !== 'active' && req.cmsSession.role !== 'super_admin') return null;
+    if (t.activeTenant.status !== 'active' && req.cmsSession.role !== 'super_admin') {
+      void reply.code(401).send({ error: missingAuthMessage });
+      return null;
+    }
+    if (req.cmsSession.role !== 'super_admin') {
+      const ipEval = await ctx.ipPolicy.evaluate(t.activeTenant.tenant_id, DEFAULT_APP_ID, clientIp);
+      if (!ipEval.allowed) {
+        await ctx.audit.log({
+          eventType: 'ip_policy.blocked',
+          tenantId: t.activeTenant.tenant_id,
+          actorEmail: req.cmsSession.email,
+          ipAddress: clientIp,
+          summary: `Blocked session API request ${req.method} ${req.url} from IP ${clientIp}: ${ipEval.reason}`,
+        });
+        void reply.code(403).send({
+          error: `IP Address Not Allowed: ${ipEval.reason}`,
+          code: 'IP_ADDRESS_NOT_ALLOWED',
+          clientIp,
+        });
+        return null;
+      }
+    }
     return {
       ok: true,
       tenantId: t.activeTenant.tenant_id,
@@ -62,6 +116,8 @@ async function resolveApiCaller(req: FastifyRequest, ctx: AppContext): Promise<A
       role: req.cmsSession.role,
     };
   }
+
+  void reply.code(401).send({ error: missingAuthMessage });
   return null;
 }
 
@@ -78,7 +134,7 @@ async function callerCanAccess(ctx: AppContext, caller: ApiCaller, permissionCod
 
 /**
  * Versioned Universal REST API (/api/v1/*) per PDF Section 17.
- * Strictly tenant-scoped, RBAC-enforced, calls shared CMS services.
+ * Strictly tenant-scoped, RBAC-enforced, IP/VPN-enforced, calls shared CMS services.
  */
 export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/v1/health', async (_req, reply) => {
@@ -87,8 +143,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/tenant', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    const caller = await authenticateApiCaller(req, reply, ctx, 'Authentication required (Bearer API key or active session).');
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -101,8 +157,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/application', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -116,8 +172,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/applications', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -131,8 +187,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/search', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -150,8 +206,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/files', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -178,8 +234,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   // Central Media Management REST API (WordPress-style central media pipeline)
   app.get('/api/v1/media', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden: missing tenant:app:read permission.' });
     }
@@ -198,8 +254,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.post('/api/v1/media/upload', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden.' });
     }
@@ -241,8 +297,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/media/:fileId', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden.' });
     }
@@ -263,8 +319,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.patch('/api/v1/media/:fileId', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden.' });
     }
@@ -289,8 +345,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.delete('/api/v1/media/:fileId', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden.' });
     }
@@ -307,8 +363,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.post('/api/v1/analytics/events', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (caller.authType === 'api_key') {
       const scopes = caller.scopes || [];
       if (!scopes.includes('platform:super:all') && !scopes.includes('analytics:write') && !scopes.includes('tenant:app:read')) {
@@ -333,8 +389,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.get('/api/v1/modules', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required.' });
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
     if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
       return reply.code(403).send({ error: 'Forbidden.' });
     }
@@ -349,8 +405,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   // Governed Plugin SDK Gateway (PDF Section 17 & 18)
   app.get('/api/v1/plugins/:pluginId/:operation', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    const caller = await authenticateApiCaller(req, reply, ctx, 'Authentication required (Bearer API key or active session).');
+    if (!caller) return;
     const { pluginId, operation } = req.params as { pluginId: string; operation: string };
     const outcome = await executeGovernedPluginOperation(ctx, {
       pluginId,
@@ -366,8 +422,8 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 
   app.post('/api/v1/plugins/:pluginId/:operation', async (req, reply) => {
-    const caller = await resolveApiCaller(req, ctx);
-    if (!caller) return reply.code(401).send({ error: 'Authentication required (Bearer API key or active session).' });
+    const caller = await authenticateApiCaller(req, reply, ctx, 'Authentication required (Bearer API key or active session).');
+    if (!caller) return;
     const { pluginId, operation } = req.params as { pluginId: string; operation: string };
     const outcome = await executeGovernedPluginOperation(ctx, {
       pluginId,

@@ -30,6 +30,8 @@ export interface BackupPayloadMetadata {
   driver: 'mariadb' | 'sqlite';
   tablePrefix: string;
   tables: string[];
+  indexes?: Record<string, string[]>;
+  views?: string[];
   rowCounts: Record<string, number>;
   createdAt: string;
   createdBy: string | null;
@@ -40,13 +42,88 @@ export interface BackupPayloadMetadata {
 export interface BackupDumpFile {
   metadata: BackupPayloadMetadata;
   schema: Record<string, string>;
+  views?: Array<{ name: string; sql: string }>;
   data: Record<string, Record<string, unknown>[]>;
+}
+
+function splitSqlStatements(ddl: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | '`' | null = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < ddl.length; i++) {
+    const ch = ddl[i]!;
+    const next = ddl[i + 1] ?? '';
+
+    if (inLineComment) {
+      current += ch;
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      current += ch;
+      if (ch === '*' && next === '/') {
+        current += '/';
+        i++;
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && quote !== '"') {
+        if (next) {
+          current += next;
+          i++;
+        }
+        continue;
+      }
+      if (ch === quote) {
+        if (next === quote) {
+          current += next;
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      inLineComment = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ';') {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
 }
 
 /**
  * Pure Node.js backup & restore service (does not require mysqldump or mariadb-dump binaries).
- * Archives complete database schema DDL, parameterized table rows, configuration snapshot,
- * active release metadata, and SHA-256 checksum verification inside private storage.
+ * Archives complete database schema DDL (tables, indexes, triggers, views), parameterized table rows,
+ * configuration snapshot, active release metadata, and SHA-256 checksum verification inside private storage.
  */
 export class BackupService {
   private readonly paths: AppPaths;
@@ -79,12 +156,16 @@ export class BackupService {
     const createdAt = new Date().toISOString();
 
     const allTables = await db.listTables();
+    const allViews = await db.listViews();
     const schema: Record<string, string> = {};
+    const indexes: Record<string, string[]> = {};
     const data: Record<string, Record<string, unknown>[]> = {};
     const rowCounts: Record<string, number> = {};
 
     for (const tbl of allTables) {
       schema[tbl] = await db.exportSchemaDdl(tbl);
+      const tblIndexes = await db.listIndexes(tbl);
+      indexes[tbl] = tblIndexes.map((idx) => idx.name);
       const rows = await db.dumpTableRows(tbl);
       data[tbl] = rows;
       rowCounts[tbl] = rows.length;
@@ -96,6 +177,8 @@ export class BackupService {
       driver: db.driver,
       tablePrefix: db.prefix,
       tables: allTables,
+      indexes,
+      views: allViews.map((v) => v.name),
       rowCounts,
       createdAt,
       createdBy: params.createdBy || null,
@@ -103,7 +186,7 @@ export class BackupService {
       hasConfigSnapshot: fs.existsSync(this.paths.configFile),
     };
 
-    const dumpPayload: BackupDumpFile = { metadata, schema, data };
+    const dumpPayload: BackupDumpFile = { metadata, schema, views: allViews, data };
     const dumpBytes = Buffer.from(JSON.stringify(dumpPayload), 'utf8');
     const dumpChecksum = sha256Buffer(dumpBytes);
 
@@ -245,7 +328,7 @@ export class BackupService {
   public async restoreBackup(
     backupId: string,
     options?: { targetDb?: DatabaseAdapter; restoreConfig?: boolean; preserveSessions?: boolean }
-  ): Promise<{ restoredTables: string[]; restoredVersion: string }> {
+  ): Promise<{ restoredTables: string[]; restoredIndexes: string[]; restoredViews: string[]; restoredVersion: string }> {
     const record = await this.getBackupById(backupId);
     if (!record) {
       throw new Error(`Backup "${backupId}" not found.`);
@@ -287,8 +370,20 @@ export class BackupService {
     }
 
     const restoredTables: string[] = [];
+    const expectedIndexNames = new Set<string>();
+    const expectedViewNames = new Set<string>();
+    const deferredObjectDdls: string[] = [];
+
     try {
-      // Drop any tables created after the backup (e.g. from a rolled-back migration)
+      // Drop any views and tables created after the backup (e.g. from a rolled-back migration)
+      const currentViews = await db.listViews();
+      for (const v of currentViews) {
+        const safeView = validateSafeIdentifier(v.name);
+        await db.executeDdl(
+          db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+        );
+      }
+
       const currentTables = await db.listTables();
       const backupTableSet = new Set(dump.metadata.tables);
       for (const cur of currentTables) {
@@ -300,15 +395,39 @@ export class BackupService {
         }
       }
 
-      // Restore schema + rows for each table in backup
+      // Restore table schema + rows for each table in backup, deferring secondary indexes & triggers until rows are loaded
       for (const tbl of dump.metadata.tables) {
         const safe = validateSafeIdentifier(tbl);
         const ddl = dump.schema[tbl];
         if (!ddl) continue;
+
+        for (const idxName of dump.metadata.indexes?.[tbl] || []) {
+          if (idxName) expectedIndexNames.add(idxName);
+        }
+
+        const statements = splitSqlStatements(ddl);
+        const tableStatements: string[] = [];
+        const objectStatements: string[] = [];
+        for (const stmt of statements) {
+          if (/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\b/i.test(stmt)) {
+            tableStatements.push(stmt);
+          } else {
+            objectStatements.push(stmt);
+            const idxMatch = stmt.match(
+              /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?([a-zA-Z0-9_]+)["`\]]?)\s+ON\b/i
+            );
+            if (idxMatch?.[1]) {
+              expectedIndexNames.add(idxMatch[1]);
+            }
+          }
+        }
+
         await db.executeDdl(
           db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
         );
-        await db.executeDdl(ddl);
+        for (const tblStmt of tableStatements) {
+          await db.executeDdl(tblStmt);
+        }
 
         const rows = dump.data[tbl] || [];
         if (rows.length > 0) {
@@ -322,7 +441,26 @@ export class BackupService {
             await db.query(`INSERT INTO ${quoteTbl} (${colList}) VALUES (${placeholders})`, values);
           }
         }
+
+        deferredObjectDdls.push(...objectStatements);
         restoredTables.push(tbl);
+      }
+
+      // Restore explicit indexes and triggers after table data is loaded
+      for (const objStmt of deferredObjectDdls) {
+        await db.executeDdl(objStmt);
+      }
+
+      // Restore backed-up views
+      for (const view of dump.views || []) {
+        const safeView = validateSafeIdentifier(view.name);
+        await db.executeDdl(
+          db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+        );
+        if (view.sql.trim()) {
+          await db.executeDdl(view.sql);
+          expectedViewNames.add(safeView);
+        }
       }
 
       // Re-insert preserved sessions so Super Admin isn't logged out unexpectedly during UI rollback
@@ -352,6 +490,26 @@ export class BackupService {
       }
     }
 
+    // Verify all expected tables, indexes, and views exist in the restored schema
+    const actualTableSet = new Set(await db.listTables());
+    const missingTables = restoredTables.filter((t) => !actualTableSet.has(t));
+    if (missingTables.length > 0) {
+      throw new Error(`Backup restoration verification failed: missing table(s): ${missingTables.join(', ')}`);
+    }
+
+    const actualIndexes = await db.listIndexes();
+    const actualIndexSet = new Set(actualIndexes.map((idx) => idx.name));
+    const missingIndexes = Array.from(expectedIndexNames).filter((name) => !actualIndexSet.has(name));
+    if (missingIndexes.length > 0) {
+      throw new Error(`Backup restoration verification failed: missing index(es): ${missingIndexes.join(', ')}`);
+    }
+
+    const actualViewSet = new Set((await db.listViews()).map((v) => v.name));
+    const missingViews = Array.from(expectedViewNames).filter((name) => !actualViewSet.has(name));
+    if (missingViews.length > 0) {
+      throw new Error(`Backup restoration verification failed: missing view(s): ${missingViews.join(', ')}`);
+    }
+
     if (options?.restoreConfig !== false) {
       const cfgBuf = files.get('config-snapshot.json');
       if (cfgBuf) {
@@ -359,7 +517,12 @@ export class BackupService {
       }
     }
 
-    return { restoredTables, restoredVersion: dump.metadata.version };
+    return {
+      restoredTables,
+      restoredIndexes: Array.from(expectedIndexNames),
+      restoredViews: Array.from(expectedViewNames),
+      restoredVersion: dump.metadata.version,
+    };
   }
 
   public async pruneOldBackups(keepCount: number): Promise<number> {

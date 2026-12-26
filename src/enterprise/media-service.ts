@@ -508,8 +508,10 @@ export class MediaService {
       params.push(like, like, like, like);
     }
 
-    const limit = Math.max(1, Math.min(200, Number(filter.limit || 100)));
-    const offset = Math.max(0, Number(filter.offset || 0));
+    const rawLimit = Math.trunc(Number(filter.limit));
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, rawLimit) : 100;
+    const rawOffset = Math.trunc(Number(filter.offset));
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
 
     const sql = `
       SELECT sf.*, ma.media_id AS media_id, ma.processing_status AS processing_status

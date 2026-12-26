@@ -9,6 +9,7 @@ import type { MaintenanceMode } from '../middleware/maintenance.js';
 import type { CmsLogger } from '../core/logger.js';
 import type { AuditService } from '../services/audit-service.js';
 import { MigrationEngine, loadJsonMigrationsFromDir } from '../database/migrations.js';
+import { acquireExclusiveLock, releaseExclusiveLock } from '../database/schema-helpers.js';
 import {
   checksumsSchema,
   evaluateManifestCompatibility,
@@ -327,27 +328,15 @@ export class UpdateEngine {
   }
 
   private acquireUpdateLock(jobId: string): void {
-    fs.mkdirSync(this.opts.paths.updateStateDir, { recursive: true, mode: 0o750 });
-    try {
-      const fd = fs.openSync(this.opts.paths.updateLockFile, 'wx', 0o600);
-      fs.writeFileSync(
-        fd,
-        JSON.stringify({ jobId, pid: process.pid, startedAt: new Date().toISOString() })
-      );
-      fs.closeSync(fd);
-    } catch {
-      throw new ConflictError('Another update or rollback operation is already in progress.');
-    }
+    acquireExclusiveLock(
+      this.opts.paths.updateLockFile,
+      { jobId },
+      'Another update or rollback operation is already in progress.'
+    );
   }
 
   private releaseUpdateLock(): void {
-    try {
-      if (fs.existsSync(this.opts.paths.updateLockFile)) {
-        fs.unlinkSync(this.opts.paths.updateLockFile);
-      }
-    } catch {
-      // Non-fatal
-    }
+    releaseExclusiveLock(this.opts.paths.updateLockFile);
   }
 
   private async logJob(jobId: string, level: 'info' | 'warn' | 'error', stage: string, message: string): Promise<void> {

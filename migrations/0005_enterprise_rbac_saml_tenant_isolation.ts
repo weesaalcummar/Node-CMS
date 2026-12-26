@@ -1,16 +1,5 @@
 import type { MigrationDefinition } from '../src/database/migrations.js';
-import type { DatabaseAdapter } from '../src/database/types.js';
 import { computeMigrationChecksum } from '../src/database/migrations.js';
-
-async function tableHasColumn(db: DatabaseAdapter, tableName: string, colName: string): Promise<boolean> {
-  const fullTable = db.table(tableName);
-  if (db.driver === 'mariadb') {
-    const res = await db.query<{ Field: string }>(`SHOW COLUMNS FROM \`${fullTable}\` LIKE ?`, [colName]);
-    return res.rows.length > 0;
-  }
-  const res = await db.query<{ name: string }>(`PRAGMA table_info("${fullTable}")`);
-  return res.rows.some((r) => r.name === colName);
-}
 
 /**
  * Migration 0005:
@@ -26,33 +15,33 @@ export const enterpriseRbacSamlIsolationMigration: MigrationDefinition = {
   async up(db) {
     const t = (name: string) => db.table(name);
 
-    if (!(await tableHasColumn(db, 'sessions', 'active_tenant_id'))) {
+    if (!(await db.columnExists('sessions', 'active_tenant_id'))) {
       if (db.driver === 'mariadb') {
         await db.executeDdl(
-          `ALTER TABLE \`${t('sessions')}\` ADD COLUMN active_tenant_id VARCHAR(64) NULL AFTER oidc_id_token`
+          `ALTER TABLE \`${t('sessions')}\` ADD COLUMN \`active_tenant_id\` VARCHAR(64) NULL AFTER \`oidc_id_token\``
         );
       } else {
-        await db.executeDdl(`ALTER TABLE "${t('sessions')}" ADD COLUMN active_tenant_id TEXT NULL`);
+        await db.executeDdl(`ALTER TABLE "${t('sessions')}" ADD COLUMN "active_tenant_id" TEXT NULL`);
       }
     }
 
-    if (!(await tableHasColumn(db, 'administrators', 'directory_apps_json'))) {
+    if (!(await db.columnExists('administrators', 'directory_apps_json'))) {
       if (db.driver === 'mariadb') {
         await db.executeDdl(
-          `ALTER TABLE \`${t('administrators')}\` ADD COLUMN directory_apps_json TEXT NULL AFTER oidc_subject`
+          `ALTER TABLE \`${t('administrators')}\` ADD COLUMN \`directory_apps_json\` TEXT NULL AFTER \`oidc_subject\``
         );
       } else {
-        await db.executeDdl(`ALTER TABLE "${t('administrators')}" ADD COLUMN directory_apps_json TEXT NULL`);
+        await db.executeDdl(`ALTER TABLE "${t('administrators')}" ADD COLUMN "directory_apps_json" TEXT NULL`);
       }
     }
 
-    if (!(await tableHasColumn(db, 'roles', 'permissions_json'))) {
+    if (!(await db.columnExists('roles', 'permissions_json'))) {
       if (db.driver === 'mariadb') {
         await db.executeDdl(
-          `ALTER TABLE \`${t('roles')}\` ADD COLUMN permissions_json TEXT NULL AFTER description`
+          `ALTER TABLE \`${t('roles')}\` ADD COLUMN \`permissions_json\` TEXT NULL AFTER \`description\``
         );
       } else {
-        await db.executeDdl(`ALTER TABLE "${t('roles')}" ADD COLUMN permissions_json TEXT NULL`);
+        await db.executeDdl(`ALTER TABLE "${t('roles')}" ADD COLUMN "permissions_json" TEXT NULL`);
       }
     }
   },

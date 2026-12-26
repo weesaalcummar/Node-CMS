@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { PRODUCT_NAME } from '../core/constants.js';
-import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { requireAuth, requireValidCsrf, sendIpBlockedResponse } from '../middleware/auth-guard.js';
 import { clearSessionCookie, getClientIp } from '../middleware/security.js';
 import { DEFAULT_APP_ID } from './bootstrap.js';
 import {
@@ -52,6 +52,22 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
       });
     }
 
+    if (session.role !== 'super_admin') {
+      const clientIp = getClientIp(req);
+      const ipEval = await ctx.ipPolicy.evaluate(tenantId, DEFAULT_APP_ID, clientIp);
+      if (!ipEval.allowed) {
+        await ctx.audit.log({
+          eventType: 'ip_policy.blocked',
+          tenantId,
+          actorEmail: session.email,
+          ipAddress: clientIp,
+          summary: `Blocked tenant switch to ${tenantId} from IP ${clientIp}: ${ipEval.reason}`,
+        });
+        sendIpBlockedResponse(req, reply, ipEval.reason, clientIp);
+        return;
+      }
+    }
+
     await ctx.sessions.setActiveTenant(session.idHash, tenantId);
     setTenantCookie(req, reply, tenantId);
     await ctx.audit.log({
@@ -74,7 +90,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
         // Fallback below
       }
     }
-    return reply.redirect('/');
+    return reply.redirect(session.role === 'super_admin' ? '/' : '/tenant/users');
   });
 
   // Administration Panels switcher

@@ -292,3 +292,59 @@ test('Update Center negative security & failure-recovery tests', async () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Bug 02: Schema DDL export and backup restoration preserve and verify explicit indexes and views', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-test-schema-idx-'));
+  const keys = generateEd25519KeyPair();
+  const { app, ctx } = await setupInstalledCms(tmpDir, keys.publicKeyPem, keys.keyId);
+
+  try {
+    const db = ctx.dbManager.get();
+    const expectedIndexes = [
+      'idx_sessions_admin',
+      'idx_update_logs_job',
+      'idx_login_attempts_lookup',
+      'idx_audit_tenant',
+      'idx_vpn_tenant_status',
+    ];
+
+    const initialIndexes = (await db.listIndexes()).map((i) => i.name);
+    for (const idx of expectedIndexes) {
+      assert.ok(initialIndexes.some((name) => name === idx || name.endsWith(idx)), `Expected initial schema index ${idx}`);
+    }
+
+    // Create an explicit SQL view to verify views are also preserved & verified
+    await db.query(
+      `CREATE VIEW "${db.table('active_admins_view')}" AS SELECT id, email, role FROM "${db.table('administrators')}" WHERE status = 'active'`
+    );
+    assert.ok((await db.listViews()).some((v) => v.name === db.table('active_admins_view')));
+
+    // Verify isolated schema reconstruction via exportSchemaDdl preserves indexes
+    const tables = await db.listTables();
+    const sessionsDdl = await db.exportSchemaDdl(db.table('sessions'));
+    assert.match(sessionsDdl, /CREATE INDEX[\s\S]*idx_sessions_admin/i);
+    assert.ok(tables.includes(db.table('audit_logs')));
+
+    // Full backup archive create & restore verifies all explicit indexes and views
+    const backup = await ctx.backupService.createBackup({
+      version: '1.0.0',
+      triggerType: 'manual',
+      createdBy: 'ops@baskethunt.test',
+    });
+    const restored = await ctx.backupService.restoreBackup(backup.backup_id);
+    for (const idx of expectedIndexes) {
+      assert.ok(restored.restoredIndexes.some((name) => name === idx || name.endsWith(idx)), `Expected restored backup index ${idx}`);
+    }
+    assert.ok(restored.restoredViews.includes(db.table('active_admins_view')));
+
+    const afterRestoreIndexes = (await db.listIndexes()).map((i) => i.name);
+    for (const idx of expectedIndexes) {
+      assert.ok(afterRestoreIndexes.some((name) => name === idx || name.endsWith(idx)), `Expected post-restore DB index ${idx}`);
+    }
+    assert.ok((await db.listViews()).some((v) => v.name === db.table('active_admins_view')));
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

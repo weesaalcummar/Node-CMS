@@ -21,7 +21,7 @@ import { BackupService } from '../updater/backup-service.js';
 import { UpdateEngine } from '../updater/update-engine.js';
 import { InstallerService } from '../installer/installer-service.js';
 import type { AppContext } from './app-context.js';
-import { attachSessionIfPresent } from '../middleware/auth-guard.js';
+import { attachSessionIfPresent, enforceAuthenticatedRequestIpPolicy } from '../middleware/auth-guard.js';
 import { registerInstallerRoutes } from '../installer/installer-routes.js';
 import { registerAuthRoutes } from '../auth/auth-routes.js';
 import { registerDashboardRoutes } from '../dashboard/dashboard-routes.js';
@@ -331,6 +331,39 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     ) {
       await attachSessionIfPresent(req, ctx);
     }
+  });
+
+  app.addHook('preHandler', async (req, reply) => {
+    if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) return;
+    if (!req.cmsSession || req.cmsSession.role === 'super_admin') return;
+
+    const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+    const isExempt =
+      urlPath === '/favicon.ico' ||
+      urlPath === '/robots.txt' ||
+      urlPath === '/sitemap.xml' ||
+      urlPath === '/health' ||
+      urlPath.startsWith('/health/') ||
+      urlPath === '/livez' ||
+      urlPath === '/readyz' ||
+      urlPath === '/api/v1/health' ||
+      urlPath.startsWith('/assets/') ||
+      urlPath.startsWith('/branding/public/') ||
+      urlPath.startsWith('/media/public/') ||
+      urlPath === '/public' ||
+      urlPath.startsWith('/public/') ||
+      urlPath === '/install' ||
+      urlPath.startsWith('/install/') ||
+      urlPath === '/login' ||
+      urlPath.startsWith('/login/') ||
+      urlPath.startsWith('/auth/') ||
+      urlPath === '/logout' ||
+      urlPath === '/logout-all';
+
+    if (isExempt) return;
+
+    const allowed = await enforceAuthenticatedRequestIpPolicy(req, reply, ctx);
+    if (!allowed) return reply;
   });
 
   // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)

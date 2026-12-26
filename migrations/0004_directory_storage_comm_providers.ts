@@ -1,16 +1,5 @@
 import type { MigrationDefinition } from '../src/database/migrations.js';
-import type { DatabaseAdapter } from '../src/database/types.js';
 import { computeMigrationChecksum } from '../src/database/migrations.js';
-
-async function tableHasColumn(db: DatabaseAdapter, tableName: string, colName: string): Promise<boolean> {
-  const fullTable = db.table(tableName);
-  if (db.driver === 'mariadb') {
-    const res = await db.query<{ Field: string }>(`SHOW COLUMNS FROM \`${fullTable}\` LIKE ?`, [colName]);
-    return res.rows.length > 0;
-  }
-  const res = await db.query<{ name: string }>(`PRAGMA table_info("${fullTable}")`);
-  return res.rows.some((r) => r.name === colName);
-}
 
 /**
  * Migration 0004:
@@ -39,7 +28,7 @@ export const directoryStorageCommMigration: MigrationDefinition = {
     ];
 
     for (const def of adminCols) {
-      if (!(await tableHasColumn(db, 'administrators', def.col))) {
+      if (!(await db.columnExists('administrators', def.col))) {
         await db.executeDdl(
           db.driver === 'mariadb'
             ? `ALTER TABLE \`${t('administrators')}\` ADD COLUMN \`${def.col}\` ${def.mariaDef}`
@@ -48,7 +37,7 @@ export const directoryStorageCommMigration: MigrationDefinition = {
       }
     }
 
-    if (!(await tableHasColumn(db, 'sessions', 'oidc_id_token'))) {
+    if (!(await db.columnExists('sessions', 'oidc_id_token'))) {
       await db.executeDdl(
         db.driver === 'mariadb'
           ? `ALTER TABLE \`${t('sessions')}\` ADD COLUMN \`oidc_id_token\` LONGTEXT NULL`
@@ -62,7 +51,7 @@ export const directoryStorageCommMigration: MigrationDefinition = {
     ];
 
     for (const def of storageCols) {
-      if (!(await tableHasColumn(db, 'storage_files', def.col))) {
+      if (!(await db.columnExists('storage_files', def.col))) {
         await db.executeDdl(
           db.driver === 'mariadb'
             ? `ALTER TABLE \`${t('storage_files')}\` ADD COLUMN \`${def.col}\` ${def.mariaDef}`

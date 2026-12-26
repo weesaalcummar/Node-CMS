@@ -1,16 +1,5 @@
 import type { MigrationDefinition } from '../src/database/migrations.js';
-import type { DatabaseAdapter } from '../src/database/types.js';
 import { computeMigrationChecksum } from '../src/database/migrations.js';
-
-async function tableHasColumn(db: DatabaseAdapter, tableName: string, colName: string): Promise<boolean> {
-  const fullTable = db.table(tableName);
-  if (db.driver === 'mariadb') {
-    const res = await db.query<{ Field: string }>(`SHOW COLUMNS FROM \`${fullTable}\` LIKE ?`, [colName]);
-    return res.rows.length > 0;
-  }
-  const res = await db.query<{ name: string }>(`PRAGMA table_info("${fullTable}")`);
-  return res.rows.some((r) => r.name === colName);
-}
 
 /**
  * Migration 0006:
@@ -36,7 +25,7 @@ export const centralMediaManagementMigration: MigrationDefinition = {
     ];
 
     for (const def of fileCols) {
-      if (!(await tableHasColumn(db, 'storage_files', def.col))) {
+      if (!(await db.columnExists('storage_files', def.col))) {
         if (db.driver === 'mariadb') {
           await db.executeDdl(`ALTER TABLE \`${t('storage_files')}\` ADD COLUMN \`${def.col}\` ${def.mariadbType}`);
         } else {
@@ -47,7 +36,7 @@ export const centralMediaManagementMigration: MigrationDefinition = {
 
     const brandingFileCols = ['header_logo_file_id', 'collapse_logo_file_id', 'favicon_file_id'];
     for (const col of brandingFileCols) {
-      if (!(await tableHasColumn(db, 'tenant_branding', col))) {
+      if (!(await db.columnExists('tenant_branding', col))) {
         if (db.driver === 'mariadb') {
           await db.executeDdl(`ALTER TABLE \`${t('tenant_branding')}\` ADD COLUMN \`${col}\` VARCHAR(64) NULL`);
         } else {
@@ -56,7 +45,7 @@ export const centralMediaManagementMigration: MigrationDefinition = {
       }
     }
 
-    if (!(await tableHasColumn(db, 'administrators', 'avatar_file_id'))) {
+    if (!(await db.columnExists('administrators', 'avatar_file_id'))) {
       if (db.driver === 'mariadb') {
         await db.executeDdl(`ALTER TABLE \`${t('administrators')}\` ADD COLUMN \`avatar_file_id\` VARCHAR(64) NULL`);
       } else {

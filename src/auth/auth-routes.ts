@@ -17,8 +17,14 @@ import {
   verifyCsrfToken,
   verifyPreAuthCsrf,
 } from '../middleware/security.js';
-import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
-import { buildEnterpriseViewData, getPublicPrimaryBranding, resolveActiveTenant } from '../enterprise/enterprise-context.js';
+import { enforcePostAuthIpPolicy, requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import {
+  buildEnterpriseViewData,
+  getPublicPrimaryBranding,
+  resolveActiveTenant,
+  setPanelCookie,
+  setTenantCookie,
+} from '../enterprise/enterprise-context.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from '../enterprise/bootstrap.js';
 import {
   createAuthorizationRequest,
@@ -137,7 +143,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       return reply.redirect('/install');
     }
     if (req.cmsSession) {
-      return reply.redirect('/');
+      return reply.redirect(req.cmsSession.role === 'super_admin' ? '/' : '/tenant/users');
     }
     const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
     const query = req.query as { message?: string; error?: string };
@@ -278,9 +284,17 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
 
     if (req.cmsSession) {
       await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+      req.cmsSession = null;
     }
 
     await ctx.rateLimiter.record(email, ip, true);
+
+    const ipGate = await enforcePostAuthIpPolicy(req, reply, ctx, {
+      id: Number(admin.id),
+      email: admin.email,
+      role: admin.role,
+    });
+    if (!ipGate.allowed) return;
 
     // Enforce TOTP MFA verification before granting full session when MFA is enabled
     if (Number(admin.mfa_enabled) === 1) {
@@ -305,6 +319,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       adminId: Number(admin.id),
       ipAddress: ip,
       userAgent: String(req.headers['user-agent'] || 'unknown'),
+      activeTenantId: ipGate.preferredTenantId,
     });
 
     await db.query(
@@ -313,19 +328,24 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     );
     await ctx.audit.log({
       eventType: 'auth.login_success',
+      tenantId: ipGate.preferredTenantId || null,
       actorEmail: admin.email,
       ipAddress: ip,
       summary: `${admin.role === 'super_admin' ? 'Super Admin' : 'User'} signed in via Local Directory`,
     });
 
+    if (ipGate.preferredTenantId) {
+      setTenantCookie(req, reply, ipGate.preferredTenantId);
+    }
+    setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
     setSessionCookie(req, reply, newSession.rawToken);
-    return reply.redirect('/');
+    return reply.redirect(admin.role === 'super_admin' ? '/' : '/tenant/users');
   });
 
   // TOTP Step-Up Verification Challenge
   app.get('/login/mfa', async (req, reply) => {
     if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
-    if (req.cmsSession) return reply.redirect('/');
+    if (req.cmsSession) return reply.redirect(req.cmsSession.role === 'super_admin' ? '/' : '/tenant/users');
     const tx = readEncryptedCookie<{ adminId: number; email: string; createdAt: number }>(req, ctx, MFA_TX_COOKIE);
     if (!tx || Date.now() - tx.createdAt > 5 * 60 * 1000) {
       clearTempCookie(req, reply, MFA_TX_COOKIE);
@@ -420,12 +440,21 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
 
     clearTempCookie(req, reply, MFA_TX_COOKIE);
+    req.cmsSession = null;
     const ip = getClientIp(req);
+    const ipGate = await enforcePostAuthIpPolicy(req, reply, ctx, {
+      id: Number(admin.id),
+      email: admin.email,
+      role: admin.role,
+    });
+    if (!ipGate.allowed) return;
+
     const newSession = await ctx.sessions.create({
       adminId: Number(admin.id),
       ipAddress: ip,
       userAgent: String(req.headers['user-agent'] || 'unknown'),
       oidcIdToken: tx.oidcIdToken,
+      activeTenantId: ipGate.preferredTenantId,
     });
     await db.query(
       `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
@@ -433,12 +462,17 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     );
     await ctx.audit.log({
       eventType: 'auth.mfa_verified',
+      tenantId: ipGate.preferredTenantId || null,
       actorEmail: admin.email,
       ipAddress: ip,
       summary: usedRecovery ? 'Completed sign-in using single-use MFA recovery code' : 'Completed sign-in with TOTP MFA verification',
     });
+    if (ipGate.preferredTenantId) {
+      setTenantCookie(req, reply, ipGate.preferredTenantId);
+    }
+    setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
     setSessionCookie(req, reply, newSession.rawToken);
-    return reply.redirect('/');
+    return reply.redirect(admin.role === 'super_admin' ? '/' : '/tenant/users');
   });
 
   // OIDC Authorization Flow
@@ -476,7 +510,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       const ip = getClientIp(req);
       if (req.cmsSession) {
         await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+        req.cmsSession = null;
       }
+
+      const ipGate = await enforcePostAuthIpPolicy(req, reply, ctx, {
+        id: result.admin.id,
+        email: result.admin.email,
+        role: result.admin.role,
+      });
+      if (!ipGate.allowed) return;
 
       if (Number(result.admin.mfa_enabled) === 1) {
         setEncryptedCookie(
@@ -501,15 +543,21 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         ipAddress: ip,
         userAgent: String(req.headers['user-agent'] || 'unknown'),
         oidcIdToken: result.idToken,
+        activeTenantId: ipGate.preferredTenantId,
       });
       await ctx.audit.log({
         eventType: 'auth.oidc_login_success',
+        tenantId: ipGate.preferredTenantId || null,
         actorEmail: result.admin.email,
         ipAddress: ip,
         summary: `Signed in via OIDC (${result.providerLabel}) as ${result.admin.role}`,
       });
+      if (ipGate.preferredTenantId) {
+        setTenantCookie(req, reply, ipGate.preferredTenantId);
+      }
+      setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
       setSessionCookie(req, reply, newSession.rawToken);
-      return reply.redirect('/');
+      return reply.redirect(result.admin.role === 'super_admin' ? '/' : '/tenant/users');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OIDC authentication failed.';
       await ctx.audit.log({
@@ -564,7 +612,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       const ip = getClientIp(req);
       if (req.cmsSession) {
         await ctx.sessions.revokeByHash(req.cmsSession.idHash);
+        req.cmsSession = null;
       }
+
+      const ipGate = await enforcePostAuthIpPolicy(req, reply, ctx, {
+        id: result.admin.id,
+        email: result.admin.email,
+        role: result.admin.role,
+      });
+      if (!ipGate.allowed) return;
 
       if (Number(result.admin.mfa_enabled) === 1) {
         setEncryptedCookie(
@@ -588,15 +644,21 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         adminId: result.admin.id,
         ipAddress: ip,
         userAgent: String(req.headers['user-agent'] || 'unknown'),
+        activeTenantId: ipGate.preferredTenantId,
       });
       await ctx.audit.log({
         eventType: 'auth.saml_login_success',
+        tenantId: ipGate.preferredTenantId || null,
         actorEmail: result.admin.email,
         ipAddress: ip,
         summary: `Signed in via SAML 2.0 (${result.providerLabel}) as ${result.admin.role}`,
       });
+      if (ipGate.preferredTenantId) {
+        setTenantCookie(req, reply, ipGate.preferredTenantId);
+      }
+      setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
       setSessionCookie(req, reply, newSession.rawToken);
-      return reply.redirect('/');
+      return reply.redirect(result.admin.role === 'super_admin' ? '/' : '/tenant/users');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SAML 2.0 verification failed.';
       await ctx.audit.log({

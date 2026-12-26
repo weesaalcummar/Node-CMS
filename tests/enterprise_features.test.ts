@@ -446,7 +446,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
       }).toString(),
     });
     assert.equal(acsOk.statusCode, 302);
-    assert.equal(acsOk.headers.location, '/');
+    assert.equal(acsOk.headers.location, '/tenant/users');
     updateJar(samlJar, acsOk.headers['set-cookie']);
     assert.ok(samlJar[SESSION_COOKIE_NAME], 'SAML ACS login must issue session cookie');
 

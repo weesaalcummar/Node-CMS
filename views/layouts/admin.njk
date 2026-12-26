@@ -237,7 +237,7 @@
             <div class="bh-dropdown-divider-light"></div>
             <div class="bh-org-dropdown-foot">
               <span class="bh-chip-subtle">{{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span>
-              <a href="/operating-mode" class="bh-link-orange">Manage →</a>
+              {% if isSuperAdmin %}<a href="/operating-mode" class="bh-link-orange">Manage →</a>{% endif %}
             </div>
           </div>
         </div>
@@ -266,10 +266,15 @@
               <span x-text="sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'"></span>
             </button>
             <div class="bh-dropdown-divider-light"></div>
+            {% if isSuperAdmin %}
             <a href="/settings" class="bh-quick-item">{{ icon('settings') }}<span>System Settings</span></a>
             <a href="/settings/secrets" class="bh-quick-item">{{ icon('key') }}<span>Secrets Vault</span></a>
             <a href="/operations/jobs" class="bh-quick-item">{{ icon('zap') }}<span>Background Jobs</span></a>
             <a href="/operating-mode" class="bh-quick-item">{{ icon('layers') }}<span>Mode: {{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></a>
+            {% else %}
+            <a href="/tenant/settings" class="bh-quick-item">{{ icon('settings') }}<span>Application Settings</span></a>
+            <a href="/tenant/ip-security" class="bh-quick-item">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
+            {% endif %}
           </div>
         </div>
 
@@ -309,10 +314,12 @@
                 {% if panelMode == 'tenant_admin' %}<span class="bh-panel-opt-check">{{ icon('check') }}</span>{% endif %}
               </button>
             </form>
+            {% if isSuperAdmin %}
             <a href="/modules" class="bh-panel-opt" role="menuitem">
               <span class="bh-panel-opt-icon">{{ icon('cpu') }}</span>
               <span class="bh-panel-opt-text">Central Management</span>
             </a>
+            {% endif %}
             <div class="bh-dropdown-divider-dark"></div>
             <a href="/public/central-cms" target="_blank" rel="noopener" class="bh-panel-opt bh-panel-opt-live" role="menuitem">
               <span class="bh-panel-opt-icon">{{ icon('external-link') }}</span>

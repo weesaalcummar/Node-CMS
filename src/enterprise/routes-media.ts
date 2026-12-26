@@ -8,6 +8,7 @@ import {
   assertTenantAccess,
   buildEnterpriseViewData,
   invalidateBrandingCache,
+  requireSuperAdmin,
   type PanelMode,
 } from './enterprise-context.js';
 import {
@@ -49,6 +50,7 @@ async function renderMediaLibraryPage(
   panelMode: PanelMode
 ) {
   if (!requireAuth(req, reply, ctx)) return;
+  if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
   const session = req.cmsSession!;
   const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
   const tenantId = enterprise.activeTenant.tenant_id;
@@ -153,6 +155,7 @@ async function handleMediaUpload(
   panelMode: PanelMode
 ) {
   if (!requireAuth(req, reply, ctx)) return;
+  if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
   const session = req.cmsSession!;
   const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
   const query = req.query as { _csrf?: string };
@@ -218,6 +221,7 @@ async function handleMediaMetadataUpdate(
   panelMode: PanelMode
 ) {
   if (!requireAuth(req, reply, ctx)) return;
+  if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
   const session = req.cmsSession!;
   requireValidCsrf(req, session.csrfToken);
 
@@ -261,6 +265,7 @@ async function handleMediaDelete(
   panelMode: PanelMode
 ) {
   if (!requireAuth(req, reply, ctx)) return;
+  if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
   const session = req.cmsSession!;
   requireValidCsrf(req, session.csrfToken);
 
@@ -297,6 +302,7 @@ async function handleUseMediaForBranding(
   panelMode: PanelMode
 ) {
   if (!requireAuth(req, reply, ctx)) return;
+  if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
   const session = req.cmsSession!;
   requireValidCsrf(req, session.csrfToken);
 
@@ -446,6 +452,7 @@ export function registerMediaRoutes(app: FastifyInstance, ctx: AppContext): void
   // Media Picker JSON endpoint (used by Super Admin Design picker modal)
   app.get('/media/picker', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     const enterprise = await buildEnterpriseViewData(req, ctx);
     const tenantId = enterprise.activeTenant.tenant_id;

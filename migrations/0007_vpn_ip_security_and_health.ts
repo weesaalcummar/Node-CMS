@@ -1,16 +1,5 @@
 import type { MigrationDefinition } from '../src/database/migrations.js';
-import type { DatabaseAdapter } from '../src/database/types.js';
 import { computeMigrationChecksum } from '../src/database/migrations.js';
-
-async function tableHasColumn(db: DatabaseAdapter, tableName: string, colName: string): Promise<boolean> {
-  const fullTable = db.table(tableName);
-  if (db.driver === 'mariadb') {
-    const res = await db.query<{ Field: string }>(`SHOW COLUMNS FROM \`${fullTable}\` LIKE ?`, [colName]);
-    return res.rows.length > 0;
-  }
-  const res = await db.query<{ name: string }>(`PRAGMA table_info("${fullTable}")`);
-  return res.rows.some((r) => r.name === colName);
-}
 
 /**
  * Migration 0007:
@@ -25,7 +14,7 @@ export const vpnIpSecurityAndHealthMigration: MigrationDefinition = {
   async up(db) {
     const t = (name: string) => db.table(name);
 
-    if (!(await tableHasColumn(db, 'ip_policies', 'rule_type'))) {
+    if (!(await db.columnExists('ip_policies', 'rule_type'))) {
       if (db.driver === 'mariadb') {
         await db.executeDdl(
           `ALTER TABLE \`${t('ip_policies')}\` ADD COLUMN \`rule_type\` VARCHAR(24) NOT NULL DEFAULT 'cidr'`
@@ -36,8 +25,9 @@ export const vpnIpSecurityAndHealthMigration: MigrationDefinition = {
         );
       }
       // Infer static_ip for any existing rule without '/'
+      const ipTbl = db.driver === 'mariadb' ? `\`${t('ip_policies')}\`` : `"${t('ip_policies')}"`;
       await db.query(
-        `UPDATE ${t('ip_policies')} SET rule_type = 'static_ip' WHERE cidr_rule NOT LIKE '%/%'`
+        `UPDATE ${ipTbl} SET rule_type = 'static_ip' WHERE cidr_rule NOT LIKE '%/%'`
       );
     }
 
@@ -66,6 +56,11 @@ export const vpnIpSecurityAndHealthMigration: MigrationDefinition = {
           INDEX idx_vpn_tenant_status (tenant_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
       );
+      if (!(await db.indexExists('vpn_connections', 'idx_vpn_tenant_status'))) {
+        await db.executeDdl(
+          `ALTER TABLE \`${t('vpn_connections')}\` ADD INDEX \`idx_vpn_tenant_status\` (\`tenant_id\`, \`status\`)`
+        );
+      }
     } else {
       await db.executeDdl(
         `CREATE TABLE IF NOT EXISTS "${t('vpn_connections')}" (

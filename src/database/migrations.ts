@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseAdapter } from './types.js';
 import { parseSqlStatements } from './sql-parser.js';
+import { acquireExclusiveLock, releaseExclusiveLock } from './schema-helpers.js';
 
 export interface MigrationDefinition {
   id: string;
@@ -97,6 +98,31 @@ export function loadJsonMigrationsFromDir(dirPath: string): MigrationDefinition[
   return defs;
 }
 
+export class MigrationExecutionError extends Error {
+  public readonly migrationId: string;
+  public readonly dbCode?: string;
+  public readonly dbErrno?: number;
+  public readonly dbSqlState?: string;
+  public readonly causeMessage: string;
+
+  constructor(params: {
+    migrationId: string;
+    message: string;
+    dbCode?: string;
+    dbErrno?: number;
+    dbSqlState?: string;
+    causeMessage: string;
+  }) {
+    super(params.message);
+    this.name = 'MigrationExecutionError';
+    this.migrationId = params.migrationId;
+    this.dbCode = params.dbCode;
+    this.dbErrno = params.dbErrno;
+    this.dbSqlState = params.dbSqlState;
+    this.causeMessage = params.causeMessage;
+  }
+}
+
 export class MigrationEngine {
   private readonly db: DatabaseAdapter;
   private readonly lockFile: string;
@@ -104,6 +130,11 @@ export class MigrationEngine {
   constructor(db: DatabaseAdapter, lockDir: string) {
     this.db = db;
     this.lockFile = path.join(lockDir, 'migration.lock');
+  }
+
+  private quoteTable(logicalName: string): string {
+    const tbl = this.db.table(logicalName);
+    return this.db.driver === 'mariadb' ? `\`${tbl}\`` : `"${tbl}"`;
   }
 
   public async ensureMigrationTable(): Promise<void> {
@@ -137,31 +168,22 @@ export class MigrationEngine {
   }
 
   private acquireLock(): void {
-    fs.mkdirSync(path.dirname(this.lockFile), { recursive: true, mode: 0o750 });
-    try {
-      const fd = fs.openSync(this.lockFile, 'wx', 0o600);
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
-      fs.closeSync(fd);
-    } catch {
-      throw new Error('Another database migration is currently running (lock held).');
-    }
+    acquireExclusiveLock(
+      this.lockFile,
+      { scope: 'migration' },
+      'Another database migration is currently running (lock held).'
+    );
   }
 
   private releaseLock(): void {
-    try {
-      if (fs.existsSync(this.lockFile)) {
-        fs.unlinkSync(this.lockFile);
-      }
-    } catch {
-      // Non-fatal
-    }
+    releaseExclusiveLock(this.lockFile);
   }
 
   public async getHistory(): Promise<AppliedMigrationRecord[]> {
     await this.ensureMigrationTable();
-    const tbl = this.db.table('schema_migrations');
+    const quotedTbl = this.quoteTable('schema_migrations');
     const res = await this.db.query<AppliedMigrationRecord>(
-      `SELECT id, description, checksum, status, executed_at, execution_ms, error_message FROM ${tbl} ORDER BY executed_at ASC, id ASC`
+      `SELECT id, description, checksum, status, executed_at, execution_ms, error_message FROM ${quotedTbl} ORDER BY executed_at ASC, id ASC`
     );
     return res.rows;
   }
@@ -169,7 +191,7 @@ export class MigrationEngine {
   public async runUp(migrations: MigrationDefinition[]): Promise<{ applied: string[]; skipped: string[] }> {
     await this.ensureMigrationTable();
     this.acquireLock();
-    const tbl = this.db.table('schema_migrations');
+    const quotedTbl = this.quoteTable('schema_migrations');
     const applied: string[] = [];
     const skipped: string[] = [];
 
@@ -181,9 +203,11 @@ export class MigrationEngine {
         const prev = map.get(mig.id);
         if (prev && prev.status === 'applied') {
           if (prev.checksum !== mig.checksum) {
-            throw new Error(
-              `Migration checksum mismatch for ${mig.id}. Applied=${prev.checksum.slice(0, 12)} Current=${mig.checksum.slice(0, 12)}`
-            );
+            throw new MigrationExecutionError({
+              migrationId: mig.id,
+              message: `Migration checksum mismatch for ${mig.id}. Applied=${prev.checksum.slice(0, 12)} Current=${mig.checksum.slice(0, 12)}`,
+              causeMessage: 'Migration checksum mismatch against recorded database history.',
+            });
           }
           skipped.push(mig.id);
           continue;
@@ -195,31 +219,44 @@ export class MigrationEngine {
           const elapsed = Date.now() - start;
           if (prev) {
             await this.db.query(
-              `UPDATE ${tbl} SET description = ?, checksum = ?, status = ?, executed_at = ?, execution_ms = ?, error_message = NULL WHERE id = ?`,
+              `UPDATE ${quotedTbl} SET description = ?, checksum = ?, status = ?, executed_at = ?, execution_ms = ?, error_message = NULL WHERE id = ?`,
               [mig.description, mig.checksum, 'applied', new Date().toISOString(), elapsed, mig.id]
             );
           } else {
             await this.db.query(
-              `INSERT INTO ${tbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+              `INSERT INTO ${quotedTbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, NULL)`,
               [mig.id, mig.description, mig.checksum, 'applied', new Date().toISOString(), elapsed]
             );
           }
           applied.push(mig.id);
         } catch (err) {
           const elapsed = Date.now() - start;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (prev) {
-            await this.db.query(
-              `UPDATE ${tbl} SET status = ?, executed_at = ?, execution_ms = ?, error_message = ? WHERE id = ?`,
-              ['failed', new Date().toISOString(), elapsed, msg, mig.id]
-            );
-          } else {
-            await this.db.query(
-              `INSERT INTO ${tbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-              [mig.id, mig.description, mig.checksum, 'failed', new Date().toISOString(), elapsed, msg]
-            );
+          const dbErr = err as Error & { code?: string; errno?: number; sqlState?: string };
+          const msg = dbErr instanceof Error ? dbErr.message : String(err);
+          const safeErrorMsg = msg.slice(0, 2000);
+          try {
+            if (prev) {
+              await this.db.query(
+                `UPDATE ${quotedTbl} SET status = ?, executed_at = ?, execution_ms = ?, error_message = ? WHERE id = ?`,
+                ['failed', new Date().toISOString(), elapsed, safeErrorMsg, mig.id]
+              );
+            } else {
+              await this.db.query(
+                `INSERT INTO ${quotedTbl} (id, description, checksum, status, executed_at, execution_ms, error_message) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                [mig.id, mig.description, mig.checksum, 'failed', new Date().toISOString(), elapsed, safeErrorMsg]
+              );
+            }
+          } catch {
+            // Preserve root migration error if secondary status logging fails
           }
-          throw new Error(`Migration ${mig.id} failed: ${msg}`);
+          throw new MigrationExecutionError({
+            migrationId: mig.id,
+            message: `Migration ${mig.id} failed: ${msg}`,
+            dbCode: dbErr?.code,
+            dbErrno: dbErr?.errno,
+            dbSqlState: dbErr?.sqlState,
+            causeMessage: msg,
+          });
         }
       }
       return { applied, skipped };
@@ -231,7 +268,7 @@ export class MigrationEngine {
   public async runDown(migrations: MigrationDefinition[]): Promise<string[]> {
     await this.ensureMigrationTable();
     this.acquireLock();
-    const tbl = this.db.table('schema_migrations');
+    const quotedTbl = this.quoteTable('schema_migrations');
     const reverted: string[] = [];
 
     try {
@@ -239,12 +276,12 @@ export class MigrationEngine {
       for (const mig of reversed) {
         if (!mig.down) continue;
         const check = await this.db.query<AppliedMigrationRecord>(
-          `SELECT id, status FROM ${tbl} WHERE id = ?`,
+          `SELECT id, status FROM ${quotedTbl} WHERE id = ?`,
           [mig.id]
         );
         if (check.rows[0]?.status !== 'applied') continue;
         await mig.down(this.db);
-        await this.db.query(`DELETE FROM ${tbl} WHERE id = ?`, [mig.id]);
+        await this.db.query(`DELETE FROM ${quotedTbl} WHERE id = ?`, [mig.id]);
         reverted.push(mig.id);
       }
       return reverted;

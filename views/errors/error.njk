@@ -5,10 +5,10 @@
   <div class="bh-auth-card" style="text-align:center;">
     <p class="mono" style="color:var(--text-muted); margin:0 0 8px;">HTTP {{ statusCode or 500 }}</p>
     <h1 class="bh-page-title" style="margin-bottom:10px;">
-      {% if statusCode == 404 %}Page not found{% elif statusCode == 403 %}Access denied{% else %}Unable to complete request{% endif %}
+      {% if errorHeading %}{{ errorHeading }}{% elif statusCode == 404 %}Page not found{% elif statusCode == 403 %}Access denied{% else %}Unable to complete request{% endif %}
     </h1>
     <p style="color:var(--text-secondary); margin:0 0 20px;">{{ message }}</p>
-    <a href="/" class="bh-btn bh-btn-primary">Return to Dashboard</a>
+    <a href="{{ returnHref or '/' }}" class="bh-btn bh-btn-primary">{{ returnLabel or 'Return to Dashboard' }}</a>
   </div>
 </main>
 {% endblock %}

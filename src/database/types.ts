@@ -21,15 +21,29 @@ export interface QueryResult<T = Record<string, unknown>> {
 
 export interface DbCompatibilityInfo {
   driver: DbDriver;
+  engine: 'MariaDB' | 'MySQL' | 'SQLite';
   version: string;
   serverInfo: string;
+  minVersionMet: boolean;
   utf8mb4Supported: boolean;
+  collationSupported: boolean;
   innoDbSupported: boolean;
+  preparedStatementsOk: boolean;
   existingTables: string[];
   hasConflicts: boolean;
+  partialInstallDetected: boolean;
+  existingCompletedInstall: boolean;
+  appliedMigrations: string[];
+  failedMigrations: Array<{ id: string; error: string | null }>;
   canCreateTable: boolean;
+  canAlterTable: boolean;
   canInsert: boolean;
   canDropTable: boolean;
+  warnings: string[];
+}
+
+export interface TableLookupOptions {
+  prefixed?: boolean;
 }
 
 export interface DatabaseAdapter {
@@ -42,7 +56,14 @@ export interface DatabaseAdapter {
   listTables(): Promise<string[]>;
   dumpTableRows(tableName: string): Promise<Record<string, unknown>[]>;
   getTableColumns(tableName: string): Promise<string[]>;
+  tableExists(tableName: string, options?: TableLookupOptions): Promise<boolean>;
+  columnExists(tableName: string, columnName: string, options?: TableLookupOptions): Promise<boolean>;
+  indexExists(tableName: string, indexName: string, options?: TableLookupOptions): Promise<boolean>;
+  foreignKeyExists(tableName: string, fkName: string, options?: TableLookupOptions): Promise<boolean>;
+  constraintExists(tableName: string, constraintName: string, options?: TableLookupOptions): Promise<boolean>;
   exportSchemaDdl(tableName: string): Promise<string>;
+  listIndexes(tableName?: string): Promise<Array<{ name: string; tableName: string; sql: string }>>;
+  listViews(): Promise<Array<{ name: string; sql: string }>>;
   checkCompatibility(requiredPrefix: string, knownCmsTables: string[]): Promise<DbCompatibilityInfo>;
   beginTransaction(): Promise<void>;
   commit(): Promise<void>;

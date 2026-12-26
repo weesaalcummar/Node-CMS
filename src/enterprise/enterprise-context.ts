@@ -213,6 +213,9 @@ export async function resolveActiveTenant(req: FastifyRequest, ctx: AppContext):
 }
 
 export function resolvePanelMode(req: FastifyRequest): PanelMode {
+  if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
+    return 'tenant_admin';
+  }
   const raw = String(req.cookies?.[ACTIVE_PANEL_COOKIE] || '').trim();
   if (raw === 'tenant_admin' || req.url.startsWith('/tenant')) return 'tenant_admin';
   return 'super_admin';
@@ -531,9 +534,12 @@ export async function buildEnterpriseViewData(
     tenantAppMenus = [];
   }
 
+  const effectivePanelMode: PanelMode =
+    session.role === 'super_admin' ? (overridePanel || resolvePanelMode(req)) : 'tenant_admin';
+
   return {
     operatingMode,
-    panelMode: overridePanel || resolvePanelMode(req),
+    panelMode: effectivePanelMode,
     activeTenant: tenantInfo.activeTenant,
     authorizedTenants: tenantInfo.authorizedTenants,
     authorizedApps: [singleApp],

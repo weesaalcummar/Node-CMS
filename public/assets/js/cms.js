@@ -218,6 +218,7 @@
         adminPasswordConfirm: '',
         installing: false,
         installError: '',
+        installDiagnostic: null,
         init: function () {
           var self = this;
           var el = self.$el;
@@ -232,11 +233,13 @@
         },
         goStep: function (n) {
           this.installError = '';
+          this.installDiagnostic = null;
           this.step = n;
         },
         submitInstall: function () {
           var self = this;
           self.installError = '';
+          self.installDiagnostic = null;
 
           if (!self.siteName.trim() || !self.siteUrl.trim()) {
             self.installError = 'Please enter a website name and URL.';
@@ -290,6 +293,7 @@
               self.installing = false;
               if (!res.ok || !res.data.ok) {
                 self.installError = (res.data && res.data.error) || 'Installation failed.';
+                self.installDiagnostic = (res.data && res.data.diagnostic) || null;
                 return;
               }
               self.step = 4;
@@ -297,6 +301,7 @@
             .catch(function (err) {
               self.installing = false;
               self.installError = err && err.message ? err.message : 'Network error during installation.';
+              self.installDiagnostic = null;
             });
         }
       };

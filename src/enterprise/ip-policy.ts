@@ -90,7 +90,29 @@ function expandIpv6ToBigInt(ip: string): bigint | null {
 }
 
 export function normalizeIp(raw: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Strip bracketed IPv6 e.g. "[2a09:bac5::1]:443" or "[::1]"
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx > 1) {
+      trimmed = trimmed.slice(1, closeIdx);
+    }
+  } else if (net.isIP(trimmed) === 0) {
+    // Strip optional ":port" from IPv4 addresses such as "203.0.113.10:51234"
+    const ipv4Port = trimmed.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/);
+    if (ipv4Port?.[1] && net.isIPv4(ipv4Port[1])) {
+      trimmed = ipv4Port[1];
+    }
+  }
+
+  // Strip optional IPv6 zone identifier (e.g. "fe80::1%eth0")
+  const zoneIdx = trimmed.indexOf('%');
+  if (zoneIdx > 0 && trimmed.includes(':')) {
+    trimmed = trimmed.slice(0, zoneIdx);
+  }
+
   if (trimmed.toLowerCase().startsWith('::ffff:')) {
     const tail = trimmed.slice(7);
     if (net.isIPv4(tail)) return tail;

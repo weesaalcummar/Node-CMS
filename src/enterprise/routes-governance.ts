@@ -26,6 +26,7 @@ import {
   createCustomRole,
   deleteCustomRole,
   getRolePermissionsMap,
+  requirePermission,
   updateRolePermissions,
 } from './rbac-service.js';
 import { isSafeWebhookTargetUrl } from './webhook-service.js';
@@ -351,6 +352,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   // ===== DESIGN & BRANDING CENTER (colors & custom header/collapse/favicon logos — no fonts/layout/custom domains) =====
   app.get('/design', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
     const [enterprise, themesRes] = await Promise.all([
       buildEnterpriseViewData(req, ctx, 'super_admin'),
@@ -379,10 +381,14 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx);
     const tenantId = enterprise.activeTenant.tenant_id;
-    const backTo = ((req.body || {}) as Record<string, string>).redirect_to === '/tenant/branding' ? '/tenant/branding' : '/design';
+    const rawRedirect = ((req.body || {}) as Record<string, string>).redirect_to;
+    const backTo = session.role === 'super_admin' && rawRedirect !== '/tenant/branding' ? '/design' : '/tenant/branding';
 
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+      return;
     }
 
     const body = (req.body || {}) as Record<string, string>;
@@ -426,7 +432,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const query = req.query as { _csrf?: string; slot?: string; redirect_to?: string };
     const headerCsrf = req.headers['x-csrf-token'];
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
-    const backTo = query.redirect_to === '/tenant/branding' ? '/tenant/branding' : '/design';
+    const backTo = session.role === 'super_admin' && query.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
     if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
       return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
     }
@@ -441,6 +447,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+      return;
     }
 
     const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
@@ -508,7 +517,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
-    const backTo = body.redirect_to === '/tenant/branding' ? '/tenant/branding' : '/design';
+    const backTo = session.role === 'super_admin' && body.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
     const slot = String(body.slot || '').trim() as BrandingSlot;
     const slotMeta = BRANDING_SLOT_MAP[slot];
     if (!slotMeta) return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
@@ -517,6 +526,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+      return;
     }
 
     const db = ctx.dbManager.get();

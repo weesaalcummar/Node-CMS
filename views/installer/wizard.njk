@@ -182,6 +182,23 @@
         <div>
           <strong>Unable to complete installation</strong><br />
           <span x-text="installError"></span>
+          <template x-if="installDiagnostic">
+            <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(0,0,0,0.12); font-size:0.85rem; line-height:1.45;">
+              <div>
+                <template x-if="installDiagnostic.failedMigrationId">
+                  <span><strong>Migration:</strong> <span class="mono" x-text="installDiagnostic.failedMigrationId"></span> · </span>
+                </template>
+                <strong>Step:</strong> <span x-text="installDiagnostic.failedOperation"></span> ·
+                <strong>Engine:</strong> <span x-text="installDiagnostic.dbEngine + (installDiagnostic.dbVersion ? ' ' + installDiagnostic.dbVersion : '')"></span>
+                <template x-if="installDiagnostic.dbErrorCode">
+                  <span> · <strong>Code:</strong> <span class="mono" x-text="installDiagnostic.dbErrorCode"></span></span>
+                </template>
+              </div>
+              <template x-if="installDiagnostic.remediation">
+                <div style="margin-top:4px;"><strong>Recommended action:</strong> <span x-text="installDiagnostic.remediation"></span></div>
+              </template>
+            </div>
+          </template>
         </div>
       </div>
 

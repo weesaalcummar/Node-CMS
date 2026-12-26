@@ -816,6 +816,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/storage/upload', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     const headerCsrf = req.headers['x-csrf-token'];
     const queryCsrf = (req.query as { _csrf?: string })._csrf;
@@ -881,6 +882,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
   // --- Module 4: Universal Search & Indexing ---
   app.post('/modules/search/index', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
@@ -911,6 +913,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/search/:entryId/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { entryId } = req.params as { entryId: string };
@@ -951,6 +954,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
   // --- Module 5: Media Optimization (NO local video transcoding!) ---
   app.post('/modules/media/register', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
@@ -975,6 +979,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/media/:mediaId/webp', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { mediaId } = req.params as { mediaId: string };
@@ -1003,6 +1008,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/media/:mediaId/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { mediaId } = req.params as { mediaId: string };
@@ -1110,6 +1116,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/quota/meter', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
@@ -1133,6 +1140,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
   // --- Module 7: Universal Analytics (separate from Audit Trail) ---
   app.post('/modules/analytics/event', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
@@ -1321,6 +1329,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.post('/modules/communication/send', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');

@@ -17,7 +17,7 @@ import { formatBytes, formatUptime, sanitizeSlugUrl } from '../utilities/format.
 import { getAvailableDiskBytes } from '../utilities/fs-safe.js';
 import { MigrationEngine } from '../database/migrations.js';
 import { probeFullHealth, probeLiveness } from '../core/health-service.js';
-import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
+import { buildEnterpriseViewData, requireSuperAdmin } from '../enterprise/enterprise-context.js';
 
 function computeInitials(name: string): string {
   const parts = String(name || 'SA').trim().split(/\s+/).filter(Boolean);
@@ -89,6 +89,9 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     if (!requireAuth(req, reply, ctx)) return;
 
     const session = req.cmsSession!;
+    if (session.role !== 'super_admin') {
+      return reply.redirect('/tenant/users');
+    }
     const cfg = ctx.configStore.get()!;
     const db = ctx.dbManager.get();
 
@@ -173,6 +176,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
   // Essential Settings
   app.get('/settings', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     const cfg = ctx.configStore.get()!;
     const query = req.query as { status?: string; error?: string };
@@ -204,6 +208,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.post('/settings', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
