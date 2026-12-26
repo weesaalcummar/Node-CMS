@@ -473,6 +473,8 @@
         selectedFile: '',
         uploading: false,
         howUpdatesWorkOpen: false,
+        gitAuthModalOpen: false,
+        scheduleModalOpen: false,
         activateGitModalOpen: false,
         activateReleaseId: '',
         rollbackGitModalOpen: false,

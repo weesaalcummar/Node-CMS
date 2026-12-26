@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { ALL_CMS_MIGRATIONS } from '../database/all-migrations.js';
 import { acquireExclusiveLock, releaseExclusiveLock } from '../database/schema-helpers.js';
 import { atomicWriteJson, readJsonIfExists, removeDirectorySafe, resolveConfinedPath } from '../utilities/fs-safe.js';
 import { loadTrustedPublicKeys, verifyManifestSignature } from './crypto.js';
-import { ConflictError, UpdateError } from '../core/errors.js';
+import { ConflictError, UpdateError, ValidationError } from '../core/errors.js';
 function execFileAsync(cmd, args, opts = {}) {
     return new Promise((resolve, reject) => {
         execFile(cmd, args, {
@@ -48,11 +49,164 @@ export class GitReleaseService {
     getStatePath() {
         return path.join(this.opts.paths.updateStateDir, 'git-update-state.json');
     }
+    getAuthConfigPath() {
+        return path.join(this.opts.paths.configDir, 'github-update-auth.json');
+    }
+    getPolicyPath() {
+        return path.join(this.opts.paths.updateStateDir, 'auto-update-policy.json');
+    }
     getDeployLogPath() {
         return path.join(this.opts.paths.logsDir, 'deployments.log');
     }
     getLockPath() {
         return path.join(this.opts.paths.updateStateDir, 'git-release.lock');
+    }
+    deriveAuthKey() {
+        return crypto.createHash('sha256').update(this.opts.configStore.getSessionSecret()).digest();
+    }
+    encryptToken(plaintext) {
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', this.deriveAuthKey(), iv);
+        const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+    }
+    decryptToken(payload) {
+        try {
+            const [ivHex, tagHex, encHex] = payload.split(':');
+            if (!ivHex || !tagHex || !encHex)
+                return null;
+            const decipher = crypto.createDecipheriv('aes-256-gcm', this.deriveAuthKey(), Buffer.from(ivHex, 'hex'));
+            decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+            return Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]).toString('utf8');
+        }
+        catch {
+            return null;
+        }
+    }
+    getAuthConfig() {
+        const saved = readJsonIfExists(this.getAuthConfigPath());
+        return {
+            repository: saved?.repository || 'weesaalcummar/Node-CMS',
+            branch: saved?.branch || (process.env.BH_GIT_PRODUCTION_BRANCH || 'production').trim(),
+            authMethod: saved?.authMethod || 'pat',
+            hasToken: Boolean(saved?.encryptedToken),
+            deployKeyPath: saved?.deployKeyPath,
+            deployPublicKey: saved?.deployPublicKey,
+            configuredBy: saved?.configuredBy,
+            updatedAt: saved?.updatedAt,
+        };
+    }
+    isGitHubAuthorized() {
+        if (process.env.BH_GIT_REMOTE_URL || process.env.BH_DEPLOY_KEY_PATH)
+            return true;
+        const auth = readJsonIfExists(this.getAuthConfigPath());
+        if (!auth)
+            return false;
+        if (auth.authMethod === 'pat')
+            return Boolean(auth.encryptedToken);
+        if (auth.authMethod === 'deploy_key')
+            return Boolean(auth.deployKeyPath && fs.existsSync(auth.deployKeyPath));
+        return true;
+    }
+    saveAuthConfig(input) {
+        const repo = String(input.repository || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '');
+        if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo)) {
+            throw new ValidationError('GitHub repository must be in "owner/repo" format (e.g. weesaalcummar/Node-CMS).');
+        }
+        const branch = String(input.branch || 'production').trim() || 'production';
+        const existing = readJsonIfExists(this.getAuthConfigPath());
+        const next = {
+            repository: repo,
+            branch,
+            authMethod: input.authMethod,
+            encryptedToken: existing?.encryptedToken,
+            deployKeyPath: existing?.deployKeyPath,
+            deployPublicKey: existing?.deployPublicKey,
+            configuredBy: input.actor,
+            updatedAt: new Date().toISOString(),
+        };
+        if (input.authMethod === 'pat' && input.token && input.token.trim()) {
+            next.encryptedToken = this.encryptToken(input.token.trim());
+        }
+        if (input.authMethod === 'deploy_key' && (input.generateDeployKey || !next.deployKeyPath || !fs.existsSync(next.deployKeyPath))) {
+            fs.mkdirSync(this.opts.paths.configDir, { recursive: true, mode: 0o750 });
+            const keyPath = path.join(this.opts.paths.configDir, 'github-deploy.key');
+            const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
+                publicKeyEncoding: { type: 'spki', format: 'pem' },
+                privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+            });
+            // Generate OpenSSH format using ssh-keygen when available so GitHub Deploy Keys accepts it directly
+            try {
+                if (fs.existsSync(keyPath))
+                    fs.unlinkSync(keyPath);
+                if (fs.existsSync(`${keyPath}.pub`))
+                    fs.unlinkSync(`${keyPath}.pub`);
+                execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', 'baskethunt-cms-deploy', '-f', keyPath], {
+                    stdio: 'ignore',
+                });
+                fs.chmodSync(keyPath, 0o600);
+                next.deployKeyPath = keyPath;
+                next.deployPublicKey = fs.readFileSync(`${keyPath}.pub`, 'utf8').trim();
+            }
+            catch {
+                fs.writeFileSync(keyPath, privateKey, { mode: 0o600 });
+                next.deployKeyPath = keyPath;
+                next.deployPublicKey = publicKey.trim();
+            }
+        }
+        fs.mkdirSync(this.opts.paths.configDir, { recursive: true, mode: 0o750 });
+        atomicWriteJson(this.getAuthConfigPath(), next, 0o600);
+        return this.getAuthConfig();
+    }
+    getPolicy() {
+        const saved = readJsonIfExists(this.getPolicyPath());
+        return {
+            autoCheckEnabled: saved?.autoCheckEnabled !== false,
+            autoDownloadEnabled: saved?.autoDownloadEnabled !== false,
+            autoInstallEnabled: Boolean(saved?.autoInstallEnabled),
+            scheduledAt: saved?.scheduledAt || null,
+            scheduledReleaseId: saved?.scheduledReleaseId || null,
+            scheduledBy: saved?.scheduledBy || null,
+            scheduledApproveRisky: Boolean(saved?.scheduledApproveRisky),
+        };
+    }
+    updatePolicy(patch) {
+        fs.mkdirSync(this.opts.paths.updateStateDir, { recursive: true, mode: 0o750 });
+        const next = { ...this.getPolicy(), ...patch };
+        atomicWriteJson(this.getPolicyPath(), next, 0o640);
+        return next;
+    }
+    scheduleUpdate(params) {
+        const ts = Date.parse(params.scheduledAt);
+        if (Number.isNaN(ts)) {
+            throw new ValidationError('Invalid scheduled date/time.');
+        }
+        const targetId = params.releaseId || this.getState().pendingReleaseId;
+        if (!targetId) {
+            throw new ValidationError('No staged release is available to schedule.');
+        }
+        const next = this.updatePolicy({
+            scheduledAt: new Date(ts).toISOString(),
+            scheduledReleaseId: targetId,
+            scheduledBy: params.actor,
+            scheduledApproveRisky: Boolean(params.approveRisky),
+        });
+        this.appendDeployLog('info', `Scheduled release ${targetId} for ${next.scheduledAt}`, { actor: params.actor });
+        return next;
+    }
+    cancelSchedule(actor) {
+        const prev = this.getPolicy();
+        const next = this.updatePolicy({
+            scheduledAt: null,
+            scheduledReleaseId: null,
+            scheduledBy: null,
+            scheduledApproveRisky: false,
+        });
+        if (prev.scheduledAt) {
+            this.appendDeployLog('info', `Cancelled scheduled release ${prev.scheduledReleaseId || ''}`, { actor });
+        }
+        return next;
     }
     appendDeployLog(level, message, meta) {
         const line = JSON.stringify({
@@ -77,29 +231,49 @@ export class GitReleaseService {
         return lines.slice(-limit);
     }
     resolveRemoteConfig() {
-        const branch = (process.env.BH_GIT_PRODUCTION_BRANCH || 'production').trim();
+        const authSaved = readJsonIfExists(this.getAuthConfigPath());
+        const repository = authSaved?.repository || 'weesaalcummar/Node-CMS';
+        const branch = (process.env.BH_GIT_PRODUCTION_BRANCH || authSaved?.branch || 'production').trim();
         let remoteUrl = (process.env.BH_GIT_REMOTE_URL || '').trim();
+        const patToken = authSaved?.authMethod === 'pat' && authSaved.encryptedToken && !remoteUrl
+            ? this.decryptToken(authSaved.encryptedToken)
+            : null;
         if (!remoteUrl) {
-            try {
-                remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], {
-                    cwd: this.opts.paths.appRoot,
-                    encoding: 'utf8',
-                    stdio: ['ignore', 'pipe', 'ignore'],
-                }).trim();
+            if (authSaved?.authMethod === 'pat') {
+                remoteUrl = `https://github.com/${repository}.git`;
             }
-            catch {
-                remoteUrl = 'git@github.com:weesaalcummar/Node-CMS.git';
+            else if (authSaved?.authMethod === 'deploy_key') {
+                remoteUrl = `git@github.com:${repository}.git`;
+            }
+            else {
+                try {
+                    remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], {
+                        cwd: this.opts.paths.appRoot,
+                        encoding: 'utf8',
+                        stdio: ['ignore', 'pipe', 'ignore'],
+                    }).trim();
+                }
+                catch {
+                    remoteUrl = `git@github.com:${repository}.git`;
+                }
             }
         }
         const gitEnv = {
             ...process.env,
             GIT_TERMINAL_PROMPT: '0',
         };
-        const deployKey = (process.env.BH_DEPLOY_KEY_PATH || '').trim();
+        const deployKey = (process.env.BH_DEPLOY_KEY_PATH || authSaved?.deployKeyPath || '').trim();
         if (deployKey && fs.existsSync(deployKey)) {
             gitEnv.GIT_SSH_COMMAND = `ssh -i "${deployKey}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`;
         }
-        return { remoteUrl, branch, gitEnv };
+        return {
+            remoteUrl,
+            branch,
+            gitEnv,
+            patToken,
+            repository,
+            useGitHubHttpsApi: Boolean(patToken && !process.env.BH_GIT_REMOTE_URL),
+        };
     }
     getCurrentBuildInfo() {
         const pointer = this.opts.releaseManager.getPointer();
@@ -155,16 +329,34 @@ export class GitReleaseService {
         return next;
     }
     async checkForUpdates() {
-        const { remoteUrl, branch, gitEnv } = this.resolveRemoteConfig();
+        const { remoteUrl, branch, gitEnv, patToken, repository, useGitHubHttpsApi } = this.resolveRemoteConfig();
         const now = new Date().toISOString();
         try {
-            const res = await withNetworkRetry(() => execFileAsync('git', ['ls-remote', '--heads', remoteUrl, branch], {
-                cwd: this.opts.paths.appRoot,
-                env: gitEnv,
-                timeoutMs: 30_000,
-            }));
-            const firstLine = res.stdout.trim().split('\n')[0] || '';
-            const remoteSha = firstLine.split(/\s+/)[0] || '';
+            let remoteSha = '';
+            if (useGitHubHttpsApi && patToken) {
+                const res = await withNetworkRetry(async () => {
+                    const r = await fetch(`https://api.github.com/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+                        headers: {
+                            Authorization: `Bearer ${patToken}`,
+                            Accept: 'application/vnd.github+json',
+                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+                        },
+                    });
+                    if (!r.ok)
+                        throw new Error(`GitHub API returned HTTP ${r.status} for ${repository}@${branch}`);
+                    return (await r.json());
+                });
+                remoteSha = res.commit?.sha || '';
+            }
+            else {
+                const res = await withNetworkRetry(() => execFileAsync('git', ['ls-remote', '--heads', remoteUrl, branch], {
+                    cwd: this.opts.paths.appRoot,
+                    env: gitEnv,
+                    timeoutMs: 30_000,
+                }));
+                const firstLine = res.stdout.trim().split('\n')[0] || '';
+                remoteSha = firstLine.split(/\s+/)[0] || '';
+            }
             if (!/^[a-f0-9]{40}$/i.test(remoteSha)) {
                 throw new Error(`Remote branch "${branch}" not found at ${remoteUrl}`);
             }
@@ -221,14 +413,52 @@ export class GitReleaseService {
     }
     async downloadAndStageUpdate(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-download' }, 'Another update download or activation is currently in progress.');
-        const { remoteUrl, branch, gitEnv } = this.resolveRemoteConfig();
+        const { remoteUrl, branch, gitEnv, patToken, repository, useGitHubHttpsApi } = this.resolveRemoteConfig();
         const tempCloneDir = resolveConfinedPath(this.opts.paths.tempDir, `git_stage_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`);
         try {
             this.saveState({ downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
             fs.mkdirSync(this.opts.paths.tempDir, { recursive: true, mode: 0o750 });
-            await withNetworkRetry(() => execFileAsync('git', ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir], { env: gitEnv, timeoutMs: 120_000 }));
-            const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: tempCloneDir });
-            const commitSha = shaOut.trim();
+            let commitSha = '';
+            if (useGitHubHttpsApi && patToken) {
+                const branchMeta = await withNetworkRetry(async () => {
+                    const r = await fetch(`https://api.github.com/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+                        headers: {
+                            Authorization: `Bearer ${patToken}`,
+                            Accept: 'application/vnd.github+json',
+                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+                        },
+                    });
+                    if (!r.ok)
+                        throw new Error(`GitHub API returned HTTP ${r.status}`);
+                    return (await r.json());
+                });
+                commitSha = branchMeta.commit?.sha || '';
+                if (!/^[a-f0-9]{40}$/i.test(commitSha)) {
+                    throw new UpdateError(`Unable to resolve commit SHA for ${repository}@${branch}.`, 'git-stage');
+                }
+                const tarPath = `${tempCloneDir}.tar.gz`;
+                await withNetworkRetry(async () => {
+                    const r = await fetch(`https://api.github.com/repos/${repository}/tarball/${commitSha}`, {
+                        headers: {
+                            Authorization: `Bearer ${patToken}`,
+                            Accept: 'application/vnd.github+json',
+                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+                        },
+                    });
+                    if (!r.ok)
+                        throw new Error(`Failed to download tarball (HTTP ${r.status})`);
+                    const buf = Buffer.from(await r.arrayBuffer());
+                    fs.writeFileSync(tarPath, buf);
+                });
+                fs.mkdirSync(tempCloneDir, { recursive: true });
+                await execFileAsync('tar', ['-xzf', tarPath, '-C', tempCloneDir, '--strip-components=1']);
+                fs.rmSync(tarPath, { force: true });
+            }
+            else {
+                await withNetworkRetry(() => execFileAsync('git', ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir], { env: gitEnv, timeoutMs: 120_000 }));
+                const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: tempCloneDir });
+                commitSha = shaOut.trim();
+            }
             const shortSha = commitSha.slice(0, 8);
             const staged = this.opts.releaseManager.listRegistry().find(r => r.productionCommitSha === commitSha && r.status === 'staged' && r.validationStatus === 'valid' &&
                 this.opts.releaseManager.releaseExists(r.releaseId));
@@ -288,7 +518,6 @@ export class GitReleaseService {
                 throw new ConflictError(`Release directory ${releaseId} already exists. Refusing to overwrite.`);
             }
             fs.mkdirSync(this.opts.paths.releasesRoot, { recursive: true, mode: 0o750 });
-            // Remove .git before moving into releases/
             fs.rmSync(path.join(tempCloneDir, '.git'), { recursive: true, force: true });
             fs.cpSync(tempCloneDir, targetReleaseDir, { recursive: true });
             // Install production dependencies strictly inside the isolated release directory
@@ -369,6 +598,7 @@ export class GitReleaseService {
     }
     async activateRelease(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-activate' }, 'Another deployment operation is currently active.');
+        let maintenanceEnabled = false;
         try {
             const state = this.getState();
             const targetId = options.releaseId || state.pendingReleaseId;
@@ -385,6 +615,10 @@ export class GitReleaseService {
             const cfg = this.opts.configStore.get();
             if (!cfg?.installed) {
                 throw new UpdateError('Cannot activate release: existing installation configuration (config/app.json) not found.', 'activate');
+            }
+            if (!this.opts.maintenance?.isActive()) {
+                this.opts.maintenance?.enable(`Activating BasketHunt CMS release ${targetId}`, targetId);
+                maintenanceEnabled = true;
             }
             const db = this.opts.getDb();
             let backupId = null;
@@ -429,6 +663,7 @@ export class GitReleaseService {
                 lastCheckStatus: 'up_to_date',
                 downloadStage: 'activated',
             });
+            this.cancelSchedule(options.actor);
             this.appendDeployLog('info', `Activated release ${targetId}`, {
                 actor: options.actor,
                 backupId,
@@ -439,10 +674,19 @@ export class GitReleaseService {
                 ipAddress: 'cli-or-dashboard',
                 summary: `Activated production release ${targetId} (backup=${backupId || 'none'})`,
             });
-            if (!options.skipRestart) {
+            if (maintenanceEnabled && options.skipRestart) {
+                this.opts.maintenance?.disable();
+            }
+            else if (!options.skipRestart) {
                 this.opts.releaseManager.requestApplicationReload(`Activated release ${targetId}`);
             }
             return { pointer, backupId };
+        }
+        catch (err) {
+            if (maintenanceEnabled) {
+                this.opts.maintenance?.disable();
+            }
+            throw err;
         }
         finally {
             releaseExclusiveLock(this.getLockPath());
@@ -450,6 +694,7 @@ export class GitReleaseService {
     }
     async rollbackRelease(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-rollback' }, 'Another deployment operation is currently active.');
+        let maintenanceEnabled = false;
         try {
             const targetId = options.targetReleaseId || this.opts.releaseManager.getPreviousVersion();
             if (!targetId) {
@@ -458,6 +703,8 @@ export class GitReleaseService {
             if (!this.opts.releaseManager.releaseExists(targetId)) {
                 throw new UpdateError(`Target rollback release "${targetId}" is missing from releases/.`, 'rollback');
             }
+            this.opts.maintenance?.enable(`Rolling back BasketHunt CMS to ${targetId}`, targetId);
+            maintenanceEnabled = true;
             const regEntry = this.opts.releaseManager.getRegistryEntry(targetId);
             const pointer = this.opts.releaseManager.switchReleaseAtomic(targetId, options.actor, options.reason || `Manual rollback to ${targetId}`, {
                 productionCommitSha: regEntry?.productionCommitSha,
@@ -477,10 +724,19 @@ export class GitReleaseService {
                 ipAddress: 'cli-or-dashboard',
                 summary: `Rolled back active release to ${targetId} (Note: database schema migrations are preserved)`,
             });
-            if (!options.skipRestart) {
+            if (options.skipRestart) {
+                this.opts.maintenance?.disable();
+            }
+            else {
                 this.opts.releaseManager.requestApplicationReload(`Rollback to ${targetId}`);
             }
             return pointer;
+        }
+        catch (err) {
+            if (maintenanceEnabled) {
+                this.opts.maintenance?.disable();
+            }
+            throw err;
         }
         finally {
             releaseExclusiveLock(this.getLockPath());

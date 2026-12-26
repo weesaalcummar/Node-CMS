@@ -160,7 +160,7 @@
         <div>
           <div class="bh-hint">Available / Pending Version</div>
           <div class="mono" style="font-weight:600;">
-      {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
+            {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
           </div>
         </div>
         <div>
@@ -193,6 +193,40 @@
         </div>
       </div>
 
+      <div class="bh-actions-row" style="margin-top:14px;">
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="gitAuthModalOpen = true">
+          {{ icon('key') }}
+          <span>Configure GitHub Authorization</span>
+        </button>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="scheduleModalOpen = true">
+          {{ icon('clock') }}
+          <span>{% if autoPolicy.scheduledAt %}Reschedule Update ({{ autoPolicy.scheduledAt | datefmt(timezone) }}){% else %}Schedule Update{% endif %}</span>
+        </button>
+        {% if autoPolicy.scheduledAt %}
+        <form method="post" action="/updates/git/schedule/cancel" style="display:inline;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Cancel Schedule</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <form method="post" action="/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(255,255,255,0.08)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="auto_check" value="yes" {% if autoPolicy.autoCheckEnabled %}checked{% endif %} />
+          <span>Check GitHub every 5 minutes</span>
+        </label>
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="auto_download" value="yes" {% if autoPolicy.autoDownloadEnabled %}checked{% endif %} />
+          <span>Auto-download &amp; validate updates in background</span>
+        </label>
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="auto_install" value="yes" {% if autoPolicy.autoInstallEnabled %}checked{% endif %} />
+          <span>Enable automatic installation (safe non-destructive updates only)</span>
+        </label>
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="margin-left:auto;">Save Update Policy</button>
+      </form>
+
       {% if activation and activation.status == 'queued' %}
       <script>
         // Follow immediate activation through maintenance without refreshing a future booking.
@@ -219,7 +253,7 @@
         {% endif %}
       </section>
       {% endif %}
-      {% if gitState.pendingReleaseId and session.role == 'super_admin' and activation.status != 'queued' %}
+      {% if gitState.pendingReleaseId and session.role == 'super_admin' and (not activation or activation.status != 'queued') %}
       <div class="bh-alert bh-alert-ok" style="justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
           <strong>Release Ready for Activation:</strong> <span class="mono">{{ gitState.pendingReleaseId }}</span> has passed isolated dependency installation and startup preflight checks. The running application remains untouched until you activate.
@@ -489,6 +523,84 @@
       </form>
     </div>
   </div>
+  <!-- GitHub Authorization Modal -->
+  <div class="bh-modal-overlay" x-show="gitAuthModalOpen" x-cloak @keydown.escape.window="gitAuthModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Configure GitHub Update Authorization</h2>
+      <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
+        Authorize this CMS installation to check and download compiled updates from your private GitHub repository. Credentials are encrypted locally and never included in distribution packages.
+      </p>
+      <form method="post" action="/updates/git/auth" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">GitHub Repository (owner/repo)</label>
+          <input class="bh-input mono" name="repository" type="text" value="{{ gitAuth.repository }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Production Branch</label>
+          <input class="bh-input mono" name="branch" type="text" value="{{ gitAuth.branch }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Authorization Method</label>
+          <select class="bh-select" name="auth_method">
+            <option value="pat" {% if gitAuth.authMethod == 'pat' %}selected{% endif %}>Read-Only Fine-Grained Personal Access Token (HTTPS)</option>
+            <option value="deploy_key" {% if gitAuth.authMethod == 'deploy_key' %}selected{% endif %}>Dedicated Read-Only SSH Deploy Key</option>
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">GitHub Token (leave blank to keep existing token)</label>
+          <input class="bh-input mono" name="github_token" type="password" placeholder="{% if gitAuth.hasToken %}•••••••• (configured){% else %}github_pat_...{% endif %}" autocomplete="off" />
+        </div>
+        {% if gitAuth.deployPublicKey %}
+        <div class="bh-field">
+          <label class="bh-label">Generated Deploy Public Key (add as Read-Only Deploy Key in GitHub)</label>
+          <textarea class="bh-textarea mono" rows="3" readonly>{{ gitAuth.deployPublicKey }}</textarea>
+        </div>
+        {% endif %}
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="generate_deploy_key" value="yes" />
+          <span>Generate / rotate dedicated Ed25519 SSH deploy key (when using SSH Deploy Key mode)</span>
+        </label>
+        <div class="bh-field">
+          <label class="bh-label">Super Admin Password</label>
+          <input class="bh-input" name="confirm_password" type="password" required autocomplete="current-password" />
+        </div>
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="gitAuthModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-primary">Save Authorization</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Schedule / Reschedule Update Modal -->
+  <div class="bh-modal-overlay" x-show="scheduleModalOpen" x-cloak @keydown.escape.window="scheduleModalOpen = false">
+    <div class="bh-modal" role="dialog" aria-modal="true">
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Schedule Update Installation</h2>
+      <form method="post" action="/updates/git/schedule" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label">Staged Release ID</label>
+          <input class="bh-input mono" name="release_id" type="text" value="{{ autoPolicy.scheduledReleaseId or gitState.pendingReleaseId or '' }}" placeholder="1.0.0-b..." required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Scheduled Date &amp; Time (UTC / ISO)</label>
+          <input class="bh-input" name="scheduled_at" type="datetime-local" required />
+        </div>
+        {% if pendingMigrations.riskyCount > 0 %}
+        <label class="bh-checkbox-row">
+          <input type="checkbox" name="approve_risky_migrations" value="yes" />
+          <span>Approve {{ pendingMigrations.riskyCount }} risky migration(s) for scheduled run</span>
+        </label>
+        {% endif %}
+        <div class="bh-actions-row" style="justify-content:flex-end;">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="scheduleModalOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-primary">Save Schedule</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Activate Staged Git Release Modal -->
   <div class="bh-modal-overlay" x-show="activateGitModalOpen" x-cloak @keydown.escape.window="activateGitModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">

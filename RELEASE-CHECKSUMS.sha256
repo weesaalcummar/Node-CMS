@@ -1,6 +1,6 @@
 bc3b72bfcab3ae2ca0f85f4eacc214819729d2ad609bb4037417d40dd9f08176  ./.env.example
 9dcbbb83df3d6a33d40b5b2b0c3e546abd4b8854471a5523d9a8902de723b6a7  ./.gitignore
-b37f082546a3d004b336f8513c8ac7a8281b735bd262810dfb2e76a1a5b16da9  ./BUILD-INFO.json
+a8a0b8a23267457ad4f3bc6a57ae213dbaf7484524019107926cb8fce5b596cd  ./BUILD-INFO.json
 21da11de59524c75f9378941118babb7f973bc20bb402fe1762854a0d59b2ced  ./DEPLOYMENT.md
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  ./VERSION
 0f6442170e445f77fbbb52fd29c51996fdf32873765474841f2fb01815db8d6c  ./app.cjs
@@ -19,7 +19,7 @@ bb4f6173ab98148b4c66e853c30a1e9b88e1656273e7286129bcdd2d21d13c79  ./dist/public/
 198108ea7bc73bc7e03c2504b3f3bf73ce2ad5fd6b45e2a98e4f69d295d94d4c  ./dist/public/assets/images/baskethunt-wordmark.svg
 0ac7635796e9954f123754ce317028b0f2821c05c2acaae5efe95ee307747406  ./dist/public/assets/images/logo-mark.svg
 ec12bbfe1107631b4947819a300ba3a10d648ce440902b66e791f97c044c23fe  ./dist/public/assets/js/alpine.min.js
-c4afb39f6e354687824bb4f8e3d9320a2489fc5913cc1ee5bf8ed87b48a860dc  ./dist/public/assets/js/cms.js
+5b076f42e6acbed6eafb8caefd351207ea5be10b7ed0b226c065a0b77850a05f  ./dist/public/assets/js/cms.js
 d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  ./dist/public/assets/js/htmx.min.js
 22cf292789cec25343b863bab31219d9683693b208489fb8ab7c76bd676b7577  ./dist/src/auth/auth-routes.js
 bdd40fcffd24418fea5a7e01cf058ef29bf14c6ec85d1421664c3c89236e3573  ./dist/src/auth/password.js
@@ -29,7 +29,7 @@ bdd40fcffd24418fea5a7e01cf058ef29bf14c6ec85d1421664c3c89236e3573  ./dist/src/aut
 2d1a7cd5c9596a7cde36e178f76595e26855b983f1d71d7f633ba86d37fdca55  ./dist/src/cli/bhcms.js
 aaad7ba65489613798f35ebaac2ee41fd23c5adf19242a9ad174086af341709e  ./dist/src/config/config-store.js
 8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881  ./dist/src/core/app-context.js
-8d6fc63fe92563646a79fd6c864d1842c40f0fbcc635db8d47fce68036c6eaeb  ./dist/src/core/app-factory.js
+70a5b4b48f1c854a57e70dd2758e01a87e4b627dd2349272587ab03a46bb5cd4  ./dist/src/core/app-factory.js
 b2490a034f6381887c3feb325a0be1ebb72d90322e5fdeee298616ce2eb4de06  ./dist/src/core/constants.js
 8bd2fcf6dffcb379eed1cfbda4b6e57808f06c9f224f2eedf2b5bb59b55ccef9  ./dist/src/core/errors.js
 098a295a9b10585ce222d8f1619b991dbbf0cafac5f97b19dfa5d6981c03ea7b  ./dist/src/core/health-service.js
@@ -79,14 +79,15 @@ f43b8cb04d9b13271a1048c6a00ccf9951c15f352047275ae3e10342d9fd734c  ./dist/src/ins
 a5d4ec3168547bd12e309710493649154a650bc7e3fde74f701e2c33fbd8c640  ./dist/src/server.js
 64e86311ff9309eb5f795edc6895e5dc2441f47d906ead17e0deecf6b8951509  ./dist/src/services/audit-service.js
 134b267680cf030cf5f4cb77eeb554766b1271e52d99329bebc041bf3a17dc2c  ./dist/src/updater/activation-queue.js
+71f81726a098a43e9b5ff6d817036be73c69389a67102936b86ea8ddb9e98fad  ./dist/src/updater/auto-update-scheduler.js
 f2ce6dda87a7b27ba75d08ed973ad700ffe2149c9279eafba8f7312192c42c6c  ./dist/src/updater/backup-service.js
 f04a078b26a5179c4f8a42f1663228c46e837648faebe0b7c5a836086127290a  ./dist/src/updater/crypto.js
-f7ee7fff93a8904ce95269115b14c401fc1f69f7412c3ddc5f608e0ed1c4c55f  ./dist/src/updater/git-release-service.js
+403317af3728347d1d43607303c05f1c8dc8af2f75f440307026b6743f546579  ./dist/src/updater/git-release-service.js
 956dc877bc92cf5fa1519d1dfc72b6c917b74bd752136b92f276f10b220fb03c  ./dist/src/updater/manifest.js
 325b32a0149e298aabdb28903fea070300674ed3c9623c0ec6234842e31ef109  ./dist/src/updater/trust-store.js
 2121eae48006099f3db4083f88354be7c4cf5cca3006b85503f52f662fed23e3  ./dist/src/updater/update-engine.js
 eab7935bc7692cfc13ecb24fff53e9e591cac30bf5eba4cfa23bb6febd8ba2dc  ./dist/src/updater/update-security-routes.js
-5fbadb0f5d0fe49a53ce3e426399d1f3d160caaa8c9e24dbc9c9d40cf52e6e6b  ./dist/src/updater/updater-routes.js
+a63fcffd85deed514e629728cd975f4eddc8f31141d6419fe1ebdc80268ce7ce  ./dist/src/updater/updater-routes.js
 b294448d3ec978152519ca8e2369870eb09c7d31ecaeec3da170d305113f1ce5  ./dist/src/updater/zip-validator.js
 41c523a7aca117a96a06e4754698aa0334a07ca9b59d98e04918ad1f27619fd7  ./dist/src/utilities/format.js
 ee332a238129095981c34d66c69487508d66b2dc3c7740c73571d4663773519b  ./dist/src/utilities/fs-safe.js
@@ -123,7 +124,7 @@ a17f8b639934cdc4ccfbc86235d2726c9ef04f5b7899b5563345f067a0355ad3  ./dist/views/l
 8af162eb350b876c0f877b36440d3edf0ebff79c9283cefbf6f4a0b6c09bee6c  ./dist/views/modules/detail.njk
 e354836c57c2f188832f56d654db0278ef195f89fe7b9208ed37eba31287b02c  ./dist/views/modules/index.njk
 9bcf0d0aead18698a4ad0dad58d71babed263aa8d6f58624f052dfa591b5d635  ./dist/views/public/gateway.njk
-41f0ed0788118eef15aa7a0e975fb8fc5bdbbe949c3255cfa7375d05ff13efe6  ./dist/views/updates/index.njk
+da4f90395d053495c3f2e1e5b87465048c89f24546a57ad9ed83211cd86c41e1  ./dist/views/updates/index.njk
 037370cfba9772f033054ecabe442b689986164a5628de898751c8a17fb17b60  ./dist/views/updates/partials/job-progress.njk
 70113ea946dddabb30b062a066d790431216243adeffa95cbd45b9ebe994c481  ./dist/views/updates/partials/package-error.njk
 08a2522f782100873b2e45fc9222199e5f448fd7f6e585a1688eb77a5a194f5d  ./dist/views/updates/partials/staged-package.njk
