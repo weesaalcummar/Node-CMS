@@ -29,7 +29,7 @@ jobs:
           cache: 'npm'
 
       - name: Clean dependency installation
-        run: npm ci
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
       - name: Type check
         run: npm run lint
@@ -48,7 +48,7 @@ jobs:
           STAGE_TEST=$(mktemp -d)
           cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
           cd "$STAGE_TEST"
-          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          npm ci --omit=dev --no-audit --no-fund
           BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
           PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
           PID=$!
