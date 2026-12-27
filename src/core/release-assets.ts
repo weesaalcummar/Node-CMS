@@ -25,6 +25,42 @@ const MIME_BY_EXT: Record<string, string> = {
 const fingerprintCache = new Map<string, string>();
 const checksumCache = new Map<string, Record<string, string>>();
 
+export function clearReleaseAssetCaches(): void {
+  fingerprintCache.clear();
+  checksumCache.clear();
+}
+
+function collectAssetFilesSorted(assetsDir: string): string[] {
+  const results: string[] = [];
+  if (!fs.existsSync(assetsDir)) return results;
+
+  function walk(dir: string): void {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (MIME_BY_EXT[ext]) {
+          results.push(full);
+        }
+      }
+    }
+  }
+
+  walk(assetsDir);
+  results.sort((a, b) => a.localeCompare(b));
+  return results;
+}
+
 function hashFilePrefix(filePath: string, len = 12): string {
   try {
     if (fs.existsSync(filePath)) {
@@ -54,14 +90,16 @@ export function getBuildFingerprint(paths: Pick<AppPaths, 'appRoot' | 'releaseDi
     }
   }
 
-  for (const rel of ['assets/css/baskethunt.css', 'assets/js/cms.js', 'assets/js/htmx.min.js', 'assets/js/alpine.min.js']) {
-    const full = path.join(paths.publicDir, rel);
-    if (fs.existsSync(full)) {
-      try {
-        h.update(fs.readFileSync(full));
-      } catch {
-        // ignore
-      }
+  const assetsRoot = path.join(paths.publicDir, 'assets');
+  for (const full of collectAssetFilesSorted(assetsRoot)) {
+    const rel = path.relative(assetsRoot, full).split(path.sep).join('/');
+    try {
+      h.update(rel);
+      h.update('\0');
+      h.update(fs.readFileSync(full));
+      h.update('\0');
+    } catch {
+      // ignore unreadable asset
     }
   }
 

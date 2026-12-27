@@ -74,16 +74,7 @@
         "fontSize": "13px"
       }
     ],
-    "groupMargins": [
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3
-    ]
+    "sidebarWidth": 216
   },
   "1440x900": {
     "heads": [
@@ -160,16 +151,7 @@
         "fontSize": "13px"
       }
     ],
-    "groupMargins": [
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3
-    ]
+    "sidebarWidth": 216
   },
   "1920x1080": {
     "heads": [
@@ -246,16 +228,7 @@
         "fontSize": "13px"
       }
     ],
-    "groupMargins": [
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3,
-      3
-    ]
+    "sidebarWidth": 216
   },
   "moduleLinks": [
     {
@@ -309,7 +282,11 @@
       "fontSize": "13px"
     }
   ],
+  "collapsedSidebarWidth": 89,
   "390x844": {
+    "open": true,
+    "left": -1,
+    "width": 216,
     "heads": [
       40.6,
       40,
@@ -328,5 +305,13 @@
       40,
       40
     ]
+  },
+  "assetDiagnostics": {
+    "overall": "Match",
+    "cssActual": "ece6ce0e1b08",
+    "cssStatus": "Match",
+    "jsActual": "2294f1d018d1",
+    "jsStatus": "Match",
+    "verifiedAt": "2026-12-27T18:21:10.652Z"
   }
 }

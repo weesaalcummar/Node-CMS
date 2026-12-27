@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCmsApp } from '../src/core/app-factory.js';
 import { CMS_VERSION, SESSION_COOKIE_NAME } from '../src/core/constants.js';
-import { getBuildFingerprint, getReleaseAssetChecksums } from '../src/core/release-assets.js';
+import { clearReleaseAssetCaches, getBuildFingerprint, getReleaseAssetChecksums } from '../src/core/release-assets.js';
 
 function sha256Prefix(buf: Buffer, len = 12): string {
   return crypto.createHash('sha256').update(buf).digest('hex').slice(0, len);
@@ -120,6 +120,28 @@ test('v1.1.8: /cms-assets/<fingerprint>/* bypasses upstream /assets/* intercepti
     assert.match(updHtml, /Asset Delivery Diagnostics \(Read-Only\)/);
     assert.ok(updHtml.includes(fp));
     assert.ok(updHtml.includes(expectedCssHash));
+    assert.ok(updHtml.includes(sums['js/cms.js']!));
+    assert.match(updHtml, /data-asset-diag-run/);
+
+    // 5. All CMS-owned static assets (images, fonts, CSS, JS) contribute to fingerprint invalidation
+    const fpBeforeImage = getBuildFingerprint(ctx.paths);
+    const logoPath = path.join(root, 'public/assets/images/logo-mark.svg');
+    fs.appendFileSync(logoPath, '\n<!-- image-change -->\n');
+    clearReleaseAssetCaches();
+    const fpAfterImage = getBuildFingerprint(ctx.paths);
+    assert.notEqual(fpAfterImage, fpBeforeImage, 'Image asset change must invalidate build fingerprint');
+
+    const fontsDir = path.join(root, 'public/assets/fonts');
+    fs.mkdirSync(fontsDir, { recursive: true });
+    fs.writeFileSync(path.join(fontsDir, 'test-ui.woff2'), Buffer.from('wOF2-mock-font-bytes-v1'));
+    clearReleaseAssetCaches();
+    const fpAfterFont = getBuildFingerprint(ctx.paths);
+    assert.notEqual(fpAfterFont, fpAfterImage, 'Font asset addition must invalidate build fingerprint');
+
+    fs.writeFileSync(path.join(fontsDir, 'test-ui.woff2'), Buffer.from('wOF2-mock-font-bytes-v2'));
+    clearReleaseAssetCaches();
+    const fpAfterFontEdit = getBuildFingerprint(ctx.paths);
+    assert.notEqual(fpAfterFontEdit, fpAfterFont, 'Font asset modification must invalidate build fingerprint');
   } finally {
     await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
     await app.close();
@@ -164,7 +186,7 @@ test(`v1.1.7 (af5fa3d) upgrades to v${CMS_VERSION} and /cms-assets/<fp>/ deliver
   execFileSync('git', ['remote', 'add', 'origin', bareRepo], { cwd: appRoot });
 
   const port = 44500 + Math.floor(Math.random() * 1000);
-  const child = spawn(process.execPath, ['app.cjs'], {
+  let child = spawn(process.execPath, ['app.cjs'], {
     cwd: appRoot,
     env: {
       ...process.env,
@@ -181,18 +203,54 @@ test(`v1.1.7 (af5fa3d) upgrades to v${CMS_VERSION} and /cms-assets/<fp>/ deliver
   const baseUrl = `http://127.0.0.1:${port}`;
   const jar = new Map<string, string>();
 
-  try {
-    let ready = false;
-    for (let i = 0; i < 40; i++) {
+  const v117ExpectedCssHash = sha256Prefix(fs.readFileSync(path.join(appRoot, 'public/assets/css/baskethunt.css')));
+  const v117ExpectedJsHash = sha256Prefix(fs.readFileSync(path.join(appRoot, 'public/assets/js/cms.js')));
+
+  let childLogs = '';
+  child.stdout?.on('data', (d) => { childLogs += d.toString(); });
+  child.stderr?.on('data', (d) => { childLogs += d.toString(); });
+
+  async function waitForLivez(expectedVersion?: string): Promise<void> {
+    let lastInfo = 'no response';
+    for (let i = 0; i < 60; i++) {
       try {
-        if ((await fetch(`${baseUrl}/livez`)).status === 200) {
-          ready = true;
-          break;
+        const res = await fetch(`${baseUrl}/livez`);
+        const text = await res.text();
+        lastInfo = `status=${res.status} body=${text.slice(0, 200)}`;
+        if (res.status === 200) {
+          if (!expectedVersion) return;
+          const body = JSON.parse(text) as { version?: string };
+          if (body.version === expectedVersion) return;
         }
-      } catch {}
+      } catch (e) {
+        lastInfo = String(e);
+      }
       await new Promise((r) => setTimeout(r, 250));
     }
-    assert.equal(ready, true);
+    throw new Error(`Timed out waiting for /livez${expectedVersion ? ` version=${expectedVersion}` : ''}; last=${lastInfo}; logs=${childLogs.slice(Math.max(0, childLogs.indexOf('--- RESTART ---')))}`);
+  }
+
+  async function verifyDeliveredAssets(expectedCss: string, expectedJs: string, label: string): Promise<{ cssUrl: string; jsUrl: string }> {
+    const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+    assert.equal(sa.status, 200, `${label}: /super-admin should return 200`);
+    const html = await sa.text();
+    const cssPath = html.match(/(\/(?:cms-assets\/[^"']+|assets)\/css\/baskethunt\.css)/)?.[1];
+    const jsPath = html.match(/(\/(?:cms-assets\/[^"']+|assets)\/js\/cms\.js)/)?.[1];
+    assert.ok(cssPath, `${label}: missing CSS URL in HTML`);
+    assert.ok(jsPath, `${label}: missing JS URL in HTML`);
+    const cssRes = await fetch(`${baseUrl}${cssPath}`);
+    const jsRes = await fetch(`${baseUrl}${jsPath}`);
+    assert.equal(cssRes.status, 200, `${label}: CSS fetch failed`);
+    assert.equal(jsRes.status, 200, `${label}: JS fetch failed`);
+    const actualCss = sha256Prefix(Buffer.from(await cssRes.arrayBuffer()));
+    const actualJs = sha256Prefix(Buffer.from(await jsRes.arrayBuffer()));
+    assert.equal(actualCss, expectedCss, `${label}: CSS checksum mismatch`);
+    assert.equal(actualJs, expectedJs, `${label}: JS checksum mismatch`);
+    return { cssUrl: cssPath, jsUrl: jsPath };
+  }
+
+  try {
+    await waitForLivez('1.1.7');
 
     const instGet = await fetch(`${baseUrl}/install`);
     updateJar(jar, instGet.headers.getSetCookie?.() || instGet.headers.get('set-cookie') || undefined);
@@ -234,6 +292,9 @@ test(`v1.1.7 (af5fa3d) upgrades to v${CMS_VERSION} and /cms-assets/<fp>/ deliver
     });
     assert.equal(loginPost.status, 302);
     updateJar(jar, loginPost.headers.getSetCookie?.() || loginPost.headers.get('set-cookie') || undefined);
+
+    // Before upgrade (v1.1.7): verify actual delivered CSS & JS checksums
+    await verifyDeliveredAssets(v117ExpectedCssHash, v117ExpectedJsHash, 'before-upgrade-v1.1.7');
 
     const updHtml = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     const updCsrf = updHtml.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
@@ -293,45 +354,124 @@ test(`v1.1.7 (af5fa3d) upgrades to v${CMS_VERSION} and /cms-assets/<fp>/ deliver
     }
     assert.ok(upgradedHtml.includes(`v${CMS_VERSION}`));
 
-    // Verify upgraded HTML references /cms-assets/<fp>/css/baskethunt.css and serves v1.1.8 CSS (with 32px parent height)
-    const cssMatch = upgradedHtml.match(/\/cms-assets\/[^"']+\/css\/baskethunt\.css/);
-    assert.ok(cssMatch?.[0], 'Expected /cms-assets/<fp>/css/baskethunt.css in upgraded v1.1.8 HTML');
-    const cssRes = await fetch(`${baseUrl}${cssMatch[0]}`);
-    assert.equal(cssRes.status, 200);
-    const cssText = await cssRes.text();
-    const expectedCss = fs.readFileSync(path.join(process.cwd(), 'public/assets/css/baskethunt.css'));
-    assert.equal(sha256Prefix(Buffer.from(cssText)), sha256Prefix(expectedCss));
+    // Verify upgraded HTML references /cms-assets/<fp>/css/baskethunt.css and serves v1.1.8 CSS & JS
+    const v118CssHash = sha256Prefix(fs.readFileSync(path.join(process.cwd(), 'public/assets/css/baskethunt.css')));
+    const v118JsHash = sha256Prefix(fs.readFileSync(path.join(process.cwd(), 'public/assets/js/cms.js')));
+    const afterUpgradeAssets = await verifyDeliveredAssets(v118CssHash, v118JsHash, 'after-upgrade-v1.1.8');
+    assert.ok(afterUpgradeAssets.cssUrl.startsWith('/cms-assets/'), 'Expected /cms-assets/ URL after upgrade');
+    const cssText = await (await fetch(`${baseUrl}${afterUpgradeAssets.cssUrl}`)).text();
     assert.ok(cssText.includes('min-height: 32px'), 'Expected v1.1.8 32px sidebar parent height in delivered CSS');
 
-    // Roll back to v1.1.7
+    // Restart server and verify v1.1.8 CSS & JS checksums persist
+    await new Promise<void>((resolve) => {
+      child.once('exit', () => resolve());
+      child.kill('SIGTERM');
+      setTimeout(resolve, 3000);
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    child = spawn(process.execPath, ['app.cjs'], {
+      cwd: appRoot,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        NODE_ENV: 'production',
+        BH_ALLOW_SQLITE_TEST: 'true',
+        BH_DISABLE_AUTO_UPDATER: 'true',
+        BH_DISABLE_IMAGE_BACKFILL: 'true',
+        BH_SKIP_NPM_CI_IN_TEST: 'true',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    childLogs += `\n--- RESTART --- pointer=${fs.existsSync(path.join(appRoot, 'current-release.json')) ? fs.readFileSync(path.join(appRoot, 'current-release.json'), 'utf8') : 'missing'}\n`;
+    child.stdout?.on('data', (d) => { childLogs += d.toString(); });
+    child.stderr?.on('data', (d) => { childLogs += d.toString(); });
+    await waitForLivez(CMS_VERSION);
+    const afterRestartAssets = await verifyDeliveredAssets(v118CssHash, v118JsHash, 'after-restart-v1.1.8');
+    assert.equal(afterRestartAssets.cssUrl, afterUpgradeAssets.cssUrl);
+
+    // Same-version replacement build (v1.1.8 -> v1.1.8 with modified CSS, JS, and image)
+    const prodStage2 = path.join(workRoot, 'prod-stage-2');
+    execFileSync('node', ['tools/prepare-production-tree.mjs', '--out', prodStage2, '--version', CMS_VERSION, '--commit', srcSha], {
+      cwd: process.cwd(),
+    });
+    fs.rmSync(path.join(prodStage2, 'node_modules'), { recursive: true, force: true });
+    fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/css/baskethunt.css'), '\n/* replacement-build-v118 */\n');
+    fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/js/cms.js'), '\n/* replacement-build-v118 */\n');
+    fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/images/logo-mark.svg'), '\n<!-- replacement-build-v118 -->\n');
+    const replacementCssHash = sha256Prefix(fs.readFileSync(path.join(prodStage2, 'dist/public/assets/css/baskethunt.css')));
+    const replacementJsHash = sha256Prefix(fs.readFileSync(path.join(prodStage2, 'dist/public/assets/js/cms.js')));
+
+    fs.cpSync(prodStage2, repoWork, { recursive: true });
+    execFileSync('git', ['-C', repoWork, 'add', '-A']);
+    execFileSync('git', ['-C', repoWork, 'commit', '-m', `chore(production): same-version replacement v${CMS_VERSION}`]);
+    execFileSync('git', ['-C', repoWork, 'push', 'origin', 'production']);
+
+    const updPage2 = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
+    const csrf2 = updPage2.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
+    await fetch(`${baseUrl}/super-admin/updates/git/check`, {
+      method: 'POST',
+      headers: { accept: 'application/json', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({ _csrf: csrf2 }),
+    });
+    const dl2 = await fetch(`${baseUrl}/super-admin/updates/git/download`, {
+      method: 'POST',
+      headers: { accept: 'application/json', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({ _csrf: csrf2 }),
+    });
+    const dl2Json = (await dl2.json()) as { ok: boolean; release?: { releaseId: string } };
+    assert.equal(dl2.status, 200);
+    assert.ok(dl2Json.release?.releaseId, 'Expected same-version replacement releaseId');
+    await fetch(`${baseUrl}/super-admin/updates/git/activate`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({
+        _csrf: csrf2,
+        release_id: dl2Json.release.releaseId,
+        action: 'now',
+        confirm_activate: 'yes',
+        confirm_password: 'OwnerPassword123!',
+      }),
+    });
+    // Wait for replacement release activation
+    let afterReplacementAssets: { cssUrl: string; jsUrl: string } | null = null;
+    for (let i = 0; i < 60; i++) {
+      try {
+        const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+        if (sa.status === 200) {
+          const html = await sa.text();
+          const cssUrl = html.match(/(\/cms-assets\/[^"']+\/css\/baskethunt\.css)/)?.[1];
+          if (cssUrl && cssUrl !== afterUpgradeAssets.cssUrl) {
+            afterReplacementAssets = await verifyDeliveredAssets(replacementCssHash, replacementJsHash, 'same-version-replacement-v1.1.8');
+            break;
+          }
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.ok(afterReplacementAssets, 'Same-version replacement build did not switch /cms-assets/ fingerprint and checksums');
+
+    // Roll back to v1.1.7 (or previous backup) and verify checksums revert
     const updV118 = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     const csrfV118 = updV118.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
-    const backupId = updV118.match(/openRollback\('([^']+)'/)?.[1] || '';
-    assert.ok(backupId);
+    const backupIds = Array.from(updV118.matchAll(/openRollback\('([^']+)'/g)).map((m) => m[1]);
+    const v117BackupId = backupIds[backupIds.length - 1] || backupIds[0] || '';
+    assert.ok(v117BackupId);
     await fetch(`${baseUrl}/super-admin/updates/rollback`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
       body: new URLSearchParams({
         _csrf: csrfV118,
-        backup_id: backupId,
+        backup_id: v117BackupId,
         confirm_rollback: 'yes',
         confirm_password: 'OwnerPassword123!',
       }),
     });
 
-    let rolledBack = false;
-    for (let i = 0; i < 60; i++) {
-      try {
-        const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('v1.1.7')) {
-          rolledBack = true;
-          break;
-        }
-      } catch {}
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    assert.equal(rolledBack, true, 'Failed to roll back from v1.1.8 to v1.1.7');
+    await waitForLivez('1.1.7');
+    await verifyDeliveredAssets(v117ExpectedCssHash, v117ExpectedJsHash, 'after-rollback-v1.1.7');
   } finally {
     child.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 300));
