@@ -223,9 +223,9 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   padding: 5px 8px;
   margin-bottom: 1px;
   border-radius: var(--radius-control);
-  border: 1px solid rgba(255, 107, 0, 0.4);
-  background: rgba(255, 107, 0, 0.08);
-  color: #f8fafc;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
 }
 
 .bh-nav-group-icon {
@@ -241,9 +241,11 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
   line-height: 1.25;
-  overflow-wrap: break-word;
   flex: 1;
 }
 
@@ -1217,12 +1219,41 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 
 .bh-auth-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 410px;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  padding: 28px;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  padding: 26px 28px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+}
+
+.bh-auth-card .bh-page-title,
+.bh-auth-card .bh-page-subtitle {
+  text-align: center;
+}
+
+.bh-auth-card form,
+.bh-auth-card .bh-field,
+.bh-auth-card .bh-label,
+.bh-auth-card .bh-input {
+  text-align: left;
+}
+
+.bh-auth-card .bh-alert {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  gap: 7px;
+  justify-content: center;
+  text-align: center;
+}
+
+.bh-auth-card .bh-alert svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 /* Custom Upload Dropzones (Used Across All File Uploads) */
@@ -1741,8 +1772,8 @@ button.bh-nav-group-head:hover {
 }
 
 button.bh-nav-group-head.open {
-  border: 1px solid rgba(255, 107, 0, 0.42);
-  background: rgba(255, 107, 0, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
   color: #ffffff;
 }
 
