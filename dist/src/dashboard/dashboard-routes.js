@@ -171,7 +171,7 @@ export function registerDashboardRoutes(app, ctx) {
         });
     });
     // Essential Settings
-    app.get('/settings', async (req, reply) => {
+    app.get('/super-admin/settings', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -203,7 +203,7 @@ export function registerDashboardRoutes(app, ctx) {
             error: query.error || null,
         });
     });
-    app.post('/settings', async (req, reply) => {
+    app.post('/super-admin/settings', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -212,14 +212,14 @@ export function registerDashboardRoutes(app, ctx) {
         requireValidCsrf(req, session.csrfToken);
         const parsed = settingsSchema.safeParse(req.body || {});
         if (!parsed.success) {
-            return reply.redirect('/settings?error=' + encodeURIComponent(parsed.error.issues[0]?.message || 'Invalid settings input.'));
+            return reply.redirect('/super-admin/settings?error=' + encodeURIComponent(parsed.error.issues[0]?.message || 'Invalid settings input.'));
         }
         let normalizedUrl;
         try {
             normalizedUrl = sanitizeSlugUrl(parsed.data.site_url);
         }
         catch {
-            return reply.redirect('/settings?error=' + encodeURIComponent('Website URL must start with http:// or https://'));
+            return reply.redirect('/super-admin/settings?error=' + encodeURIComponent('Website URL must start with http:// or https://'));
         }
         const db = ctx.dbManager.get();
         const now = new Date().toISOString();
@@ -266,6 +266,6 @@ export function registerDashboardRoutes(app, ctx) {
                 backupRetentionCount: parsed.data.backup_retention_count,
             },
         });
-        return reply.redirect('/settings?status=saved');
+        return reply.redirect('/super-admin/settings?status=saved');
     });
 }

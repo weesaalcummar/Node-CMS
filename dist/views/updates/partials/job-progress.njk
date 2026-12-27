@@ -1,7 +1,7 @@
 {% from "components/icons.njk" import icon %}
 <section class="bh-panel"
          {% if job.status == 'running' %}
-         hx-get="/updates/jobs/{{ job.job_id }}/status"
+         hx-get="/super-admin/updates/jobs/{{ job.job_id }}/status"
          hx-trigger="every 750ms"
          hx-swap="outerHTML"
          {% endif %}>

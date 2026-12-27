@@ -38,7 +38,7 @@
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Profile &amp; Photo</h2>
       {% if adminAvatarUrl %}
-      <form method="post" action="/profile/avatar/reset" style="margin:0;">
+      <form method="post" action="{{ profileBase or '/profile' }}/avatar/reset" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset to Initials</button>
       </form>
@@ -60,7 +60,7 @@
         </div>
       </div>
 
-      <form method="post" action="/profile/avatar?_csrf={{ csrfToken }}" enctype="multipart/form-data">
+      <form method="post" action="{{ profileBase or '/profile' }}/avatar?_csrf={{ csrfToken }}" enctype="multipart/form-data">
         {{ uploadDropzone(name='avatar', accept='image/png,image/jpeg,image/webp', prompt='Drop profile photo or click to browse', hint='Displayed in topbar, sidebar & account drawer', submitLabel='Upload Photo', compact=true) }}
       </form>
     </div>
@@ -73,7 +73,7 @@
       <span class="bh-chip-subtle">{{ session.role }}</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/profile/update" class="bh-form-stack">
+      <form method="post" action="{{ profileBase or '/profile' }}/update" class="bh-form-stack">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label" for="full_name">Full Name</label>
@@ -105,7 +105,7 @@
       <span class="bh-panel-meta">Personal Policy</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/profile/security-prefs" class="bh-form-stack">
+      <form method="post" action="{{ profileBase or '/profile' }}/security-prefs" class="bh-form-stack">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <label class="bh-checkbox-row">
           <input type="checkbox" name="login_alerts" {% if securityPrefs.loginAlerts %}checked{% endif %} />
@@ -139,7 +139,7 @@
       <span class="bh-panel-meta">Revokes other sessions on change</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/profile/password" class="bh-form-grid">
+      <form method="post" action="{{ profileBase or '/profile' }}/password" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field bh-field-full">
           <label class="bh-label" for="current_password">Current Password</label>
@@ -193,7 +193,7 @@
             <input class="bh-input mono" type="text" readonly value="{{ pendingMfa.otpAuthUri }}" />
           </div>
         </div>
-        <form method="post" action="/profile/mfa/confirm" class="bh-actions-row">
+        <form method="post" action="{{ profileBase or '/profile' }}/mfa/confirm" class="bh-actions-row">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <input class="bh-input mono" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required style="width:170px;" />
           <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Verify &amp; Activate MFA</button>
@@ -204,11 +204,11 @@
         Your account requires a 6-digit TOTP authenticator code (or a single-use recovery code) on every password or OIDC sign-in. Secret material is encrypted in the CMS Secrets Vault.
       </p>
       <div class="bh-actions-row">
-        <form method="post" action="/profile/mfa/begin" style="margin:0;">
+        <form method="post" action="{{ profileBase or '/profile' }}/mfa/begin" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Rotate Authenticator Secret</button>
         </form>
-        <form method="post" action="/profile/mfa/disable" style="margin:0;">
+        <form method="post" action="{{ profileBase or '/profile' }}/mfa/disable" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Disable TOTP MFA</button>
         </form>
@@ -217,7 +217,7 @@
       <p class="bh-hint" style="margin:0 0 12px;">
         Protect your account with RFC 6238 TOTP authenticator apps (Google Authenticator, 1Password, Authy) plus 8 encrypted single-use recovery codes.
       </p>
-      <form method="post" action="/profile/mfa/begin" style="margin:0;">
+      <form method="post" action="{{ profileBase or '/profile' }}/mfa/begin" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('fingerprint') }}<span>Start TOTP MFA Setup</span></button>
       </form>
@@ -231,7 +231,7 @@
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Active Browser Sessions</h2>
       <div class="bh-actions-row">
-        <form method="post" action="/profile/sessions/revoke-others" style="margin:0;">
+        <form method="post" action="{{ profileBase or '/profile' }}/sessions/revoke-others" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Revoke Others</button>
         </form>

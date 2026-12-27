@@ -4,6 +4,8 @@ import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { DEFAULT_APP_ID } from './bootstrap.js';
 import { assertTenantAccess, buildEnterpriseViewData, invalidateBrandingCache, requireSuperAdmin, } from './enterprise-context.js';
 import { BRANDING_SLOT_MAP, isInlinePreviewSafeMime, validateBrandingImageBuffer, } from './media-service.js';
+import { convertAndStoreFaviconVariants } from './favicon-service.js';
+import { verifyStorageDownloadToken } from './s3-storage-service.js';
 import { getStorageState } from './s3-storage-service.js';
 function extractFieldValue(fields, key) {
     if (!fields || !(key in fields))
@@ -20,7 +22,7 @@ function extractFieldValue(fields, key) {
 }
 function safeMediaRedirect(candidate, fallback) {
     if (candidate &&
-        ['/media', '/design', '/admin/branding', '/modules/media', '/modules/storage'].includes(candidate)) {
+        ['/media', '/super-admin/design', '/admin/branding', '/super-admin/modules/media', '/super-admin/modules/storage'].includes(candidate)) {
         return candidate;
     }
     return fallback;
@@ -84,7 +86,7 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
         deleted: 'Media item permanently deleted from Media Library.',
         branding_updated: 'Media asset assigned to tenant branding slot.',
     };
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     return reply.view('media/index.njk', {
         title: `Media Library · ${panelMode === 'tenant_admin' ? 'Application Admin' : PRODUCT_NAME}`,
         activeNav: panelMode === 'tenant_admin' ? 'tenant-media' : 'media-library',
@@ -102,7 +104,7 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
             q: searchQuery,
         },
         mediaBasePath,
-        brandingRedirect: panelMode === 'tenant_admin' ? '/admin/branding' : '/design',
+        brandingRedirect: panelMode === 'tenant_admin' ? '/admin/branding' : '/super-admin/design',
         notice: query.msg || (query.status ? statusMessages[query.status] || 'Media operation completed.' : null),
         error: query.error || null,
     });
@@ -113,7 +115,7 @@ async function handleMediaUpload(req, reply, ctx, panelMode) {
     if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply))
         return;
     const session = req.cmsSession;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     const query = req.query;
     const headerCsrf = req.headers['x-csrf-token'];
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
@@ -170,7 +172,7 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
     const session = req.cmsSession;
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
@@ -207,7 +209,7 @@ async function handleMediaMetadataRegenerate(req, reply, ctx, panelMode) {
     const session = req.cmsSession;
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
@@ -234,7 +236,7 @@ async function handleMediaDelete(req, reply, ctx, panelMode) {
     const session = req.cmsSession;
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
@@ -263,7 +265,7 @@ async function handleUseMediaForBranding(req, reply, ctx, panelMode) {
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
     const body = (req.body || {});
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/super-admin/media';
     const redirectTarget = safeMediaRedirect(body.redirect_to, mediaBasePath);
     const slot = String(body.slot || '').trim();
     const slotMeta = BRANDING_SLOT_MAP[slot];
@@ -286,6 +288,21 @@ async function handleUseMediaForBranding(req, reply, ctx, panelMode) {
     const check = validateBrandingImageBuffer(item.original_name, content.buffer);
     if (!check.ok) {
         return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent(check.reason));
+    }
+    if (slot === 'favicon') {
+        try {
+            await convertAndStoreFaviconVariants({
+                ctx,
+                tenantId,
+                fileId: item.file_id,
+                buffer: content.buffer,
+                mimeType: check.mime,
+                fitMode: body.fit_mode === 'cover' ? 'cover' : 'contain',
+            });
+        }
+        catch (err) {
+            return reply.redirect(`${redirectTarget}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Favicon conversion failed.'));
+        }
     }
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
@@ -367,14 +384,14 @@ async function serveMediaFile(req, reply, ctx, options) {
  */
 export function registerMediaRoutes(app, ctx) {
     // Super Admin Central Media Library
-    app.get('/media', (req, reply) => renderMediaLibraryPage(req, reply, ctx, 'super_admin'));
-    app.post('/media/upload', (req, reply) => handleMediaUpload(req, reply, ctx, 'super_admin'));
-    app.post('/media/:fileId/update', (req, reply) => handleMediaMetadataUpdate(req, reply, ctx, 'super_admin'));
-    app.post('/media/:fileId/regenerate-metadata', (req, reply) => handleMediaMetadataRegenerate(req, reply, ctx, 'super_admin'));
-    app.post('/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
-    app.post('/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
+    app.get('/super-admin/media', (req, reply) => renderMediaLibraryPage(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/upload', (req, reply) => handleMediaUpload(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/:fileId/update', (req, reply) => handleMediaMetadataUpdate(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/:fileId/regenerate-metadata', (req, reply) => handleMediaMetadataRegenerate(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
     // Media Picker JSON endpoint (used by Super Admin Design picker modal)
-    app.get('/media/picker', async (req, reply) => {
+    app.get('/super-admin/media/picker', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -408,4 +425,21 @@ export function registerMediaRoutes(app, ctx) {
     app.get('/media/file/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: false, publicOnly: false }));
     app.get('/media/preview/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: true, publicOnly: false }));
     app.get('/media/public/:fileId', (req, reply) => serveMediaFile(req, reply, ctx, { previewMode: true, publicOnly: true }));
+    app.get('/media/signed/:fileId', async (req, reply) => {
+        const { fileId } = req.params;
+        const token = String(req.query.token || '');
+        const check = verifyStorageDownloadToken(ctx, token);
+        if (!check.valid || check.fileId !== fileId) {
+            return reply.code(403).send({ error: check.valid ? 'Token file mismatch.' : check.reason });
+        }
+        const item = await ctx.media.getMediaItem(fileId, check.tenantId);
+        if (!item)
+            return reply.code(404).send({ error: 'Media item not found.' });
+        const content = await ctx.media.readMediaBytes(item);
+        if (!content)
+            return reply.code(404).send({ error: 'Media bytes unavailable.' });
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cache-Control', 'private, no-store');
+        return reply.type(content.mimeType).send(content.buffer);
+    });
 }

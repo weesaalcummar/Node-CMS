@@ -146,6 +146,7 @@ function mapMediaRow(row, extMeta) {
         source_context: row.source_context || 'library',
         storage_ref: row.storage_ref,
         provider: row.provider || 'local',
+        provider_config_id: row.provider_config_id || null,
         bucket: row.bucket || null,
         etag: row.etag || null,
         mime_type: row.mime_type || 'application/octet-stream',
@@ -258,6 +259,7 @@ export class MediaService {
         const now = new Date().toISOString();
         const storageState = await getStorageState(this.ctx);
         let usedProvider = 'local';
+        let usedProviderConfigId = null;
         let bucket = null;
         let etag = null;
         let storageRef = `${params.tenantId}/${storedName}`;
@@ -270,6 +272,7 @@ export class MediaService {
                 contentType: finalMime,
             });
             usedProvider = storageState.activeProvider;
+            usedProviderConfigId = storageState.config.configId || null;
             bucket = uploaded.bucket;
             etag = uploaded.etag;
             storageRef = uploaded.objectKey;
@@ -289,8 +292,8 @@ export class MediaService {
         }
         await db.query(`INSERT INTO ${db.table('storage_files')}
         (file_id, tenant_id, app_id, owner_email, original_name, title, alt_text, caption, source_context,
-         storage_ref, provider, bucket, etag, mime_type, size_bytes, checksum_sha256, visibility, category, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+         storage_ref, provider, provider_config_id, bucket, etag, mime_type, size_bytes, checksum_sha256, visibility, category, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
             fileId,
             params.tenantId,
             appId,
@@ -302,6 +305,7 @@ export class MediaService {
             sourceContext,
             storageRef,
             usedProvider,
+            usedProviderConfigId,
             bucket,
             etag,
             finalMime,
@@ -458,6 +462,7 @@ export class MediaService {
                     tenantId: item.tenant_id,
                     storageRef: item.storage_ref,
                     provider: item.provider,
+                    providerConfigId: item.provider_config_id || null,
                 });
                 if (cloudObj) {
                     return {
@@ -551,6 +556,7 @@ export class MediaService {
                     tenantId: existing.tenant_id,
                     storageRef: existing.storage_ref,
                     provider: existing.provider,
+                    providerConfigId: existing.provider_config_id || null,
                 });
             }
             catch {

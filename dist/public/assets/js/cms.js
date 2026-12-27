@@ -97,13 +97,16 @@
 
   function resolveGroupFromPath(path) {
     path = path || '/';
-    if (path === '/modules' || path.startsWith('/modules/')) return 'modules';
-    if (path.startsWith('/tenants') || path.startsWith('/public')) return 'tenants';
-    if (path.startsWith('/themes') || path.startsWith('/design')) return 'design';
-    if (path.startsWith('/security') || path.startsWith('/profile')) return 'identity';
-    if (path.startsWith('/audit')) return 'telemetry';
-    if (path.startsWith('/media')) return 'services';
     if (path.startsWith('/admin') || path.startsWith('/app/')) return 'tenant';
+    if (path === '/super-admin' || path === '/super-admin/') return 'core';
+    var sub = path.startsWith('/super-admin/') ? path.slice('/super-admin'.length) : path;
+    if (sub === '/modules' || sub.startsWith('/modules/')) return 'modules';
+    if (sub.startsWith('/tenants') || sub.startsWith('/public')) return 'tenants';
+    if (sub.startsWith('/themes') || sub.startsWith('/design')) return 'design';
+    if (sub.startsWith('/security') || sub.startsWith('/profile')) return 'identity';
+    if (sub.startsWith('/audit')) return 'telemetry';
+    if (sub.startsWith('/media')) return 'services';
+    if (sub.startsWith('/developer') || sub.startsWith('/operations') || sub.startsWith('/settings')) return 'ops';
     return 'core';
   }
 

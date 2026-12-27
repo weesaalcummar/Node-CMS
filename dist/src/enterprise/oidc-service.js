@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { PRIMARY_TENANT_ID } from './bootstrap.js';
 const VALID_CMS_ROLES = new Set(['super_admin', 'tenant_admin', 'app_admin', 'operator', 'viewer']);
 export const OIDC_PRESETS = {
     baskethunt: {
@@ -563,10 +562,16 @@ export async function handleOidcCallback(ctx, encryptedTxCookie, params) {
             const userInfo = await fetchJsonWithTimeout(cfg.userinfoEndpoint, {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
+            if (userInfo.sub && claims.sub && String(userInfo.sub).trim() !== String(claims.sub).trim()) {
+                throw new Error('OIDC UserInfo subject does not match verified ID token subject.');
+            }
             claims = { ...userInfo, ...claims };
         }
-        catch {
-            // Proceed cleanly with verified ID token claims
+        catch (err) {
+            if (err instanceof Error && err.message.includes('UserInfo subject')) {
+                throw err;
+            }
+            // Proceed cleanly with verified ID token claims if optional UserInfo endpoint fails
         }
     }
     const subject = String(claims.sub || '').trim();
@@ -574,8 +579,11 @@ export async function handleOidcCallback(ctx, encryptedTxCookie, params) {
     if (!subject || !email) {
         throw new Error('OIDC provider did not return required sub and email claims.');
     }
+    const issuerKey = (cfg.issuerUrl || cfg.preset || '').trim().replace(/\/+$/, '');
     const fullName = String(claims.name || email.split('@')[0] || 'CMS User').trim().slice(0, 120);
-    const mappedRole = mapClaimsToCmsRole(claims, cfg);
+    const rawMappedRole = mapClaimsToCmsRole(claims, cfg);
+    // Prevent unintended Super Admin privilege escalation: downgrade disallowed super_admin claims to least-privileged 'viewer'
+    const mappedRole = rawMappedRole === 'super_admin' && !cfg.allowSuperAdminMapping ? 'viewer' : rawMappedRole;
     const rawAppsClaim = claims.apps ?? claims.applications ?? claims.authorized_apps ?? [];
     const directoryApps = [];
     if (Array.isArray(rawAppsClaim)) {
@@ -599,26 +607,60 @@ export async function handleOidcCallback(ctx, encryptedTxCookie, params) {
     const appsJson = JSON.stringify(directoryApps.slice(0, 24));
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
-    const existingRes = await db.query(`SELECT id, email, full_name, role, status, mfa_enabled
+    // 1. Match strictly by validated issuer + subject; one-time controlled migration for legacy preset-linked identities
+    const primaryProvider = issuerKey || cfg.preset;
+    const existingBySub = await db.query(`SELECT id, email, full_name, role, status, mfa_enabled
        FROM ${db.table('administrators')}
-      WHERE (oidc_provider = ? AND oidc_subject = ?) OR email = ?
-      LIMIT 1`, [cfg.preset, subject, email]);
-    let adminRow = existingRes.rows[0];
+      WHERE oidc_provider = ? AND oidc_subject = ?
+      LIMIT 1`, [primaryProvider, subject]);
+    let adminRow = existingBySub.rows[0];
+    if (!adminRow && cfg.preset && cfg.preset !== primaryProvider) {
+        // Require exact validated issuer identity (including full path) for legacy preset migration;
+        // never match solely on origin or general trusted-email-linking.
+        const presetDefaultIssuer = (OIDC_PRESETS[cfg.preset]?.issuer || '').trim().replace(/\/+$/, '');
+        const exactIssuerMatch = Boolean(presetDefaultIssuer && issuerKey && presetDefaultIssuer === issuerKey);
+        if (exactIssuerMatch) {
+            const legacyPresetMatch = await db.query(`SELECT id, email, full_name, role, status, mfa_enabled
+           FROM ${db.table('administrators')}
+          WHERE oidc_provider = ? AND oidc_subject = ?
+          LIMIT 1`, [cfg.preset, subject]);
+            if (legacyPresetMatch.rows[0]) {
+                adminRow = legacyPresetMatch.rows[0];
+                await db.query(`UPDATE ${db.table('administrators')} SET oidc_provider = ?, updated_at = ? WHERE id = ?`, [primaryProvider, now, adminRow.id]);
+            }
+        }
+    }
+    // 2. Email-only fallback is blocked by default to prevent account takeover;
+    //    only permitted when email_verified is true AND allowTrustedEmailLinking is enabled.
+    if (!adminRow) {
+        const emailCandidate = await db.query(`SELECT id, email, full_name, role, status, mfa_enabled, oidc_subject
+         FROM ${db.table('administrators')}
+        WHERE email = ?
+        LIMIT 1`, [email]);
+        if (emailCandidate.rows[0]) {
+            const emailVerified = claims.email_verified === true || claims.email_verified === 'true';
+            if (!cfg.allowTrustedEmailLinking || !emailVerified || emailCandidate.rows[0].oidc_subject) {
+                throw new Error('An account with this email already exists and automatic email-based OIDC linking is disabled or email is unverified.');
+            }
+            adminRow = emailCandidate.rows[0];
+        }
+    }
     let resolvedAdmin;
     if (adminRow) {
         if (adminRow.status !== 'active') {
             throw new Error('Your account directory status is suspended or inactive.');
         }
         const nextRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : adminRow.role;
+        const providerRef = issuerKey || cfg.preset;
         try {
             await db.query(`UPDATE ${db.table('administrators')}
             SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, directory_apps_json = ?, last_login_at = ?, updated_at = ?
-          WHERE id = ?`, [cfg.preset, subject, fullName, nextRole, appsJson, now, now, adminRow.id]);
+          WHERE id = ?`, [providerRef, subject, fullName, nextRole, appsJson, now, now, adminRow.id]);
         }
         catch {
             await db.query(`UPDATE ${db.table('administrators')}
             SET oidc_provider = ?, oidc_subject = ?, full_name = ?, role = ?, last_login_at = ?, updated_at = ?
-          WHERE id = ?`, [cfg.preset, subject, fullName, nextRole, now, now, adminRow.id]);
+          WHERE id = ?`, [providerRef, subject, fullName, nextRole, now, now, adminRow.id]);
         }
         resolvedAdmin = {
             ...adminRow,
@@ -633,20 +675,23 @@ export async function handleOidcCallback(ctx, encryptedTxCookie, params) {
         const assignedRole = mappedRole && VALID_CMS_ROLES.has(mappedRole) ? mappedRole : 'viewer';
         const randomUnusablePass = `oidc:${crypto.randomBytes(24).toString('hex')}`;
         let createdId = 0;
+        const providerRef = issuerKey || cfg.preset;
         try {
             const insertRes = await db.query(`INSERT INTO ${db.table('administrators')}
           (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, directory_apps_json, last_login_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, appsJson, now, now, now]);
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, providerRef, subject, appsJson, now, now, now]);
             createdId = Number(insertRes.insertId);
         }
         catch {
             const insertRes = await db.query(`INSERT INTO ${db.table('administrators')}
           (full_name, email, password_hash, role, status, oidc_provider, oidc_subject, last_login_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, cfg.preset, subject, now, now, now]);
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`, [fullName, email, randomUnusablePass, assignedRole, providerRef, subject, now, now, now]);
             createdId = Number(insertRes.insertId);
         }
-        await db.query(`INSERT INTO ${db.table('tenant_memberships')} (tenant_id, admin_id, role_slug, status, created_at)
-       VALUES (?, ?, ?, 'active', ?)`, [PRIMARY_TENANT_ID, createdId, assignedRole, now]);
+        if (cfg.defaultTenantId) {
+            await db.query(`INSERT INTO ${db.table('tenant_memberships')} (tenant_id, admin_id, role_slug, status, created_at)
+         VALUES (?, ?, ?, 'active', ?)`, [cfg.defaultTenantId, createdId, assignedRole, now]);
+        }
         resolvedAdmin = {
             id: createdId,
             email,

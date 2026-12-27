@@ -10,6 +10,8 @@ import { atomicWriteJson, readJsonIfExists, removeDirectorySafe, resolveConfined
 import { loadTrustedPublicKeys, verifyManifestSignature } from './crypto.js';
 import { extractTarGzSecure } from './tar-extract.js';
 import { ConflictError, UpdateError, ValidationError } from '../core/errors.js';
+import { CMS_VERSION } from '../core/constants.js';
+import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from './release-catalog.js';
 function getGitHubApiBase() {
     return (process.env.BH_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
 }
@@ -211,6 +213,7 @@ export class GitReleaseService {
         if (!targetId) {
             throw new ValidationError('No staged release is available to schedule.');
         }
+        this.validateReleaseCompatibilityOrThrow(targetId);
         const next = this.updatePolicy({
             scheduledAt: new Date(ts).toISOString(),
             scheduledReleaseId: targetId,
@@ -502,6 +505,39 @@ export class GitReleaseService {
             })),
         };
     }
+    validateReleaseCompatibilityOrThrow(releaseIdOrDir, explicitVersion) {
+        const installedVer = semver.valid(CMS_VERSION) || '1.0.0';
+        const isDir = fs.existsSync(releaseIdOrDir) && fs.statSync(releaseIdOrDir).isDirectory();
+        const metaPath = isDir
+            ? path.join(releaseIdOrDir, 'release-metadata.json')
+            : path.join(this.opts.paths.releaseDir, releaseIdOrDir, 'release-metadata.json');
+        const regEntry = !isDir ? this.opts.releaseManager.getRegistryEntry(releaseIdOrDir) : null;
+        const targetVer = semver.valid(explicitVersion || regEntry?.version || '');
+        if (targetVer && semver.lt(targetVer, installedVer)) {
+            throw new UpdateError(`Cannot install older version v${targetVer} over running v${installedVer}. Use Rollback instead.`, 'compatibility');
+        }
+        if (targetVer && semver.eq(targetVer, installedVer)) {
+            return; // Same-version maintenance/repair build
+        }
+        if (fs.existsSync(metaPath)) {
+            try {
+                const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+                const meta = getStructuredReleaseMetadata(targetVer || raw.version, {
+                    appRoot: isDir ? releaseIdOrDir : path.join(this.opts.paths.releaseDir, releaseIdOrDir),
+                    date: raw.releaseDate,
+                });
+                const compat = isReleaseCompatibleWithInstalled(meta, installedVer);
+                if (!compat.compatible) {
+                    throw new UpdateError(compat.reason || 'Release failed compatibility check.', 'compatibility');
+                }
+                return;
+            }
+            catch (err) {
+                if (err instanceof UpdateError)
+                    throw err;
+            }
+        }
+    }
     async downloadAndStageUpdate(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-download' }, 'Another update download or activation is currently in progress.');
         const { remoteUrl, branch, gitEnv, patToken, repository, useGitHubHttpsApi } = this.resolveRemoteConfig();
@@ -510,21 +546,23 @@ export class GitReleaseService {
         try {
             this.saveState({ downloadError: null, downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
             fs.mkdirSync(this.opts.paths.tempDir, { recursive: true, mode: 0o750 });
-            let commitSha = '';
+            let commitSha = options?.targetSha && /^[a-f0-9]{40}$/i.test(options.targetSha) ? options.targetSha : '';
             if (useGitHubHttpsApi && patToken) {
-                const branchMeta = await withNetworkRetry(async () => {
-                    const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
-                        headers: {
-                            Authorization: `Bearer ${patToken}`,
-                            Accept: 'application/vnd.github+json',
-                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
-                        },
+                if (!commitSha) {
+                    const branchMeta = await withNetworkRetry(async () => {
+                        const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+                            headers: {
+                                Authorization: `Bearer ${patToken}`,
+                                Accept: 'application/vnd.github+json',
+                                'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+                            },
+                        });
+                        if (!r.ok)
+                            throw new Error(`GitHub API returned HTTP ${r.status}`);
+                        return (await r.json());
                     });
-                    if (!r.ok)
-                        throw new Error(`GitHub API returned HTTP ${r.status}`);
-                    return (await r.json());
-                });
-                commitSha = branchMeta.commit?.sha || '';
+                    commitSha = branchMeta.commit?.sha || '';
+                }
                 if (!/^[a-f0-9]{40}$/i.test(commitSha)) {
                     throw new UpdateError(`Unable to resolve commit SHA for ${repository}@${branch}.`, 'git-stage');
                 }
@@ -571,7 +609,13 @@ export class GitReleaseService {
                 fs.rmSync(tarPath, { force: true });
             }
             else {
-                await withNetworkRetry(() => execFileAsync('git', ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir], { env: gitEnv, timeoutMs: 120_000 }));
+                const cloneArgs = commitSha
+                    ? ['clone', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir]
+                    : ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir];
+                await withNetworkRetry(() => execFileAsync('git', cloneArgs, { env: gitEnv, timeoutMs: 120_000 }));
+                if (commitSha) {
+                    await execFileAsync('git', ['checkout', commitSha], { cwd: tempCloneDir });
+                }
                 const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: tempCloneDir });
                 commitSha = shaOut.trim();
             }
@@ -596,6 +640,7 @@ export class GitReleaseService {
             if (pkg.engines?.node && !semver.satisfies(process.version, pkg.engines.node)) {
                 throw new UpdateError(`Node.js ${process.version} does not satisfy required engine range "${pkg.engines.node}".`, 'node-compatibility');
             }
+            this.validateReleaseCompatibilityOrThrow(tempCloneDir, appVersion);
             // Check required compiled runtime files
             const requiredFiles = [
                 'app.cjs',
@@ -786,6 +831,7 @@ export class GitReleaseService {
             if (regEntry && regEntry.validationStatus !== 'valid') {
                 throw new UpdateError(`Release ${targetId} failed validation and cannot be activated.`, 'activate');
             }
+            this.validateReleaseCompatibilityOrThrow(targetId, regEntry?.version);
             const cfg = this.opts.configStore.get();
             if (!cfg?.installed) {
                 throw new UpdateError('Cannot activate release: existing installation configuration (config/app.json) not found.', 'activate');

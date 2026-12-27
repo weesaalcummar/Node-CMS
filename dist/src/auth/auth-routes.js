@@ -550,11 +550,17 @@ export function registerAuthRoutes(app, ctx) {
         clearSessionCookie(req, reply);
         return reply.redirect('/login?message=logged_out');
     });
+}
+export function registerProfileRoutes(app, ctx) {
+    const profileBase = (req) => (req.url.startsWith('/super-admin') ? '/super-admin/profile' : '/profile');
     // My Account, Profile & Photo, Security & Privacy Prefs, Password Management, MFA & Recovery
     app.get('/profile', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         const session = req.cmsSession;
+        if (session.role === 'super_admin' && !req.url.startsWith('/super-admin')) {
+            return reply.redirect('/super-admin/profile');
+        }
         const db = ctx.dbManager.get();
         const [sessions, audits, adminRes, enterprise] = await Promise.all([
             ctx.sessions.listForAdmin(session.adminId, session.idHash),
@@ -605,6 +611,7 @@ export function registerAuthRoutes(app, ctx) {
         return reply.view('dashboard/profile.njk', {
             title: `My Account · ${PRODUCT_NAME}`,
             activeNav: 'profile',
+            profileBase: profileBase(req),
             session,
             ...enterprise,
             adminProfile: adminRow,
@@ -631,7 +638,7 @@ export function registerAuthRoutes(app, ctx) {
         const jobTitle = String(body.job_title || '').trim().slice(0, 120);
         const phone = String(body.phone || '').trim().slice(0, 48);
         if (fullName.length < 2 || fullName.length > 120) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('Full name must be between 2 and 120 characters.'));
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('Full name must be between 2 and 120 characters.'));
         }
         const db = ctx.dbManager.get();
         await db.query(`UPDATE ${db.table('administrators')} SET full_name = ?, job_title = ?, phone = ?, updated_at = ? WHERE id = ?`, [fullName, jobTitle || null, phone || null, new Date().toISOString(), session.adminId]);
@@ -641,7 +648,7 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Updated account directory profile details',
         });
-        return reply.redirect('/profile?status=profile_saved');
+        return reply.redirect(`${profileBase(req)}?` + 'status=profile_saved');
     });
     app.post('/profile/avatar', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -651,11 +658,11 @@ export function registerAuthRoutes(app, ctx) {
         const queryCsrf = req.query._csrf;
         const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : queryCsrf;
         if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('Invalid security token (CSRF).'));
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('Invalid security token (CSRF).'));
         }
         const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
         if (!part) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('Select a PNG, JPEG, or WebP photo (max 2 MB).'));
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('Select a PNG, JPEG, or WebP photo (max 2 MB).'));
         }
         const buf = await part.toBuffer();
         const tenantInfo = await resolveActiveTenant(req, ctx);
@@ -675,7 +682,7 @@ export function registerAuthRoutes(app, ctx) {
             });
         }
         catch (err) {
-            return reply.redirect('/profile?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload profile avatar.'));
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload profile avatar.'));
         }
         const db = ctx.dbManager.get();
         await db.query(`UPDATE ${db.table('administrators')} SET avatar_file_id = ?, avatar_ref = ?, updated_at = ? WHERE id = ?`, [mediaItem.file_id, mediaItem.file_id, new Date().toISOString(), session.adminId]);
@@ -686,7 +693,7 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: `Updated profile avatar photo via Media Library (${mediaItem.file_id})`,
         });
-        return reply.redirect('/profile?status=avatar_saved#photo');
+        return reply.redirect(`${profileBase(req)}?` + 'status=avatar_saved#photo');
     });
     app.post('/profile/avatar/reset', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -695,7 +702,7 @@ export function registerAuthRoutes(app, ctx) {
         requireValidCsrf(req, session.csrfToken);
         const db = ctx.dbManager.get();
         await db.query(`UPDATE ${db.table('administrators')} SET avatar_file_id = NULL, avatar_ref = NULL, updated_at = ? WHERE id = ?`, [new Date().toISOString(), session.adminId]);
-        return reply.redirect('/profile?status=avatar_reset#photo');
+        return reply.redirect(`${profileBase(req)}?` + 'status=avatar_reset#photo');
     });
     app.get('/profile/avatar/:adminId', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -766,7 +773,7 @@ export function registerAuthRoutes(app, ctx) {
             summary: 'Updated account security and privacy preferences',
             metadata: prefs,
         });
-        return reply.redirect('/profile?status=security_saved#security');
+        return reply.redirect(`${profileBase(req)}?` + 'status=security_saved#security');
     });
     app.post('/profile/mfa/begin', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -786,7 +793,7 @@ export function registerAuthRoutes(app, ctx) {
             otpAuthUri,
             createdAt: Date.now(),
         }, 900);
-        return reply.redirect('/profile?status=mfa_started#mfa');
+        return reply.redirect(`${profileBase(req)}?` + 'status=mfa_started#mfa');
     });
     app.post('/profile/mfa/confirm', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -795,12 +802,12 @@ export function registerAuthRoutes(app, ctx) {
         requireValidCsrf(req, session.csrfToken);
         const pending = readEncryptedCookie(req, ctx, MFA_SETUP_COOKIE);
         if (!pending || pending.adminId !== session.adminId || Date.now() - pending.createdAt > 15 * 60 * 1000) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('MFA setup session expired. Click Start MFA Setup again.') + '#mfa');
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('MFA setup session expired. Click Start MFA Setup again.') + '#mfa');
         }
         const body = (req.body || {});
         const code = String(body.totp_code || '').trim();
         if (!verifyTotpCode(pending.secretBase32, code)) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('The 6-digit authenticator code did not match. Check device clock and try again.') + '#mfa');
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('The 6-digit authenticator code did not match. Check device clock and try again.') + '#mfa');
         }
         const secretId = await ctx.vault.store({
             name: `mfa_totp_admin_${session.adminId}`,
@@ -823,7 +830,7 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Enabled TOTP Two-Factor Authentication with 8 recovery codes',
         });
-        return reply.redirect('/profile?status=mfa_enabled#mfa');
+        return reply.redirect(`${profileBase(req)}?` + 'status=mfa_enabled#mfa');
     });
     app.post('/profile/mfa/disable', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -846,7 +853,7 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Disabled TOTP Two-Factor Authentication',
         });
-        return reply.redirect('/profile?status=mfa_disabled#mfa');
+        return reply.redirect(`${profileBase(req)}?` + 'status=mfa_disabled#mfa');
     });
     app.post('/profile/password', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -858,17 +865,17 @@ export function registerAuthRoutes(app, ctx) {
         const newPassword = String(body.new_password || '');
         const confirmPassword = String(body.confirm_password || '');
         if (newPassword !== confirmPassword) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('New passwords do not match.') + '#password');
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('New passwords do not match.') + '#password');
         }
         const strength = validatePasswordStrength(newPassword);
         if (!strength.valid) {
-            return reply.redirect('/profile?error=' + encodeURIComponent(strength.message || 'Weak password.') + '#password');
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent(strength.message || 'Weak password.') + '#password');
         }
         const db = ctx.dbManager.get();
         const res = await db.query(`SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`, [session.adminId]);
         const valid = res.rows[0] ? await verifyPassword(currentPassword, res.rows[0].password_hash) : false;
         if (!valid) {
-            return reply.redirect('/profile?error=' + encodeURIComponent('Current password is incorrect.') + '#password');
+            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('Current password is incorrect.') + '#password');
         }
         const nextHash = await hashPassword(newPassword);
         await db.query(`UPDATE ${db.table('administrators')} SET password_hash = ?, updated_at = ? WHERE id = ?`, [nextHash, new Date().toISOString(), session.adminId]);
@@ -880,7 +887,7 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Password changed and other active sessions revoked',
         });
-        return reply.redirect('/profile?status=password_changed#password');
+        return reply.redirect(`${profileBase(req)}?` + 'status=password_changed#password');
     });
     app.post('/profile/sessions/revoke-others', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -894,6 +901,6 @@ export function registerAuthRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Revoked all other active sessions',
         });
-        return reply.redirect('/profile?status=sessions_revoked');
+        return reply.redirect(`${profileBase(req)}?` + 'status=sessions_revoked');
     });
 }

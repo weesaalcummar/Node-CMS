@@ -7,7 +7,7 @@
         v{{ pkg.manifest.version }} · {{ pkg.sizeFormatted }} · {{ pkg.fileCount }} entries · Key {{ pkg.signature.keyId }} ({{ pkg.signature.keySource }})
       </div>
     </div>
-    <form method="post" action="/updates/staged/{{ pkg.stagedId }}/remove">
+    <form method="post" action="/super-admin/updates/staged/{{ pkg.stagedId }}/remove">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Remove</button>
     </form>
@@ -87,7 +87,7 @@
     </div>
 
     {% if pkg.compatibility.compatible %}
-    <form hx-post="/updates/install"
+    <form hx-post="/super-admin/updates/install"
           hx-target="#update-stage-area"
           hx-swap="innerHTML"
           style="border-top:1px solid var(--border-hairline); padding-top:16px; display:flex; flex-direction:column; gap:14px;">

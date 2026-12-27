@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
 export class JobsAndCacheService {
     getDb;
+    handlers = new Map();
     constructor(getDb) {
         this.getDb = getDb;
+    }
+    registerHandler(jobType, handler) {
+        this.handlers.set(jobType, handler);
     }
     async enqueue(params) {
         const db = this.getDb();
@@ -59,12 +63,18 @@ export class JobsAndCacheService {
                 if (job.job_type === 'video_transcode_local') {
                     throw new Error('Local video transcoding is prohibited by policy. Use Central Media Processing.');
                 }
+                const handler = this.handlers.get(job.job_type);
+                if (!handler && job.job_type !== 'health_ping' && job.job_type !== 'cache_warm' && job.job_type !== 'cache_warmup') {
+                    throw new Error(`No registered background worker handler for job_type "${job.job_type}".`);
+                }
+                const handlerOutput = handler ? await handler(job) : { ping: 'ok' };
                 const result = {
                     ok: true,
                     queue: job.queue_name,
                     jobType: job.job_type,
                     tenantId: job.tenant_id,
                     executedAt: new Date().toISOString(),
+                    ...handlerOutput,
                 };
                 await db.query(`UPDATE ${db.table('background_jobs')}
               SET status = 'completed', attempts = ?, result_json = ?, error_message = NULL, completed_at = ?
@@ -74,7 +84,8 @@ export class JobsAndCacheService {
             catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 const exhausted = attempts >= Number(job.max_attempts);
-                const retryAt = new Date(Date.now() + Math.min(300, 15 * 2 ** attempts) * 1000).toISOString();
+                const baseMs = Number(process.env.BH_JOB_RETRY_BASE_MS || '15000');
+                const retryAt = new Date(Date.now() + Math.min(300_000, baseMs * 2 ** attempts)).toISOString();
                 await db.query(`UPDATE ${db.table('background_jobs')}
               SET status = ?, attempts = ?, error_message = ?, scheduled_for = ?
             WHERE job_id = ?`, [exhausted ? 'failed' : 'queued', attempts, msg, retryAt, job.job_id]);

@@ -39,7 +39,7 @@
         </div>
       </div>
       {% else %}
-      <form method="post" action="/modules/{{ spec.moduleKey }}/lifecycle" class="bh-form-grid">
+      <form method="post" action="/super-admin/modules/{{ spec.moduleKey }}/lifecycle" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Central Provider Candidate</label>
@@ -69,7 +69,7 @@
       <ul style="margin:0 0 10px; padding-left:18px; color:var(--text-secondary); font-size:12px; line-height:1.55;">
         {% for b in blockers %}<li>{{ b }}</li>{% endfor %}
       </ul>
-      <form method="post" action="/modules/{{ spec.moduleKey }}/lifecycle" class="bh-actions-row">
+      <form method="post" action="/super-admin/modules/{{ spec.moduleKey }}/lifecycle" class="bh-actions-row">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local Implementation</span></button>
         <button type="submit" name="action" value="reinstall" class="bh-btn bh-btn-soft bh-btn-sm">Keep / Reinstall Local</button>
@@ -133,7 +133,7 @@
         {{ icon('shield-check') }}
         <div><strong>Permanent Core OIDC:</strong> OpenID Connect SSO, PKCE, and Central Accounts directory app synchronization remain permanently active in CMS core even if local password directory creation or optional SAML 2.0 are detached.</div>
       </div>
-      <form method="post" action="/modules/identity/oidc/configure" class="bh-form-grid">
+      <form method="post" action="/super-admin/modules/identity/oidc/configure" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Identity Preset</label>
@@ -193,9 +193,9 @@
       </form>
 
       <div class="bh-actions-row" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-hairline);">
-        <form method="post" action="/modules/identity/oidc/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Test OIDC Discovery &amp; JWKS</button></form>
-        <form method="post" action="/modules/identity/oidc/activate" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Activate Central OIDC</button></form>
-        <form method="post" action="/modules/identity/oidc/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Use Local Directory</button></form>
+        <form method="post" action="/super-admin/modules/identity/oidc/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Test OIDC Discovery &amp; JWKS</button></form>
+        <form method="post" action="/super-admin/modules/identity/oidc/activate" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Activate Central OIDC</button></form>
+        <form method="post" action="/super-admin/modules/identity/oidc/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Use Local Directory</button></form>
       </div>
       {% if mod.last_test_result %}<div class="bh-hint" style="margin-top:8px;"><strong>Status:</strong> {{ mod.last_test_result }}</div>{% endif %}
     </div>
@@ -218,7 +218,7 @@
         <div class="bh-kv-row"><span class="bh-kv-key">Assertion Consumer Service (ACS POST)</span><span class="bh-kv-val mono">{{ extra.samlUrls.acsUrl }}</span></div>
       </div>
 
-      <form method="post" action="/modules/identity/saml/configure" class="bh-form-grid">
+      <form method="post" action="/super-admin/modules/identity/saml/configure" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">SAML Provider Label</label>
@@ -268,8 +268,8 @@
       </form>
 
       <div class="bh-actions-row" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-hairline);">
-        <form method="post" action="/modules/identity/saml/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Verify X.509 &amp; Activate SAML</button></form>
-        <form method="post" action="/modules/identity/saml/detach" style="margin:0;">
+        <form method="post" action="/super-admin/modules/identity/saml/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Verify X.509 &amp; Activate SAML</button></form>
+        <form method="post" action="/super-admin/modules/identity/saml/detach" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <input type="hidden" name="detach" value="{{ '0' if extra.saml.config.detached else '1' }}" />
           <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Re-attach SAML 2.0' if extra.saml.config.detached else 'Detach Optional SAML 2.0' }}</button>
@@ -284,7 +284,7 @@
     <section class="bh-panel" style="margin-bottom:14px;">
       <div class="bh-panel-header"><h2 class="bh-panel-title">Provision Account Directory User</h2></div>
       <div class="bh-panel-body">
-        <form method="post" action="/modules/identity/users/create" class="bh-form-grid">
+        <form method="post" action="/super-admin/modules/identity/users/create" class="bh-form-grid">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <div class="bh-field"><label class="bh-label">Full Name</label><input name="full_name" class="bh-input" required /></div>
           <div class="bh-field"><label class="bh-label">Email Address</label><input name="email" type="email" class="bh-input mono" required /></div>
@@ -322,7 +322,7 @@
               </td>
               <td>{{ u.job_title or '—' }}</td>
               <td>
-                <form method="post" action="/modules/identity/users/{{ u.id }}/role" class="bh-actions-row" style="gap:6px; margin:0;">
+                <form method="post" action="/super-admin/modules/identity/users/{{ u.id }}/role" class="bh-actions-row" style="gap:6px; margin:0;">
                   <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                   <select name="role" class="bh-select bh-select-compact">
                     <option value="super_admin" {% if u.role == 'super_admin' %}selected{% endif %}>super_admin</option>
@@ -337,7 +337,7 @@
               <td><span class="bh-pill {% if u.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'TOTP Active' if u.mfa_enabled else 'Off' }}</span></td>
               <td><span class="bh-chip-subtle">{{ u.oidc_provider or 'Local Directory' }}</span></td>
               <td>
-                <form method="post" action="/modules/identity/users/{{ u.id }}/status" class="bh-actions-row" style="gap:6px; margin:0;">
+                <form method="post" action="/super-admin/modules/identity/users/{{ u.id }}/status" class="bh-actions-row" style="gap:6px; margin:0;">
                   <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                   <input type="hidden" name="status" value="{{ 'suspended' if u.status == 'active' else 'active' }}" />
                   <span class="bh-pill {% if u.status == 'active' %}bh-pill-ok{% else %}bh-pill-err{% endif %}">{{ u.status }}</span>
@@ -359,7 +359,7 @@
   <section class="bh-panel" x-show="idTab === 'sessions'" x-cloak>
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Active Platform Sessions ({{ extra.activeSessions.length }})</h2>
-      <form method="post" action="/modules/identity/sessions/revoke-all" style="margin:0;">
+      <form method="post" action="/super-admin/modules/identity/sessions/revoke-all" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Revoke All Other Sessions</button>
       </form>
@@ -384,7 +384,7 @@
         {% for b in blockers %}<li>{{ b }}</li>{% endfor %}
         <li>OpenID Connect (OIDC) provider support remains permanently built into CMS core regardless of local directory removal.</li>
       </ul>
-      <form method="post" action="/modules/identity/lifecycle" class="bh-actions-row">
+      <form method="post" action="/super-admin/modules/identity/lifecycle" class="bh-actions-row">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local Directory</span></button>
         <button type="submit" name="action" value="reinstall" class="bh-btn bh-btn-soft bh-btn-sm">Keep Local Directory Recovery</button>
@@ -399,7 +399,7 @@
     <h2 class="bh-panel-title">Local Tenant Records (Stable IDs)</h2>
     <div class="bh-actions-row">
       {% if extra.operatingMode == 'multi_tenant' %}
-      <form method="post" action="/modules/tenants/sync" style="margin:0;">
+      <form method="post" action="/super-admin/modules/tenants/sync" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('refresh') }}<span>Run Idempotent Sync</span></button>
       </form>
@@ -438,7 +438,7 @@
       </div>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/modules/storage/provider/configure" class="bh-form-grid">
+      <form method="post" action="/super-admin/modules/storage/provider/configure" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Cloud Provider</label>
@@ -488,9 +488,9 @@
         </div>
       </form>
       <div class="bh-actions-row" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-hairline);">
-        <form method="post" action="/modules/storage/provider/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Test Bucket (List/Put/Get/Delete)</button></form>
-        <form method="post" action="/modules/storage/provider/activate" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Activate Cloud Storage</button></form>
-        <form method="post" action="/modules/storage/provider/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Use Local Disk</button></form>
+        <form method="post" action="/super-admin/modules/storage/provider/test" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Test Bucket (List/Put/Get/Delete)</button></form>
+        <form method="post" action="/super-admin/modules/storage/provider/activate" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Activate Cloud Storage</button></form>
+        <form method="post" action="/super-admin/modules/storage/provider/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Use Local Disk</button></form>
       </div>
       {% if mod.last_test_result %}<div class="bh-hint" style="margin-top:8px;"><strong>Last check:</strong> {{ mod.last_test_result }}</div>{% endif %}
     </div>
@@ -500,7 +500,7 @@
     <section class="bh-panel">
       <div class="bh-panel-header"><h2 class="bh-panel-title">Upload to {{ activeTenant.name }}</h2></div>
       <div class="bh-panel-body">
-        <form method="post" action="/modules/storage/upload?_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        <form method="post" action="/super-admin/modules/storage/upload?_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='*', prompt='Drop document, image, video, or archive — or click to browse', hint='Routes automatically to verified Cloud Bucket or Local Tenant Partition (max 25 MB).', submitLabel='Upload Object', compact=true) }}
         </form>
       </div>
@@ -512,10 +512,33 @@
         <span class="bh-chip-subtle">{{ extra.localFileCount }} local object(s)</span>
       </div>
       <div class="bh-panel-body">
-        <p class="bh-hint" style="margin:0 0 10px;">Copies local tenant files to the verified R2/S3 bucket and checks SHA-256 sizes while <strong>preserving local originals</strong>.</p>
-        <div class="bh-actions-row">
-          <form method="post" action="/modules/storage/migrate-local" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Copy Local Files to Cloud</button></form>
-          <form method="post" action="/modules/storage/lifecycle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local</span></button></form>
+        <p class="bh-hint" style="margin:0 0 10px;">Copies local tenant files to the verified R2/S3 bucket with SHA-256 verification and checkpointed pause/resume/rollback while <strong>preserving local originals</strong>.</p>
+        {% if extra.migrationCheckpoint %}
+        <div class="bh-summary-bar" style="margin-bottom:10px;">
+          <span class="bh-summary-item">Status: <strong>{{ extra.migrationCheckpoint.status }}</strong></span>
+          <span class="bh-meta-sep">·</span>
+          <span class="bh-summary-item">Progress: <strong>{{ extra.migrationCheckpoint.completed }} / {{ extra.migrationCheckpoint.total }}</strong></span>
+          {% if extra.migrationCheckpoint.failed > 0 %}
+          <span class="bh-meta-sep">·</span>
+          <span class="bh-summary-item">Failed: <strong>{{ extra.migrationCheckpoint.failed }}</strong></span>
+          {% endif %}
+        </div>
+        {% endif %}
+        <div class="bh-actions-row" style="flex-wrap:wrap; gap:8px;">
+          <form method="post" action="/super-admin/modules/storage/migrate-local" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Start / Retry Cloud Migration</button></form>
+          {% if extra.migrationCheckpoint and extra.migrationCheckpoint.status == 'running' %}
+          <form method="post" action="/super-admin/modules/storage/migration/pause" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Pause</button></form>
+          {% elif extra.migrationCheckpoint and extra.migrationCheckpoint.status == 'paused' %}
+          <form method="post" action="/super-admin/modules/storage/migration/resume" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Resume</button></form>
+          {% endif %}
+          {% if extra.migrationCheckpoint and (extra.migrationCheckpoint.status == 'running' or extra.migrationCheckpoint.status == 'paused') %}
+          <form method="post" action="/super-admin/modules/storage/migration/cancel" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Cancel</button></form>
+          {% endif %}
+          {% if extra.migrationCheckpoint and extra.migrationCheckpoint.migratedFiles and extra.migrationCheckpoint.migratedFiles.length > 0 %}
+          <form method="post" action="/super-admin/modules/storage/migration/rollback" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Roll Back Migration</button></form>
+          {% endif %}
+          <form method="post" action="/super-admin/modules/storage/reconcile" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reconcile Storage</button></form>
+          <form method="post" action="/super-admin/modules/storage/lifecycle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local</span></button></form>
         </div>
       </div>
     </section>
@@ -554,13 +577,13 @@
   <section class="bh-panel">
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Search Indexed Records ({{ activeTenant.name }})</h2>
-      <form method="post" action="/modules/search/rebuild" style="margin:0;">
+      <form method="post" action="/super-admin/modules/search/rebuild" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('refresh') }}<span>Rebuild Index</span></button>
       </form>
     </div>
     <div class="bh-panel-body">
-      <form method="get" action="/modules/search" class="bh-actions-row" style="margin-bottom:12px;">
+      <form method="get" action="/super-admin/modules/search" class="bh-actions-row" style="margin-bottom:12px;">
         <input type="search" name="q" class="bh-input" style="flex:1;" value="{{ extra.searchQuery }}" placeholder="Query tenant-scoped search index..." />
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('search') }}<span>Search</span></button>
       </form>
@@ -573,7 +596,7 @@
               <strong>{{ e.title }}</strong>
               <span class="bh-chip-subtle" style="margin-left:6px;">{{ e.resource_type }} · {{ e.visibility }}</span>
             </div>
-            <form method="post" action="/modules/search/{{ e.entry_id }}/delete" style="margin:0;">
+            <form method="post" action="/super-admin/modules/search/{{ e.entry_id }}/delete" style="margin:0;">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
               <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button>
             </form>
@@ -588,7 +611,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Index New Record</h2></div>
     <div class="bh-panel-body">
-      <form method="post" action="/modules/search/index" class="bh-form-grid">
+      <form method="post" action="/super-admin/modules/search/index" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field bh-field-full"><label class="bh-label">Title</label><input name="title" class="bh-input" required /></div>
         <div class="bh-field"><label class="bh-label">Resource Type</label><input name="resource_type" class="bh-input" value="document" /></div>
@@ -614,7 +637,7 @@
     </div>
   </div>
   <div class="bh-panel-body">
-    <form method="post" action="/modules/media/policy" class="bh-form-stack" style="gap:12px;">
+    <form method="post" action="/super-admin/modules/media/policy" class="bh-form-stack" style="gap:12px;">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <div class="bh-form-grid">
         <div class="bh-field">
@@ -654,7 +677,7 @@
 <section class="bh-panel" style="margin-bottom:14px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Register Media Asset Policy</h2></div>
   <div class="bh-panel-body">
-    <form method="post" action="/modules/media/register" class="bh-actions-row">
+    <form method="post" action="/super-admin/modules/media/register" class="bh-actions-row">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <select name="media_type" class="bh-select" style="width:180px;"><option value="image">Image (WebP ready)</option><option value="video">Video (Original only)</option></select>
       <input name="original_ref" class="bh-input" style="max-width:320px;" placeholder="Asset reference or filename" required />
@@ -679,9 +702,9 @@
       <td class="num">
         <div class="bh-actions-row" style="justify-content:flex-end; gap:6px;">
           {% if a.media_type == 'image' %}
-          <form method="post" action="/modules/media/{{ a.media_id }}/webp" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Prepare WebP</button></form>
+          <form method="post" action="/super-admin/modules/media/{{ a.media_id }}/webp" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Prepare WebP</button></form>
           {% endif %}
-          <form method="post" action="/modules/media/{{ a.media_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
+          <form method="post" action="/super-admin/modules/media/{{ a.media_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
         </div>
       </td>
     </tr>
@@ -695,7 +718,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Feature Entitlements ({{ activeTenant.name }})</h2></div>
     <div class="bh-panel-body" style="padding-bottom:8px;">
-      <form method="post" action="/modules/quota/entitlement/create" class="bh-actions-row" style="margin-bottom:10px;">
+      <form method="post" action="/super-admin/modules/quota/entitlement/create" class="bh-actions-row" style="margin-bottom:10px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input name="feature_key" class="bh-input mono" style="flex:1;" placeholder="Add custom feature key (e.g., advanced_exports)" required />
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Add</span></button>
@@ -707,7 +730,7 @@
         <td class="mono">{{ e.feature_key }}</td>
         <td><span class="bh-pill {% if e.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'Entitled' if e.enabled else 'Disabled' }}</span></td>
         <td class="num">
-          <form method="post" action="/modules/quota/entitlement" style="margin:0;">
+          <form method="post" action="/super-admin/modules/quota/entitlement" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="feature_key" value="{{ e.feature_key }}" />
             <input type="hidden" name="enabled" value="{{ '0' if e.enabled else '1' }}" />
@@ -724,7 +747,7 @@
       <div class="bh-kv-list" style="margin-bottom:12px;">
         {% for q in extra.quotas %}
         <div class="bh-kv-row bh-kv-row-block">
-          <form method="post" action="/modules/quota/policy" class="bh-actions-row" style="gap:6px; margin:0; flex-wrap:wrap;">
+          <form method="post" action="/super-admin/modules/quota/policy" class="bh-actions-row" style="gap:6px; margin:0; flex-wrap:wrap;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="resource_key" value="{{ q.resource_key }}" />
             <span class="mono" style="min-width:118px; font-weight:600; flex:1 1 130px;">{{ q.resource_key }} ({{ extra.usageTotals[q.resource_key] or 0 }})</span>
@@ -745,7 +768,7 @@
         </div>
         {% endfor %}
       </div>
-      <form method="post" action="/modules/quota/meter" class="bh-actions-row">
+      <form method="post" action="/super-admin/modules/quota/meter" class="bh-actions-row">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <select name="resource_key" class="bh-select" style="width:160px;"><option value="api_requests">api_requests</option><option value="storage_bytes">storage_bytes</option><option value="search_queries">search_queries</option></select>
         <input type="number" name="amount" class="bh-input" style="width:90px;" value="1" min="1" />
@@ -764,7 +787,7 @@
 <section class="bh-panel" style="margin-bottom:14px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Emit Standard Analytics Event</h2></div>
   <div class="bh-panel-body">
-    <form method="post" action="/modules/analytics/event" class="bh-actions-row">
+    <form method="post" action="/super-admin/modules/analytics/event" class="bh-actions-row">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <select name="event_name" class="bh-select" style="width:220px;">
         <option value="product_viewed">product_viewed</option>
@@ -781,7 +804,7 @@
   <div class="bh-panel-header">
     <h2 class="bh-panel-title">Recent Analytics Events ({{ activeTenant.name }})</h2>
     <div class="bh-actions-row">
-      <form method="get" action="/modules/analytics" class="bh-actions-row" style="margin:0; gap:6px;">
+      <form method="get" action="/super-admin/modules/analytics" class="bh-actions-row" style="margin:0; gap:6px;">
         <select name="event" class="bh-select bh-select-compact" onchange="this.form.submit()">
           <option value="">All events</option>
           {% for s in extra.eventSummary %}
@@ -887,7 +910,7 @@
 
   {# TAB: Email Providers (Local SMTP or Amazon SES v2) #}
   <div x-show="commTab === 'providers'" x-cloak>
-    <form method="post" action="/modules/communication/email/configure">
+    <form method="post" action="/super-admin/modules/communication/email/configure">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="target" value="local" />
       <input type="hidden" name="tab" value="providers" />
@@ -999,9 +1022,9 @@
         <div class="bh-panel-footer-bar">
           <div class="bh-comm-test-group">
             <input name="test_recipient" type="email" class="bh-input bh-comm-test-input" placeholder="Optional test email (verifies ses:SendEmail)" />
-            <button type="submit" formaction="/modules/communication/email/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test Connection</span></button>
+            <button type="submit" formaction="/super-admin/modules/communication/email/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test Connection</span></button>
             {% if extra.emailState.activeProvider != 'local' %}
-            <button type="submit" formaction="/modules/communication/email/activate" name="mode" value="local" class="bh-btn bh-btn-soft bh-btn-sm">Set Local Active</button>
+            <button type="submit" formaction="/super-admin/modules/communication/email/activate" name="mode" value="local" class="bh-btn bh-btn-soft bh-btn-sm">Set Local Active</button>
             {% endif %}
           </div>
           <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Save Mailer Settings</span></button>
@@ -1015,7 +1038,7 @@
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">{{ icon('user') }}<span>Sender Identity &amp; Return-Path</span></h2>
     </div>
-    <form method="post" action="/modules/communication/email/configure">
+    <form method="post" action="/super-admin/modules/communication/email/configure">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="target" value="identity" />
       <input type="hidden" name="tab" value="identity" />
@@ -1041,7 +1064,7 @@
       <h2 class="bh-panel-title">{{ icon('zap' if subKey == 'sms' else ('globe' if subKey == 'whatsapp' else 'activity')) }}<span>{{ subCh.name if subCh else subKey | upper }} Gateway Configuration</span></h2>
       <span class="bh-state {% if subCh and subCh.status == 'verified' %}bh-state-ok{% elif subCh and subCh.status == 'testing' %}bh-state-warn{% else %}bh-state-muted{% endif %}">{{ subCh.status if subCh else 'local_active' }}</span>
     </div>
-    <form method="post" action="/modules/communication/subchannel/{{ subKey }}/configure">
+    <form method="post" action="/super-admin/modules/communication/subchannel/{{ subKey }}/configure">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="tab" value="{{ subKey }}" />
       <div class="bh-panel-body">
@@ -1063,7 +1086,7 @@
         {% endif %}
       </div>
       <div class="bh-panel-footer-bar">
-        <button type="submit" formaction="/modules/communication/subchannel/{{ subKey }}/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test &amp; Verify Gateway</span></button>
+        <button type="submit" formaction="/super-admin/modules/communication/subchannel/{{ subKey }}/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test &amp; Verify Gateway</span></button>
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Save {{ subKey | upper }} Settings</span></button>
       </div>
     </form>
@@ -1074,12 +1097,12 @@
   <section class="bh-panel" x-show="commTab === 'central'" x-cloak>
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">{{ icon('server') }}<span>Central Communication Provider &amp; 4/4 Removal Gate</span></h2>
-      <form method="post" action="/modules/communication/lifecycle" style="margin:0;">
+      <form method="post" action="/super-admin/modules/communication/lifecycle" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local Master ({{ extra.centralChannelCount }}/4 Verified)</span></button>
       </form>
     </div>
-    <form method="post" action="/modules/communication/email/configure">
+    <form method="post" action="/super-admin/modules/communication/email/configure">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="target" value="central" />
       <input type="hidden" name="tab" value="central" />
@@ -1146,8 +1169,8 @@
       </div>
       <div class="bh-panel-footer-bar">
         <div class="bh-actions-row">
-          <button type="submit" formaction="/modules/communication/email/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test Central Email</span></button>
-          <button type="submit" formaction="/modules/communication/email/activate" name="mode" value="central" class="bh-btn bh-btn-soft bh-btn-sm">Activate Central Email</button>
+          <button type="submit" formaction="/super-admin/modules/communication/email/test" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('zap') }}<span>Test Central Email</span></button>
+          <button type="submit" formaction="/super-admin/modules/communication/email/activate" name="mode" value="central" class="bh-btn bh-btn-soft bh-btn-sm">Activate Central Email</button>
         </div>
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Save Central Email</span></button>
       </div>
@@ -1160,7 +1183,7 @@
       <h2 class="bh-panel-title">{{ icon('file-text') }}<span>Outbox Dispatcher &amp; Delivery Logs ({{ activeTenant.name }})</span></h2>
       <span class="bh-panel-meta tabular">{{ extra.messages.length }} recorded</span>
     </div>
-    <form method="post" action="/modules/communication/send">
+    <form method="post" action="/super-admin/modules/communication/send">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="tab" value="outbox" />
       <div class="bh-panel-body">
@@ -1210,7 +1233,7 @@
       </div>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/modules/ip-security/rules" class="bh-form-grid" style="margin-bottom:14px;">
+      <form method="post" action="/super-admin/modules/ip-security/rules" class="bh-form-grid" style="margin-bottom:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="rule_type" :value="ruleType" />
         <div class="bh-field" x-show="ruleType === 'static_ip'">
@@ -1247,8 +1270,8 @@
           <td><span class="bh-state {% if r.enabled %}bh-state-ok{% else %}bh-state-muted{% endif %}">{{ 'Enabled' if r.enabled else 'Disabled' }}</span></td>
           <td class="num">
             <div class="bh-actions-row" style="justify-content:flex-end; gap:6px;">
-              <form method="post" action="/modules/ip-security/rules/{{ r.policy_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if r.enabled else 'Enable' }}</button></form>
-              <form method="post" action="/modules/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
+              <form method="post" action="/super-admin/modules/ip-security/rules/{{ r.policy_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if r.enabled else 'Enable' }}</button></form>
+              <form method="post" action="/super-admin/modules/ip-security/rules/{{ r.policy_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
             </div>
           </td>
         </tr>
@@ -1262,7 +1285,7 @@
     <div class="bh-panel-header"><h2 class="bh-panel-title">Live Policy Evaluator</h2></div>
     <div class="bh-panel-body">
       <p class="bh-hint" style="margin-bottom:10px;">Your detected client IP (via trusted proxy config): <strong class="mono">{{ extra.clientIp }}</strong></p>
-      <form method="post" action="/modules/ip-security/test" class="bh-actions-row">
+      <form method="post" action="/super-admin/modules/ip-security/test" class="bh-actions-row">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input name="test_ip" class="bh-input mono" value="{{ extra.clientIp }}" placeholder="Test IPv4 or IPv6" required />
         <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Evaluate</button>
@@ -1283,7 +1306,7 @@
     <span class="bh-hint">Vault-encrypted pre-shared keys · IPsec IKEv2 / WireGuard / OpenVPN</span>
   </div>
   <div class="bh-panel-body">
-    <form method="post" action="/modules/ip-security/vpn" class="bh-form-grid" style="margin-bottom:14px;">
+    <form method="post" action="/super-admin/modules/ip-security/vpn" class="bh-form-grid" style="margin-bottom:14px;">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <div class="bh-field">
         <label class="bh-label">Tunnel Name</label>
@@ -1359,9 +1382,9 @@
         </td>
         <td class="num">
           <div class="bh-actions-row" style="justify-content:flex-end;">
-            <form method="post" action="/modules/ip-security/vpn/{{ v.vpn_id }}/verify" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Verify</button></form>
-            <form method="post" action="/modules/ip-security/vpn/{{ v.vpn_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if v.status == 'active' else 'Enable' }}</button></form>
-            <form method="post" action="/modules/ip-security/vpn/{{ v.vpn_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
+            <form method="post" action="/super-admin/modules/ip-security/vpn/{{ v.vpn_id }}/verify" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Verify</button></form>
+            <form method="post" action="/super-admin/modules/ip-security/vpn/{{ v.vpn_id }}/toggle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Disable' if v.status == 'active' else 'Enable' }}</button></form>
+            <form method="post" action="/super-admin/modules/ip-security/vpn/{{ v.vpn_id }}/delete" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button></form>
           </div>
         </td>
       </tr>

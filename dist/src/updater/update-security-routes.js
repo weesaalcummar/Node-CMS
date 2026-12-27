@@ -32,7 +32,7 @@ function sendErrorResponse(req, reply, statusCode, message) {
     if (respondsWithJson(req)) {
         return reply.code(statusCode).send({ ok: false, error: message });
     }
-    return reply.redirect('/settings/update-security?error=' + encodeURIComponent(message));
+    return reply.redirect('/super-admin/settings/update-security?error=' + encodeURIComponent(message));
 }
 async function verifySuperAdminReauthAndMfa(req, ctx, password, mfaCode) {
     const session = req.cmsSession;
@@ -234,7 +234,7 @@ export function registerUpdateSecurityRoutes(app, ctx) {
             if (respondsWithJson(req)) {
                 return reply.send({ ok: true, key: record });
             }
-            return reply.redirect('/settings/update-security?status=key_added');
+            return reply.redirect('/super-admin/settings/update-security?status=key_added');
         }
         catch (err) {
             const status = err instanceof ConflictError ? 409 : err instanceof ValidationError ? 400 : 400;
@@ -294,7 +294,7 @@ export function registerUpdateSecurityRoutes(app, ctx) {
             if (respondsWithJson(req)) {
                 return reply.send({ ok: true, ...result });
             }
-            return reply.redirect('/settings/update-security?status=key_rotated');
+            return reply.redirect('/super-admin/settings/update-security?status=key_rotated');
         }
         catch (err) {
             const status = err instanceof ConflictError ? 409 : 400;
@@ -336,7 +336,7 @@ export function registerUpdateSecurityRoutes(app, ctx) {
             if (respondsWithJson(req)) {
                 return reply.send({ ok: true, key: revoked });
             }
-            return reply.redirect('/settings/update-security?status=key_revoked');
+            return reply.redirect('/super-admin/settings/update-security?status=key_revoked');
         }
         catch (err) {
             const status = err instanceof ConflictError ? 409 : 400;
@@ -381,7 +381,7 @@ export function registerUpdateSecurityRoutes(app, ctx) {
             if (respondsWithJson(req)) {
                 return reply.send({ ok: true, key: revoked });
             }
-            return reply.redirect('/settings/update-security?status=key_recovered');
+            return reply.redirect('/super-admin/settings/update-security?status=key_recovered');
         }
         catch (err) {
             return sendErrorResponse(req, reply, 400, err instanceof Error ? err.message : 'Recovery revocation failed.');

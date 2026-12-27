@@ -91,7 +91,7 @@
         <td><span class="bh-pill {% if p.status == 'active' %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ p.status }}</span></td>
         <td><span class="bh-chip-subtle">{{ 'Graceful Restart' if p.requires_restart else 'Hot-Safe' }}</span></td>
         <td class="num">
-          <form method="post" action="/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
+          <form method="post" action="/super-admin/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="status" value="{{ 'inactive' if p.status == 'active' else 'active' }}" />
             <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Deactivate' if p.status == 'active' else 'Activate' }}</button>
@@ -120,7 +120,7 @@
           <div class="bh-actions-row">
             {% for s in item.servicesUsed %}<span class="bh-chip-subtle">{{ s }}</span>{% endfor %}
           </div>
-          <form method="post" action="/plugins/catalog/install" style="margin:0;">
+          <form method="post" action="/super-admin/plugins/catalog/install" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="plugin_id" value="{{ item.pluginId }}" />
             <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Validate &amp; Install</button>
@@ -141,7 +141,7 @@
       </div>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/plugins/validate-install" class="bh-form-grid">
+      <form method="post" action="/super-admin/plugins/validate-install" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field bh-field-full">
           <label class="bh-label" for="manifest_json">Plugin Manifest JSON (optional — overrides individual fields below)</label>

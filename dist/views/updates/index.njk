@@ -4,7 +4,7 @@
 {% block content %}
 <div x-data="updateCenter()">
 
-  <!-- Horizontal Tab Bar with Orange Active Underline (PDF Section 24) -->
+  <!-- Horizontal Tab Bar with Orange Active Underline -->
   <div class="bh-tabs-bar" role="tablist" aria-label="Update Center Sections">
     <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'install' }" @click="activeTab = 'install'">
       {{ icon('upload') }}
@@ -12,14 +12,14 @@
     </button>
     <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
       {{ icon('clock') }}
-      <span>Backup, History &amp; Rollback</span>
-      <span class="bh-tab-count">{{ history.length + backups.length + releaseRegistry.length }}</span>
+      <span>Update History &amp; Rollback</span>
+      <span class="bh-tab-count">{{ history.length + backups.length }}</span>
     </button>
     <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
       {{ icon('database') }}
-      <span>Maintenance Controls</span>
+      <span>Diagnostics &amp; Logs</span>
     </button>
-    <a href="/migrations" class="bh-tab-btn" style="margin-left:auto; text-decoration:none;">
+    <a href="/super-admin/migrations" class="bh-tab-btn" style="margin-left:auto; text-decoration:none;">
       {{ icon('archive') }}
       <span>Migration Center →</span>
     </a>
@@ -42,7 +42,7 @@
   {% if isLocked %}
   <div class="bh-alert bh-alert-warn" role="status">
     {{ icon('warn') }}
-    <span>An update or rollback operation currently holds the exclusive lock. Progress updates automatically below.</span>
+    <span>An update or rollback operation is currently in progress. Progress updates automatically below.</span>
   </div>
   {% endif %}
 
@@ -57,7 +57,7 @@
         </div>
       </div>
       <div class="bh-actions-row">
-        <a href="/settings/update-security" class="bh-btn bh-btn-primary">
+        <a href="/super-admin/settings/update-security" class="bh-btn bh-btn-primary">
           {{ icon('key') }}
           <span>Configure Update Keys</span>
         </a>
@@ -70,256 +70,317 @@
   </section>
   {% endif %}
 
-  <!-- Current Platform Status Card (Always Visible) -->
+  <!-- Simplified Platform Status Card -->
   <section class="bh-panel" style="margin-bottom:20px;">
     <div class="bh-panel-header">
       <div class="bh-panel-title-wrap">
         <span class="bh-panel-icon bh-text-orange">{{ icon('shield-check') }}</span>
-        <h2 class="bh-panel-title">Current Platform Status</h2>
+        <h2 class="bh-panel-title">BasketHunt CMS Updates</h2>
       </div>
       <div class="bh-actions-row">
-        {% if activation.status == 'queued' %}
+        {% if activation and activation.status == 'queued' %}
         <span class="bh-pill bh-pill-blue">Update scheduled</span>
-        {% elif incomingBuilds.length %}
-        <span class="bh-pill bh-pill-blue">Update available</span>
-        {% elif gitState.lastCheckStatus == 'up_to_date' %}
-        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Platform up to date</span>
+        {% elif effectiveCheckStatus == 'error' %}
+        <span class="bh-pill bh-pill-err">Unable to check for updates</span>
+        {% elif incomingBuilds.length > 0 %}
+        <span class="bh-pill bh-pill-blue">{{ incomingBuilds.length }} {{ 'update' if incomingBuilds.length == 1 else 'updates' }} available</span>
+        {% elif effectiveCheckStatus == 'up_to_date' %}
+        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Up to date</span>
         {% else %}
-        <span class="bh-chip-subtle">Check for updates</span>
+        <span class="bh-chip-subtle">Ready</span>
         {% endif %}
-        <a href="/settings/update-security" class="bh-btn bh-btn-secondary bh-btn-sm">
-          {{ icon('key') }}
-          <span>Configure Update Keys</span>
-        </a>
-        <form method="post" action="/updates/backups/create">
+        <form method="post" action="/super-admin/updates/git/check" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
+            {{ icon('refresh') }}
+            <span>Check for Updates</span>
+          </button>
+        </form>
+        <form method="post" action="/super-admin/updates/backups/create" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
             {{ icon('archive') }}
             <span>Create Backup</span>
           </button>
         </form>
+        <a href="/super-admin/settings/update-security" class="bh-btn bh-btn-secondary bh-btn-sm">
+          {{ icon('key') }}
+          <span>Configure Update Keys</span>
+        </a>
       </div>
     </div>
     <div class="bh-panel-body">
-      <div class="bh-status-row">
-        <div class="bh-status-badge-lg">{{ icon('shield-check') }}</div>
-        <div class="bh-status-meta">
-          <div class="bh-status-heading">
-            <strong>BasketHunt CMS Core v{{ cmsVersion }}</strong>
-            <span class="bh-chip-subtle">Channel: <strong>STABLE</strong></span>
-            {% if activePointer and activePointer.previousVersion %}
-            <span class="bh-chip-subtle">Previous: <strong class="mono">v{{ activePointer.previousVersion }}</strong></span>
-            {% endif %}
-          </div>
-          <p class="bh-page-subtitle" style="margin-top:3px;">
-            {% if trustedKeys.length > 0 %}
-            Update signature verification is active (<span class="mono">{{ trustedKeys[0].keyId }}</span> · {{ trustedKeys[0].source }}).
-            {% else %}
-            Update security configuration is required before signed update packages can be installed.
-            {% endif %}
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- GitHub updates -->
-  <section class="bh-panel" style="margin-bottom:20px;">
-    <div class="bh-panel-header">
-      <div class="bh-panel-title-wrap">
-        <span class="bh-panel-icon bh-text-orange">{{ icon('refresh') }}</span>
-        <h2 class="bh-panel-title">GitHub updates</h2>
-      </div>
-      <div class="bh-actions-row">
-        <form method="post" action="/updates/git/check">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
-            {{ icon('refresh') }}
-            <span>Check for Updates</span>
-          </button>
-        </form>
-
-      </div>
-    </div>
-    <div class="bh-panel-body">
-      <div class="bh-form-grid" style="margin-bottom:16px;">
+      <div class="bh-form-grid" style="margin-bottom:14px;">
         <div>
-          <div class="bh-hint">Installed Version &amp; Release</div>
-          <div class="mono" style="font-weight:600;">v{{ gitBuild.version }} ({{ activePointer.activeVersion if activePointer else 'root' }})</div>
+          <div class="bh-hint">Installed Version</div>
+          <div class="mono" style="font-weight:700;">v{{ installedVersion or cmsVersion }}</div>
+          {% if trustedKeys.length > 0 %}
+          <div class="bh-hint" style="margin-top:2px;">Update signature verification is active.</div>
+          {% endif %}
         </div>
         <div>
-          <div class="bh-hint">Current Commit</div>
-          <div class="mono">{{ gitBuild.commitSha | shortid(12) if gitBuild.commitSha else '—' }}</div>
+          <div class="bh-hint">Latest Available Version</div>
+          <div class="mono" style="font-weight:700;">{% if latestAvailableVersion %}v{{ latestAvailableVersion }}{% else %}v{{ installedVersion or cmsVersion }}{% endif %}</div>
         </div>
         <div>
-          <div class="bh-hint">Last Update Check</div>
-          <div class="mono">{{ gitState.lastCheckAt | datefmt(timezone) if gitState.lastCheckAt else 'Never' }} ({{ gitState.lastCheckStatus }})</div>
+          <div class="bh-hint">Update Status</div>
+          <div style="font-weight:600;">{{ updateStatusText }}</div>
         </div>
         <div>
-          <div class="bh-hint">Download &amp; Validation</div>
-          <div>{{ gitState.downloadStage or 'idle' }} ({{ gitState.downloadProgress }}%)</div>
+          <div class="bh-hint">Last Checked</div>
+          <div class="mono">{{ gitState.lastCheckAt | datefmt(timezone) if gitState.lastCheckAt else 'Never' }}</div>
         </div>
         <div>
-          <div class="bh-hint">Database Migration Requirements</div>
+          <div class="bh-hint">Update Channel</div>
+          <div><span class="bh-chip-subtle"><strong>STABLE</strong></span></div>
+        </div>
+        <div>
+          <div class="bh-hint">Pending Updates</div>
+          <div style="font-weight:600;">{{ incomingBuilds.length }}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Backup Availability</div>
+          <div>{{ backups.length }} snapshot(s){% if activePointer and activePointer.previousVersion %} · Rollback ready{% endif %}</div>
+        </div>
+        <div>
+          <div class="bh-hint">Database Status</div>
           <div>
             {% if pendingMigrations.pendingCount == 0 %}
-              <span class="bh-pill bh-pill-ok">Up to date (0 pending)</span>
+              <span class="bh-pill bh-pill-ok">Up to date</span>
             {% elif pendingMigrations.riskyCount > 0 %}
-              <span class="bh-pill bh-pill-warn">{{ pendingMigrations.pendingCount }} pending ({{ pendingMigrations.riskyCount }} require approval)</span>
+              <span class="bh-pill bh-pill-warn">{{ pendingMigrations.pendingCount }} pending (approval required)</span>
             {% else %}
-              <span class="bh-pill bh-pill-blue">{{ pendingMigrations.pendingCount }} additive migration(s)</span>
+              <span class="bh-pill bh-pill-blue">{{ pendingMigrations.pendingCount }} update(s) required</span>
             {% endif %}
           </div>
         </div>
-        <div>
-          <div class="bh-hint">Backup &amp; Rollback Availability</div>
-          <div>{{ backups.length }} snapshot(s) · {% if activePointer and activePointer.previousVersion %}Rollback ready ({{ activePointer.previousVersion }}){% else %}No previous release{% endif %}</div>
-        </div>
       </div>
 
-      <h3 class="bh-panel-title">Available updates ({{ incomingBuilds.length }})</h3>
-      {% if gitState.downloadStage or gitState.downloadProgress > 0 %}
-      <div class="bh-summary-bar" style="margin-bottom:10px;">
-        <span class="bh-summary-item">Stage: <strong>{{ (gitState.downloadStage or 'idle') | replace('_', ' ') }}</strong> ({{ gitState.downloadProgress }}%)</span>
-        {% if gitState.lastSuccessfulStage %}
-        <span class="bh-meta-sep" aria-hidden="true">·</span>
-        <span class="bh-summary-item">Last completed: <strong>{{ gitState.lastSuccessfulStage | replace('_', ' ') }}</strong></span>
-        {% endif %}
-      </div>
-      {% endif %}
       {% if gitState.downloadError %}
       <div class="bh-alert bh-alert-error" role="alert" style="display:block; margin-bottom:12px;">
-        <div style="font-weight:700; margin-bottom:4px;">Update preparation failed</div>
-        <div style="margin-bottom:6px;">{{ gitState.downloadError }}</div>
-        <div class="mono" style="font-size:12px; margin-bottom:8px;">
-          Error code: <strong>{{ gitState.downloadErrorCode or 'UPDATE_STAGING_FAILED' }}</strong>
-          {% if gitState.failedStage %} · Failed stage: {{ gitState.failedStage | replace('_', ' ') }}{% endif %}
-        </div>
+        <div style="font-weight:700; margin-bottom:4px;">Update preparation could not be completed</div>
+        <div style="margin-bottom:8px;">{{ gitState.downloadError }} Your current BasketHunt CMS v{{ cmsVersion }} installation remains active.</div>
         {% if session.role == 'super_admin' %}
         <div class="bh-actions-row" style="flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-          <form method="post" action="/updates/git/download" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Retry</button></form>
-          <form method="post" action="/updates/git/check" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Check for a newer release</button></form>
-          <form method="post" action="/updates/git/clear-failed" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Clear failed staging files</button></form>
-          <a href="/updates/git/diagnostics" class="bh-btn bh-btn-soft bh-btn-sm">Download sanitized diagnostic logs</a>
+          <form method="post" action="/super-admin/updates/git/download" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Retry Failed Update</button></form>
+          <form method="post" action="/super-admin/updates/git/check" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Check for Updates</button></form>
+          <form method="post" action="/super-admin/updates/git/clear-failed" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Clear Failed Update</button></form>
+          <a href="/super-admin/updates/git/diagnostics" class="bh-btn bh-btn-soft bh-btn-sm">Download Diagnostic Logs</a>
         </div>
-        {% endif %}
-        {% if gitState.downloadErrorDetail %}
-        <details>
-          <summary style="cursor:pointer; font-weight:600; font-size:12.5px;">View technical details</summary>
-          <pre class="mono" style="margin-top:8px; padding:10px; max-height:220px; overflow:auto; background:rgba(15,23,42,0.08); border-radius:6px; font-size:11.5px; white-space:pre-wrap;">{{ gitState.downloadErrorDetail }}</pre>
-        </details>
         {% endif %}
       </div>
       {% endif %}
-      {% if incomingBuilds.length %}
-      <p class="bh-hint">The latest build includes the earlier changes listed below. Only one installation is needed.</p>
-      <div class="bh-table-wrap"><table class="bh-table">
-        <thead><tr><th>CMS version</th><th>Build</th><th>Published</th><th>Details</th><th>Status</th></tr></thead>
-        <tbody>
-        {% for build in incomingBuilds %}
-          <tr>
-            <td>{{ 'v' + build.version if build.version else 'Version pending' }}</td>
-            <td class="mono">{{ build.sha | shortid(12) }}</td>
-            <td>{{ build.date | datefmt(timezone) if build.date else 'Unavailable' }}</td>
-            <td><details><summary>Release details</summary>{{ build.staged.releaseNotes if build.staged else build.summary }}</details></td>
-            <td>{% if not loop.first %}Included in latest
-            {% elif build.staged %}Downloaded
-            {% elif session.role == 'super_admin' %}
-              <form method="post" action="/updates/git/download">
-                <input type="hidden" name="_csrf" value="{{ csrfToken }}">
-                <button class="bh-btn bh-btn-primary bh-btn-sm">{{ 'Retry download' if gitState.downloadStage == 'failed' else 'Download update' }}</button>
-              </form>
-            {% else %}Available{% endif %}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table></div>
-      {% elif gitState.lastCheckStatus == 'error' %}<p role="alert">GitHub could not be reached. Retry the update check.</p>
-      {% elif gitState.lastCheckStatus == 'never' %}<p>Check GitHub to see available updates.</p>
-      {% else %}<p>No new builds to install.</p>{% endif %}
+
+      <!-- Real Backend Execution Progress Tracker -->
+      {% if showProgressTracker %}
+      <div class="bh-panel" style="margin:12px 0; background:var(--surface-muted, rgba(15,23,42,0.03));">
+        <div class="bh-panel-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong>Update Progress</strong>
+            {% if gitState.downloadProgress > 0 %}
+            <span class="mono" style="font-size:12px;">{{ gitState.downloadProgress }}%</span>
+            {% endif %}
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:6px; font-size:12.5px;">
+            {% for step in progressStages %}
+            <div style="padding:5px 8px; border-radius:4px; display:flex; align-items:center; justify-content:space-between; gap:6px;
+              {% if step.status == 'completed' %}background:rgba(34,197,94,0.14); color:#15803d; font-weight:600;
+              {% elif step.status == 'current' %}background:rgba(249,115,22,0.16); color:#c2410c; font-weight:700;
+              {% elif step.status == 'failed' %}background:rgba(239,68,68,0.16); color:#b91c1c; font-weight:700;
+              {% else %}background:rgba(148,163,184,0.1); color:var(--text-muted);{% endif %}">
+              <span>{{ step.label }}</span>
+              <span style="font-size:11px; text-transform:uppercase;">{{ step.status }}</span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if sameVersionRepairBuild and incomingBuilds.length == 0 %}
+      <div class="bh-alert bh-alert-ok" style="margin:12px 0; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div>
+          <strong>Maintenance Build Available (v{{ sameVersionRepairBuild.version }})</strong> · A refreshed build for your current version is available if repair is needed.
+        </div>
+        {% if session.role == 'super_admin' %}
+        <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Download Maintenance Build</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      <!-- Available Updates List (hidden when up to date and no updates pending) -->
+      {% if incomingBuilds.length > 0 %}
+      <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-subtle, rgba(148,163,184,0.2));">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 class="bh-panel-title" style="margin:0;">Available Updates ({{ incomingBuilds.length }})</h3>
+            {% if incomingBuilds.length > 1 and canDirectCumulativeUpgrade %}
+            <p class="bh-hint" style="margin:4px 0 0;">v{{ latestAvailableVersion }} is a cumulative release that includes all earlier pending updates.</p>
+            {% elif incomingBuilds.length > 1 %}
+            <p class="bh-hint" style="margin:4px 0 0;">These updates must be installed sequentially in chronological order.</p>
+            {% endif %}
+          </div>
+          {% if incomingBuilds.length > 1 and canDirectCumulativeUpgrade and session.role == 'super_admin' %}
+            {% set latestBuild = incomingBuilds[incomingBuilds.length - 1] %}
+            {% if latestBuild.staged %}
+            <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ latestBuild.staged.releaseId }}')">
+              {{ icon('zap') }}
+              <span>Update to Latest Version (v{{ latestAvailableVersion }})</span>
+            </button>
+            {% else %}
+            <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <input type="hidden" name="target_sha" value="{{ latestBuild.sha }}" />
+              <input type="hidden" name="target_version" value="{{ latestBuild.meta.version }}" />
+              <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
+                {{ icon('cloud-upload') }}
+                <span>Update to Latest Version (v{{ latestAvailableVersion }})</span>
+              </button>
+            </form>
+            {% endif %}
+          {% endif %}
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          {% for build in incomingBuilds %}
+          <div class="bh-panel" style="margin:0;">
+            <div class="bh-panel-body" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:14px; align-items:flex-start;">
+              <div style="flex:1; min-width:260px;">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:6px;">
+                  <strong style="font-size:15px;">BasketHunt CMS v{{ build.meta.version }}</strong>
+                  <span class="bh-chip-subtle">{{ build.meta.releaseTitle }}</span>
+                  <span class="bh-pill bh-pill-blue">{{ build.meta.releaseType }}</span>
+                  <span class="bh-hint">{{ build.meta.releaseDate }}</span>
+                </div>
+                <p style="margin:0 0 8px; color:var(--text-secondary); font-size:13px;">{{ build.meta.summary }}</p>
+                {% if build.meta.newFeatures.length or build.meta.improvements.length %}
+                <ul style="margin:0 0 8px; padding-left:18px; font-size:12.5px; color:var(--text-secondary);">
+                  {% for f in build.meta.newFeatures %}<li>{{ f }}</li>{% endfor %}
+                  {% for imp in build.meta.improvements %}<li>{{ imp }}</li>{% endfor %}
+                </ul>
+                {% endif %}
+                <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:var(--text-muted);">
+                  <span>Size: <strong>{{ build.meta.downloadSizeLabel }}</strong></span>
+                  <span>Restart required: <strong>{{ 'Yes' if build.meta.restartRequired else 'No' }}</strong></span>
+                  <span>Database update: <strong>{{ 'Required' if build.meta.migrationRequired else 'None required' }}</strong></span>
+                </div>
+              </div>
+              <div class="bh-actions-row" style="flex-wrap:wrap;">
+                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                  @click="openReleaseNotes('v{{ build.meta.version }} — {{ build.meta.releaseTitle }}', {{ (build.meta.summary + '\n\nNew Features:\n- ' + (build.meta.newFeatures | join('\n- ') or 'None') + '\n\nImprovements:\n- ' + (build.meta.improvements | join('\n- ') or 'None') + '\n\nBug Fixes:\n- ' + (build.meta.bugFixes | join('\n- ') or 'None') + '\n\nSecurity:\n- ' + (build.meta.securityImprovements | join('\n- ') or 'None')) | dump }})">
+                  View Release Notes
+                </button>
+                {% if not build.compat.compatible %}
+                  <span class="bh-pill bh-pill-warn">{{ build.compat.reason }}</span>
+                {% elif build.staged and session.role == 'super_admin' %}
+                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ build.staged.releaseId }}')">
+                    {{ icon('zap') }}
+                    <span>Install Update</span>
+                  </button>
+                {% elif (build.isLatest or not canDirectCumulativeUpgrade) and session.role == 'super_admin' %}
+                  {% if not canDirectCumulativeUpgrade and not loop.first %}
+                  <span class="bh-chip-subtle">Install v{{ incomingBuilds[0].meta.version }} first</span>
+                  {% else %}
+                  <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
+                    <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                    <input type="hidden" name="target_sha" value="{{ build.sha }}" />
+                    <input type="hidden" name="target_version" value="{{ build.meta.version }}" />
+                    <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Download Update</button>
+                  </form>
+                  {% endif %}
+                {% else %}
+                  <span class="bh-chip-subtle">Included in v{{ latestAvailableVersion }}</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if activation and activation.status == 'queued' %}
+      <script>
+        if (Date.parse('{{ activation.at }}') <= Date.now() + 4000) setTimeout(() => location.reload(), 4000);
+      </script>
+      <section class="bh-alert bh-alert-ok" role="status" style="margin-top:14px; flex-wrap:wrap; gap:12px;">
+        <div><strong>Scheduled Update</strong> · Starts <time datetime="{{ activation.at }}" x-text="new Date($el.dateTime).toLocaleString()">{{ activation.at }}</time></div>
+        {% if session.role == 'super_admin' %}
+        <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ activation.release }}')">Install Update Now or Reschedule</button>
+        <form method="post" action="/super-admin/updates/git/activate" class="bh-actions-row">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+          <input type="hidden" name="release_id" value="{{ activation.id }}">
+          <input type="hidden" name="confirm_activate" value="yes">
+          <input class="bh-input" type="password" name="confirm_password" aria-label="Super Admin password" placeholder="Super Admin password" autocomplete="current-password" required>
+          <button class="bh-btn bh-btn-secondary bh-btn-sm" name="action" value="cancel">Cancel Schedule</button>
+        </form>
+        {% endif %}
+      </section>
+      {% elif gitState.pendingReleaseId and session.role == 'super_admin' %}
+      <div class="bh-alert bh-alert-ok" style="margin-top:14px; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+          <strong>Update Ready to Install:</strong> Your downloaded BasketHunt CMS update has been verified and is ready to install.
+        </div>
+        <div class="bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ gitState.pendingReleaseId }}')">
+            {{ icon('zap') }}
+            <span>Install Update</span>
+          </button>
+          <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="scheduleModalOpen = true">
+            {{ icon('clock') }}
+            <span>Schedule Update</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
       <div class="bh-actions-row" style="margin-top:14px;">
         <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="gitAuthModalOpen = true">
           {{ icon('key') }}
-          <span>Configure GitHub Authorization</span>
+          <span>Update Connection Settings</span>
         </button>
+        {% if incomingBuilds.length > 0 or gitState.pendingReleaseId %}
         <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="scheduleModalOpen = true">
           {{ icon('clock') }}
           <span>{% if autoPolicy.scheduledAt %}Reschedule Update ({{ autoPolicy.scheduledAt | datefmt(timezone) }}){% else %}Schedule Update{% endif %}</span>
         </button>
+        {% endif %}
         {% if autoPolicy.scheduledAt %}
-        <form method="post" action="/updates/git/schedule/cancel" style="display:inline;">
+        <form method="post" action="/super-admin/updates/git/schedule/cancel" style="display:inline;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Cancel Schedule</button>
         </form>
         {% endif %}
       </div>
 
-      <form method="post" action="/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(255,255,255,0.08)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
+      <form method="post" action="/super-admin/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(148,163,184,0.2)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_check" value="yes" {% if autoPolicy.autoCheckEnabled %}checked{% endif %} />
-          <span>Check GitHub every 5 minutes</span>
+          <span>Automatically check for updates every 5 minutes</span>
         </label>
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_download" value="yes" {% if autoPolicy.autoDownloadEnabled %}checked{% endif %} />
-          <span>Auto-download &amp; validate updates in background</span>
+          <span>Auto-download &amp; verify updates in background</span>
         </label>
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_install" value="yes" {% if autoPolicy.autoInstallEnabled %}checked{% endif %} />
-          <span>Enable automatic installation (safe non-destructive updates only)</span>
+          <span>Enable automatic installation (safe updates only)</span>
         </label>
         <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="margin-left:auto;">Save Update Policy</button>
       </form>
-
-      {% if activation and activation.status == 'queued' %}
-      <script>
-        // Follow immediate activation through maintenance without refreshing a future booking.
-        if (Date.parse('{{ activation.at }}') <= Date.now() + 4000) setTimeout(() => location.reload(), 4000);
-      </script>
-      {% endif %}
-      {% if activation %}
-      <section class="bh-alert {% if activation.status == 'failed' %}bh-alert-error{% else %}bh-alert-ok{% endif %}" role="status" style="flex-wrap:wrap;gap:12px">
-        <div><strong>Update · {{ activation.status }}</strong> <span class="mono">{{ activation.release }}</span>
-          {% if activation.status == 'queued' %}
-          <div>Starts <time datetime="{{ activation.at }}" x-text="new Date($el.dateTime).toLocaleString()">{{ activation.at }}</time> (your local time)</div>
-          {% elif activation.status == 'failed' %}Check deployment logs before trying again.
-          {% endif %}
-        </div>
-        {% if activation.status == 'queued' and session.role == 'super_admin' %}
-        <button type="button" class="bh-btn bh-btn-primary" @click="openActivateGit('{{ activation.release }}')">Update now or reschedule</button>
-        <form method="post" action="/updates/git/activate" class="bh-actions-row">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}">
-          <input type="hidden" name="release_id" value="{{ activation.id }}">
-          <input type="hidden" name="confirm_activate" value="yes">
-          <input class="bh-input" type="password" name="confirm_password" aria-label="Super Admin password" placeholder="Super Admin password" autocomplete="current-password" required>
-          <button class="bh-btn bh-btn-secondary" name="action" value="cancel">Cancel schedule</button>
-        </form>
-        {% endif %}
-      </section>
-      {% endif %}
-      {% if gitState.pendingReleaseId and session.role == 'super_admin' and (not activation or activation.status != 'queued') %}
-      <div class="bh-alert bh-alert-ok" style="justify-content:space-between; flex-wrap:wrap; gap:12px;">
-        <div>
-          <strong>Release Ready for Activation:</strong> <span class="mono">{{ gitState.pendingReleaseId }}</span> has passed isolated dependency installation and startup preflight checks. The running application remains untouched until you activate.
-        </div>
-        <div class="bh-actions-row">
-          <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ gitState.pendingReleaseId }}')">
-            {{ icon('zap') }}
-            <span>Update now or schedule</span>
-          </button>
-        </div>
-      </div>
-      {% endif %}
-
     </div>
   </section>
 
-  <!-- TAB 1: Upload & Stage Signed Updates -->
+  <!-- TAB 1: Manual Signed Package Upload -->
   <div x-show="activeTab === 'install'">
     <div class="bh-protection-banner">
       {{ icon('shield-check') }}
       <div>
-        <strong>Enterprise Non-Destructive Protection:</strong> Signed ZIP updates selectively activate versioned core releases after creating a checksum-verified backup. Configuration (<span class="mono">private/config/</span>), backups, logs, and existing data remain protected across every update and rollback.
+        <strong>Non-Destructive Update Protection:</strong> Signed update packages verify Ed25519 signatures and create a verified backup before installing. Settings, customer data, and uploaded files remain preserved across every update and rollback.
       </div>
     </div>
 
@@ -329,7 +390,7 @@
         <span class="bh-panel-meta">Signed ZIP only · Max {{ maxUploadLabel }}</span>
       </div>
       <div class="bh-panel-body">
-        <form hx-post="/updates/upload"
+        <form hx-post="/super-admin/updates/upload"
               hx-encoding="multipart/form-data"
               hx-target="#update-stage-area"
               hx-swap="innerHTML"
@@ -347,12 +408,12 @@
               <span x-show="!selectedFile">Drop a signed BasketHunt CMS update .zip here, or click to browse</span>
               <span x-show="selectedFile" x-cloak class="mono" x-text="selectedFile"></span>
             </div>
-            <div class="bh-hint">Manifest signature (Ed25519), SHA-256 file checksums, archive safety, and compatibility are verified before activation.</div>
+            <div class="bh-hint">Digital signature, file checksums, and compatibility are verified before installation.</div>
             <input x-ref="zipInput" type="file" name="package" accept=".zip,application/zip" class="sr-only" @change="onFileChange($event)" />
           </div>
 
           <div class="bh-actions-row" style="justify-content:space-between; margin-top:16px;">
-            <span id="upload-indicator" class="htmx-indicator bh-hint">Verifying archive structure, signature, and checksums...</span>
+            <span id="upload-indicator" class="htmx-indicator bh-hint">Verifying package signature and compatibility...</span>
             <button type="submit" class="bh-btn bh-btn-primary" :disabled="!selectedFile || uploading" style="margin-left:auto;">
               {{ icon('shield') }}
               <span>Verify &amp; Stage Package</span>
@@ -376,55 +437,8 @@
     </div>
   </div>
 
-  <!-- TAB 2: Update History & Verified Backups -->
+  <!-- TAB 2: Clean Update History & Rollback -->
   <div x-show="activeTab === 'history'" x-cloak>
-    <h2 class="bh-panel-title">GitHub build history</h2>
-      {% if releaseRegistry and releaseRegistry.length > 0 %}
-      <div class="bh-table-wrap" style="margin-top:14px;">
-        <table class="bh-table">
-          <thead>
-            <tr>
-              <th>Version and release</th>
-              <th>Commit</th>
-              <th>Validation</th>
-              <th>Status</th>
-              <th>Installed or downloaded</th>
-              <th class="num">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for r in releaseRegistry %}
-            <tr>
-              <td class="mono" style="font-weight:600;">v{{ r.version }}<br>{{ r.releaseId }}</td>
-              <td class="mono">{{ r.productionCommitSha | shortid(12) if r.productionCommitSha else '—' }}</td>
-              <td>{{ r.validationStatus }}</td>
-              <td>
-                {% if r.status == 'active' %}
-                <span class="bh-pill bh-pill-ok">Active</span>
-                {% elif r.status == 'staged' %}
-                <span class="bh-pill bh-pill-blue">Staged</span>
-                {% else %}
-                <span class="bh-chip-subtle">{{ r.status }}</span>
-                {% endif %}
-              </td>
-              <td class="mono">{{ (r.activatedAt or r.downloadedAt) | datefmt(timezone) }}</td>
-              <td class="num">
-                <div class="bh-actions-row" style="justify-content:flex-end;">
-                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes({{ r.releaseId | dump }}, {{ (r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
-                  {% if r.status == 'staged' and session.role == 'super_admin' and activation.status != 'queued' %}
-                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Activate</button>
-                  {% elif r.status == 'previous' or r.status == 'rolled_back' %}
-                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Rollback</button>
-                  {% endif %}
-                </div>
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-
     <div class="bh-grid-2">
       <section class="bh-panel">
         <div class="bh-panel-header">
@@ -436,20 +450,18 @@
           <table class="bh-table">
             <thead>
               <tr>
-                <th>Action</th>
-                <th>Versions</th>
+                <th>Previous → Installed</th>
+                <th>Installed By</th>
                 <th>Status</th>
-                <th class="num">Completed</th>
+                <th>Completed</th>
+                <th class="num">Actions</th>
               </tr>
             </thead>
             <tbody>
               {% for row in history %}
               <tr>
-                <td>
-                  <div style="font-weight:600; text-transform:capitalize;">{{ row.action }}</div>
-                  <div class="bh-hint">{{ row.summary }}</div>
-                </td>
                 <td class="mono" style="white-space:nowrap;">v{{ row.from_version }} → v{{ row.to_version }}</td>
+                <td>{{ row.triggered_by or 'System' }}</td>
                 <td>
                   {% if row.status == 'completed' %}
                   <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Completed</span>
@@ -457,7 +469,13 @@
                   <span class="bh-pill bh-pill-err">{{ icon('x-circle') }} Failed</span>
                   {% endif %}
                 </td>
-                <td class="num mono" style="color:var(--text-muted); white-space:nowrap;">{{ row.completed_at | datefmt(timezone) }}</td>
+                <td class="mono" style="color:var(--text-muted); white-space:nowrap;">{{ row.completed_at | datefmt(timezone) }}</td>
+                <td class="num">
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                    @click="openReleaseNotes('v{{ row.to_version }}', {{ (row.meta.summary or row.summary) | dump }})">
+                    View Release Notes
+                  </button>
+                </td>
               </tr>
               {% endfor %}
             </tbody>
@@ -470,8 +488,8 @@
 
       <section class="bh-panel">
         <div class="bh-panel-header">
-          <h2 class="bh-panel-title">Verified Snapshots &amp; Rollback</h2>
-          <span class="bh-panel-meta tabular">{{ backups.length }} archive(s)</span>
+          <h2 class="bh-panel-title">Verified Backups &amp; Rollback</h2>
+          <span class="bh-panel-meta tabular">{{ backups.length }} snapshot(s)</span>
         </div>
         {% if backups and backups.length > 0 %}
         <div class="bh-table-wrap">
@@ -488,8 +506,8 @@
               {% for b in backups %}
               <tr>
                 <td>
-                  <div class="mono" style="font-weight:600;">{{ b.backup_id | shortid(20) }}</div>
-                  <div class="bh-hint">{{ b.trigger_type }} · {{ b.created_at | datefmt(timezone) }}</div>
+                  <div style="font-weight:600; text-transform:capitalize;">{{ b.trigger_type }} Snapshot</div>
+                  <div class="bh-hint">{{ b.created_at | datefmt(timezone) }}</div>
                 </td>
                 <td class="mono">v{{ b.version }}</td>
                 <td class="num">{{ b.sizeFormatted }}</td>
@@ -497,7 +515,7 @@
                   <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
                           @click="openRollback('{{ b.backup_id }}', '{{ b.version }}')">
                     {{ icon('rollback') }}
-                    <span>Rollback</span>
+                    <span>Roll Back</span>
                   </button>
                 </td>
               </tr>
@@ -506,25 +524,82 @@
           </table>
         </div>
         {% else %}
-        <div class="bh-empty">No backups created yet. Click "Create Backup" above to take an instant checksum-verified snapshot.</div>
+        <div class="bh-empty">No backups created yet. Click "Create Backup" above to take an instant verified snapshot.</div>
         {% endif %}
       </section>
     </div>
+
+    {% if releaseRegistry and releaseRegistry.length > 0 %}
+    <section class="bh-panel" style="margin-top:16px;">
+      <div class="bh-panel-header">
+        <h2 class="bh-panel-title">Installed &amp; Staged Versions</h2>
+      </div>
+      <div class="bh-table-wrap">
+        <table class="bh-table">
+          <thead>
+            <tr>
+              <th>CMS Version</th>
+              <th>Status</th>
+              <th>Date</th>
+              <th class="num">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in releaseRegistry %}
+            <tr>
+              <td style="font-weight:600;">v{{ r.version }} <span class="bh-hint">· {{ r.meta.releaseTitle }}</span></td>
+              <td>
+                {% if r.status == 'active' %}
+                <span class="bh-pill bh-pill-ok">Active</span>
+                {% elif r.status == 'staged' %}
+                <span class="bh-pill bh-pill-blue">Ready to Install</span>
+                {% else %}
+                <span class="bh-chip-subtle">{{ r.status }}</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ (r.activatedAt or r.downloadedAt) | datefmt(timezone) }}</td>
+              <td class="num">
+                <div class="bh-actions-row" style="justify-content:flex-end;">
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes('v{{ r.version }}', {{ (r.meta.summary or r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
+                  {% if r.status == 'staged' and session.role == 'super_admin' and (not activation or activation.status != 'queued') %}
+                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Install Update</button>
+                  {% elif r.status == 'previous' or r.status == 'rolled_back' %}
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Roll Back</button>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
   </div>
 
-  <!-- TAB 3: Maintenance & Recovery Logs -->
+  <!-- TAB 3: Authorized Diagnostics & Technical Logs -->
   <div x-show="activeTab === 'recovery'" x-cloak>
-    <section class="bh-panel">
+    <section class="bh-panel" style="margin-bottom:16px;">
       <div class="bh-panel-header">
         <div class="bh-panel-title-wrap">
           <span class="bh-panel-icon bh-text-orange">{{ icon('terminal') }}</span>
-          <h2 class="bh-panel-title">Latest Update Job Log</h2>
+          <h2 class="bh-panel-title">Authorized Diagnostic Logs</h2>
         </div>
-        {% if latestJob %}
-        <span class="bh-panel-meta mono">{{ latestJob.job_id }} · {{ latestJob.status }}</span>
-        {% endif %}
+        <a href="/super-admin/updates/git/diagnostics" class="bh-btn bh-btn-secondary bh-btn-sm">Download Sanitized Diagnostics</a>
       </div>
       <div class="bh-panel-body">
+        <div class="bh-form-grid" style="margin-bottom:12px;">
+          <div><div class="bh-hint">Current Build Commit</div><div class="mono">{{ gitBuild.commitSha | shortid(12) if gitBuild.commitSha else '—' }}</div></div>
+          <div><div class="bh-hint">Active Release ID</div><div class="mono">{{ activePointer.activeVersion if activePointer else 'root' }}</div></div>
+          <div><div class="bh-hint">Configured Source</div><div class="mono">{{ gitAuth.repository }} ({{ gitAuth.branch }})</div></div>
+        </div>
+        {% if deployLogs and deployLogs.length > 0 %}
+        <div class="bh-log-box" style="max-height:240px; overflow:auto; margin-bottom:14px;">
+          {% for d in deployLogs %}
+          <div class="bh-log-line">{{ d }}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
         {% if latestJob and latestLogs and latestLogs.length > 0 %}
         <div class="bh-log-box">
           {% for entry in latestLogs %}
@@ -537,22 +612,21 @@
           {% endfor %}
         </div>
         {% else %}
-        <div class="bh-empty">No update jobs have been executed yet. Diagnostic logs will appear here automatically during upgrades and rollbacks.</div>
+        <div class="bh-empty">No update job logs recorded yet.</div>
         {% endif %}
       </div>
     </section>
   </div>
 
-  <!-- Rollback Confirmation Modal (Reauthentication Required) -->
+  <!-- Rollback Confirmation Modal -->
   <div class="bh-modal-overlay" x-show="rollbackModalOpen" x-cloak @keydown.escape.window="closeRollback()">
     <div class="bh-modal" role="dialog" aria-modal="true" aria-labelledby="rollback-title">
       <h2 id="rollback-title" class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Confirm System Rollback</h2>
       <p style="color:var(--text-secondary); margin:0 0 16px; font-size:13px;">
-        This will restore BasketHunt CMS database state, configuration, and active release pointer back to version
-        <strong class="mono" x-text="'v' + rollbackVersion"></strong>
-        using backup <span class="mono" x-text="rollbackBackupId"></span>.
+        This will restore BasketHunt CMS database state, configuration, and active version back to
+        <strong class="mono" x-text="'v' + rollbackVersion"></strong>.
       </p>
-      <form method="post" action="/updates/rollback" style="display:flex; flex-direction:column; gap:14px;">
+      <form method="post" action="/super-admin/updates/rollback" style="display:flex; flex-direction:column; gap:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="backup_id" :value="rollbackBackupId" />
         <div class="bh-field">
@@ -563,49 +637,50 @@
           <button type="button" class="bh-btn bh-btn-secondary" @click="closeRollback()">Cancel</button>
           <button type="submit" class="bh-btn bh-btn-danger">
             {{ icon('rollback') }}
-            <span>Execute Rollback</span>
+            <span>Roll Back</span>
           </button>
         </div>
       </form>
     </div>
   </div>
-  <!-- GitHub Authorization Modal -->
+
+  <!-- Update Connection Settings Modal -->
   <div class="bh-modal-overlay" x-show="gitAuthModalOpen" x-cloak @keydown.escape.window="gitAuthModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
-      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Configure GitHub Update Authorization</h2>
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Update Connection Settings</h2>
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
-        Authorize this CMS installation to check and download compiled updates from your private GitHub repository. Credentials are encrypted locally and never included in distribution packages.
+        Authorize this BasketHunt CMS installation to check for and download official updates. Credentials are encrypted locally and never included in backups or distribution packages.
       </p>
-      <form method="post" action="/updates/git/auth" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/auth" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
-          <label class="bh-label">GitHub Repository (owner/repo)</label>
+          <label class="bh-label">Update Source</label>
           <input class="bh-input mono" name="repository" type="text" value="{{ gitAuth.repository }}" required />
         </div>
         <div class="bh-field">
-          <label class="bh-label">Production Branch</label>
+          <label class="bh-label">Release Channel</label>
           <input class="bh-input mono" name="branch" type="text" value="{{ gitAuth.branch }}" required />
         </div>
         <div class="bh-field">
-          <label class="bh-label">Authorization Method</label>
+          <label class="bh-label">Connection Method</label>
           <select class="bh-select" name="auth_method">
-            <option value="pat" {% if gitAuth.authMethod == 'pat' %}selected{% endif %}>Read-Only Fine-Grained Personal Access Token (HTTPS)</option>
-            <option value="deploy_key" {% if gitAuth.authMethod == 'deploy_key' %}selected{% endif %}>Dedicated Read-Only SSH Deploy Key</option>
+            <option value="pat" {% if gitAuth.authMethod == 'pat' %}selected{% endif %}>Read-Only Access Token (HTTPS)</option>
+            <option value="deploy_key" {% if gitAuth.authMethod == 'deploy_key' %}selected{% endif %}>Dedicated Read-Only SSH Key</option>
           </select>
         </div>
         <div class="bh-field">
-          <label class="bh-label">GitHub Token (leave blank to keep existing token)</label>
-          <input class="bh-input mono" name="github_token" type="password" placeholder="{% if gitAuth.hasToken %}•••••••• (configured){% else %}github_pat_...{% endif %}" autocomplete="off" />
+          <label class="bh-label">Access Token (leave blank to keep existing token)</label>
+          <input class="bh-input mono" name="github_token" type="password" placeholder="{% if gitAuth.hasToken %}•••••••• (configured){% else %}Enter access token{% endif %}" autocomplete="off" />
         </div>
         {% if gitAuth.deployPublicKey %}
         <div class="bh-field">
-          <label class="bh-label">Generated Deploy Public Key (add as Read-Only Deploy Key in GitHub)</label>
+          <label class="bh-label">Generated Read-Only Public Key</label>
           <textarea class="bh-textarea mono" rows="3" readonly>{{ gitAuth.deployPublicKey }}</textarea>
         </div>
         {% endif %}
         <label class="bh-checkbox-row">
           <input type="checkbox" name="generate_deploy_key" value="yes" />
-          <span>Generate / rotate dedicated Ed25519 SSH deploy key (when using SSH Deploy Key mode)</span>
+          <span>Generate / rotate dedicated Ed25519 SSH key</span>
         </label>
         <div class="bh-field">
           <label class="bh-label">Super Admin Password</label>
@@ -613,7 +688,7 @@
         </div>
         <div class="bh-actions-row" style="justify-content:flex-end;">
           <button type="button" class="bh-btn bh-btn-secondary" @click="gitAuthModalOpen = false">Cancel</button>
-          <button type="submit" class="bh-btn bh-btn-primary">Save Authorization</button>
+          <button type="submit" class="bh-btn bh-btn-primary">Save Settings</button>
         </div>
       </form>
     </div>
@@ -623,20 +698,17 @@
   <div class="bh-modal-overlay" x-show="scheduleModalOpen" x-cloak @keydown.escape.window="scheduleModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
       <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Schedule Update Installation</h2>
-      <form method="post" action="/updates/git/schedule" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/schedule" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="release_id" value="{{ autoPolicy.scheduledReleaseId or gitState.pendingReleaseId or '' }}" />
         <div class="bh-field">
-          <label class="bh-label">Staged Release ID</label>
-          <input class="bh-input mono" name="release_id" type="text" value="{{ autoPolicy.scheduledReleaseId or gitState.pendingReleaseId or '' }}" placeholder="1.0.0-b..." required />
-        </div>
-        <div class="bh-field">
-          <label class="bh-label">Scheduled Date &amp; Time (UTC / ISO)</label>
+          <label class="bh-label">Scheduled Date &amp; Time</label>
           <input class="bh-input" name="scheduled_at" type="datetime-local" required />
         </div>
         {% if pendingMigrations.riskyCount > 0 %}
         <label class="bh-checkbox-row">
           <input type="checkbox" name="approve_risky_migrations" value="yes" />
-          <span>Approve {{ pendingMigrations.riskyCount }} risky migration(s) for scheduled run</span>
+          <span>Approve {{ pendingMigrations.riskyCount }} database update(s) for scheduled run</span>
         </label>
         {% endif %}
         <div class="bh-actions-row" style="justify-content:flex-end;">
@@ -647,20 +719,20 @@
     </div>
   </div>
 
-  <!-- Activate Staged Git Release Modal -->
+  <!-- Install Update Modal -->
   <div class="bh-modal-overlay" x-show="activateGitModalOpen" x-cloak @keydown.escape.window="activateGitModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
-      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Install update</h2>
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Install Update</h2>
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
-        Activating <strong class="mono" x-text="activateReleaseId"></strong> will create a verified backup, run approved migrations, switch <span class="mono">current-release.json</span> atomically, and gracefully reload the application.
+        Installing this update will create a verified backup, apply any required database updates, and restart BasketHunt CMS.
       </p>
-      <form method="post" action="/updates/git/activate" x-data="{ later:false }" @submit="if (later) $refs.iso.value = new Date($refs.local.value).toISOString()" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/activate" x-data="{ later:false }" @submit="if (later) $refs.iso.value = new Date($refs.local.value).toISOString()" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="release_id" :value="activateReleaseId" />
         {% if not pendingMigrations.riskyCount %}
         <label class="bh-label">Installation time
           <select class="bh-input" name="action" @change="later = $event.target.value === 'schedule'">
-            <option value="now">Update now</option>
+            <option value="now">Install now</option>
             <option value="schedule">Schedule for later</option>
           </select>
         </label>
@@ -672,7 +744,7 @@
         {% if pendingMigrations.riskyCount > 0 %}
         <label class="bh-checkbox-row" style="color:var(--orange-500, #f97316); font-weight:600;">
           <input type="checkbox" name="approve_risky_migrations" value="yes" required />
-          <span>I explicitly approve executing {{ pendingMigrations.riskyCount }} risky database migration(s) after backup verification.</span>
+          <span>I explicitly approve applying {{ pendingMigrations.riskyCount }} database schema change(s) after backup verification.</span>
         </label>
         {% endif %}
         <div class="bh-field">
@@ -681,24 +753,24 @@
         </div>
         <label class="bh-checkbox-row">
           <input type="checkbox" name="confirm_activate" value="yes" required />
-          <span>I confirm activating this release and restarting the CMS</span>
+          <span>I confirm installing this update and restarting BasketHunt CMS</span>
         </label>
         <div class="bh-actions-row" style="justify-content:flex-end;">
           <button type="button" class="bh-btn bh-btn-secondary" @click="activateGitModalOpen = false">Cancel</button>
-          <button type="submit" class="bh-btn bh-btn-primary" x-text="later ? 'Schedule update' : 'Update now'">Update now</button>
+          <button type="submit" class="bh-btn bh-btn-primary" x-text="later ? 'Schedule update' : 'Install Update'">Install Update</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Rollback Git Release Modal -->
+  <!-- Rollback Release Modal -->
   <div class="bh-modal-overlay" x-show="rollbackGitModalOpen" x-cloak @keydown.escape.window="rollbackGitModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
-      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Rollback to Previous Release</h2>
+      <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Roll Back to Previous Version</h2>
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
-        Switch active release pointer back to <strong class="mono" x-text="rollbackGitReleaseId"></strong>. Note: database schema migrations are preserved and are not automatically reversed.
+        Switch BasketHunt CMS back to the selected previous version. Database schema changes are preserved and are not automatically reversed.
       </p>
-      <form method="post" action="/updates/git/rollback" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/rollback" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="release_id" :value="rollbackGitReleaseId" />
         <div class="bh-field">
@@ -707,7 +779,7 @@
         </div>
         <div class="bh-actions-row" style="justify-content:flex-end;">
           <button type="button" class="bh-btn bh-btn-secondary" @click="rollbackGitModalOpen = false">Cancel</button>
-          <button type="submit" class="bh-btn bh-btn-danger">Rollback Release</button>
+          <button type="submit" class="bh-btn bh-btn-danger">Roll Back</button>
         </div>
       </form>
     </div>
@@ -732,11 +804,11 @@
         <li>Release publisher generates an Ed25519 signing key pair locally and keeps the private key offline.</li>
         <li>Administrator imports the public key in <strong>Platform Settings → Update Security</strong> and verifies its SHA-256 fingerprint.</li>
         <li>Release publisher signs compiled update ZIPs locally with the private key.</li>
-        <li>Administrator uploads the signed ZIP here; the CMS verifies the Ed25519 signature, SHA-256 checksums, and version compatibility.</li>
-        <li>CMS creates a verified backup, applies migrations and release files non-destructively, and prompts for a Node.js restart when required.</li>
+        <li>Administrator uploads the signed ZIP here; the CMS verifies the signature, checksums, and version compatibility.</li>
+        <li>CMS creates a verified backup, applies updates non-destructively, and restarts when required.</li>
       </ol>
       <div class="bh-actions-row" style="justify-content:flex-end;">
-        <a href="/settings/update-security" class="bh-btn bh-btn-primary">Configure Update Keys</a>
+        <a href="/super-admin/settings/update-security" class="bh-btn bh-btn-primary">Configure Update Keys</a>
         <button type="button" class="bh-btn bh-btn-secondary" @click="howUpdatesWorkOpen = false">Close</button>
       </div>
     </div>

@@ -122,7 +122,7 @@ export function registerContextRoutes(app, ctx) {
         return reply.redirect('/login?message=logged_out_everywhere');
     });
     // Organization Profile
-    app.get('/organization-profile', async (req, reply) => {
+    app.get('/super-admin/organization-profile', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -143,7 +143,7 @@ export function registerContextRoutes(app, ctx) {
             error: query.error || null,
         });
     });
-    app.post('/organization-profile', async (req, reply) => {
+    app.post('/super-admin/organization-profile', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -172,13 +172,13 @@ export function registerContextRoutes(app, ctx) {
             });
         }
         if (name.length < 2) {
-            return reply.redirect('/organization-profile?error=' + encodeURIComponent('Organization name must be at least 2 characters.'));
+            return reply.redirect('/super-admin/organization-profile?error=' + encodeURIComponent('Organization name must be at least 2 characters.'));
         }
         if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-            return reply.redirect('/organization-profile?error=' + encodeURIComponent('Please enter a valid contact email address.'));
+            return reply.redirect('/super-admin/organization-profile?error=' + encodeURIComponent('Please enter a valid contact email address.'));
         }
         if (websiteUrl && !/^https?:\/\//i.test(websiteUrl)) {
-            return reply.redirect('/organization-profile?error=' + encodeURIComponent('Website URL must begin with http:// or https://.'));
+            return reply.redirect('/super-admin/organization-profile?error=' + encodeURIComponent('Website URL must begin with http:// or https://.'));
         }
         const db = ctx.dbManager.get();
         await db.query(`UPDATE ${db.table('tenants')}
@@ -208,10 +208,10 @@ export function registerContextRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: `Updated organization profile for ${name}`,
         });
-        return reply.redirect('/organization-profile?status=saved');
+        return reply.redirect('/super-admin/organization-profile?status=saved');
     });
     // Operating Mode (Single-tenant <-> Multi-tenant controlled transition)
-    app.get('/operating-mode', async (req, reply) => {
+    app.get('/super-admin/operating-mode', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -244,7 +244,7 @@ export function registerContextRoutes(app, ctx) {
             error: query.error || null,
         });
     });
-    app.post('/operating-mode/transition', async (req, reply) => {
+    app.post('/super-admin/operating-mode/transition', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -266,10 +266,10 @@ export function registerContextRoutes(app, ctx) {
         if (targetMode === 'multi_tenant' && (tenantCnt < 1 || memberCnt < 1)) {
             await db.query(`INSERT INTO ${db.table('operating_mode_history')} (from_mode, to_mode, status, checks_json, actor_email, created_at)
          VALUES (?, ?, 'blocked', ?, ?, ?)`, [currentMode, targetMode, JSON.stringify(checks), session.email, now]);
-            return reply.redirect('/operating-mode?error=' + encodeURIComponent('Validation failed: primary tenant and membership boundaries must exist before enabling Multi-Tenant Mode.'));
+            return reply.redirect('/super-admin/operating-mode?error=' + encodeURIComponent('Validation failed: primary tenant and membership boundaries must exist before enabling Multi-Tenant Mode.'));
         }
         if (targetMode === 'single_tenant' && tenantCnt > 1) {
-            return reply.redirect('/operating-mode?error=' + encodeURIComponent('Cannot revert to Single-Tenant Mode while multiple tenants exist.'));
+            return reply.redirect('/super-admin/operating-mode?error=' + encodeURIComponent('Cannot revert to Single-Tenant Mode while multiple tenants exist.'));
         }
         await setSettingValue(ctx, 'operating_mode', targetMode, 'enterprise');
         invalidateSettingsCache();
@@ -282,10 +282,10 @@ export function registerContextRoutes(app, ctx) {
             summary: `Transitioned operating mode from ${currentMode} to ${targetMode}`,
             metadata: checks,
         });
-        return reply.redirect('/operating-mode?status=switched');
+        return reply.redirect('/super-admin/operating-mode?status=switched');
     });
     // Tenants Directory (Strict Tenant Isolation per single-application CMS installation)
-    app.get('/tenants', async (req, reply) => {
+    app.get('/super-admin/tenants', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -311,7 +311,7 @@ export function registerContextRoutes(app, ctx) {
             error: query.error || null,
         });
     });
-    app.post('/tenants/create', async (req, reply) => {
+    app.post('/super-admin/tenants/create', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -320,13 +320,13 @@ export function registerContextRoutes(app, ctx) {
         requireValidCsrf(req, session.csrfToken);
         const mode = await getOperatingMode(ctx);
         if (mode !== 'multi_tenant') {
-            return reply.redirect('/tenants?error=' + encodeURIComponent('Creating additional tenants requires transitioning to Multi-Tenant Mode in Operating Mode settings.'));
+            return reply.redirect('/super-admin/tenants?error=' + encodeURIComponent('Creating additional tenants requires transitioning to Multi-Tenant Mode in Operating Mode settings.'));
         }
         const body = (req.body || {});
         const name = String(body.name || '').trim();
         const contactEmail = String(body.contact_email || '').trim();
         if (name.length < 2) {
-            return reply.redirect('/tenants?error=' + encodeURIComponent('Tenant name must be at least 2 characters.'));
+            return reply.redirect('/super-admin/tenants?error=' + encodeURIComponent('Tenant name must be at least 2 characters.'));
         }
         const slug = slugify(body.slug || name) || `tenant-${crypto.randomBytes(3).toString('hex')}`;
         const tenantId = `tn_${crypto.randomBytes(6).toString('hex')}`;
@@ -357,13 +357,13 @@ export function registerContextRoutes(app, ctx) {
                 ipAddress: getClientIp(req),
                 summary: `Provisioned isolated tenant organization ${name} (${tenantId})`,
             });
-            return reply.redirect('/tenants?status=created');
+            return reply.redirect('/super-admin/tenants?status=created');
         }
         catch (err) {
-            return reply.redirect('/tenants?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to create tenant.'));
+            return reply.redirect('/super-admin/tenants?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to create tenant.'));
         }
     });
-    app.post('/tenants/:tenantId/status', async (req, reply) => {
+    app.post('/super-admin/tenants/:tenantId/status', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         if (!requireSuperAdmin(req, reply))
@@ -373,12 +373,12 @@ export function registerContextRoutes(app, ctx) {
         const { tenantId } = req.params;
         const status = String((req.body || {}).status || 'active');
         if (!['active', 'suspended', 'retired'].includes(status)) {
-            return reply.redirect('/tenants?error=' + encodeURIComponent('Invalid tenant status.'));
+            return reply.redirect('/super-admin/tenants?error=' + encodeURIComponent('Invalid tenant status.'));
         }
         const db = ctx.dbManager.get();
         const row = await db.query(`SELECT is_primary FROM ${db.table('tenants')} WHERE tenant_id = ? LIMIT 1`, [tenantId]);
         if (row.rows[0]?.is_primary && status !== 'active') {
-            return reply.redirect('/tenants?error=' + encodeURIComponent('The primary organization cannot be suspended or retired.'));
+            return reply.redirect('/super-admin/tenants?error=' + encodeURIComponent('The primary organization cannot be suspended or retired.'));
         }
         await db.query(`UPDATE ${db.table('tenants')} SET status = ?, updated_at = ? WHERE tenant_id = ?`, [status, new Date().toISOString(), tenantId]);
         await ctx.audit.log({
@@ -388,6 +388,6 @@ export function registerContextRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: `Changed tenant ${tenantId} status to ${status}`,
         });
-        return reply.redirect('/tenants?status=updated');
+        return reply.redirect('/super-admin/tenants?status=updated');
     });
 }

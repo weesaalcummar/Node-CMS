@@ -27,7 +27,7 @@
 <section class="bh-panel" style="margin-bottom:16px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Provision Isolated Tenant Organization</h2></div>
   <div class="bh-panel-body">
-    <form method="post" action="/tenants/create" class="bh-form-grid">
+    <form method="post" action="/super-admin/tenants/create" class="bh-form-grid">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <div class="bh-field">
         <label class="bh-label">Organization Name</label>
@@ -81,7 +81,7 @@
                 <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Switch Context</button>
               </form>
               {% if not t.is_primary %}
-              <form method="post" action="/tenants/{{ t.tenant_id }}/status" style="margin:0;">
+              <form method="post" action="/super-admin/tenants/{{ t.tenant_id }}/status" style="margin:0;">
                 <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                 <input type="hidden" name="status" value="{{ 'suspended' if t.status == 'active' else 'active' }}" />
                 <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ 'Suspend' if t.status == 'active' else 'Reactivate' }}</button>
