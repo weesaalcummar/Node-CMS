@@ -202,10 +202,10 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     let upgraded = false;
     for (let i = 0; i < 60; i++) {
       try {
-        const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+        const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const html = await sa.text();
-          if (html.includes('v1.1.5')) {
+          if (html.includes('CMS v1.1.5')) {
             upgraded = true;
             break;
           }
@@ -317,8 +317,8 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     let reinstalled = false;
     for (let i = 0; i < 60; i++) {
       try {
-        const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('v1.1.5')) {
+        const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+        if (sa.status === 200 && (await sa.text()).includes('CMS v1.1.5')) {
           reinstalled = true;
           break;
         }
