@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { CMS_VERSION } from '../src/core/constants.js';
 
 function cookieHeader(jar: Map<string, string>): string {
   return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
@@ -188,7 +189,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.6 production 
     for (let i = 0; i < 60; i++) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('v1.1.6')) {
+        if (sa.status === 200 && (await sa.text()).includes(`v${CMS_VERSION}`)) {
           upgraded = true;
           break;
         }
@@ -286,7 +287,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.6 production 
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const body = await sa.text();
-          if (body.includes('v1.1.6') && body.includes('GitHub Upgrade Org') && body.includes('owner@gh.test')) {
+          if (body.includes(`v${CMS_VERSION}`) && body.includes('GitHub Upgrade Org') && body.includes('owner@gh.test')) {
             reinstalled = true;
             break;
           }

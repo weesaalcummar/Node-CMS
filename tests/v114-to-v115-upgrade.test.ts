@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { CMS_VERSION } from '../src/core/constants.js';
 import { generateEd25519KeyPair } from '../src/updater/crypto.js';
 import { signExistingUpdateZip } from '../tools/update-builder.js';
 
@@ -23,8 +24,8 @@ function updateJar(jar: Map<string, string>, setCookie: string | string[] | unde
 }
 
 test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, converts JPEG favicon, rolls back to v1.1.4, and reinstalls v1.1.6', async () => {
-  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', 'BasketHunt-CMS-v1.1.6-update.zip');
-  assert.equal(fs.existsSync(updateZipSrc), true, 'Expected BasketHunt-CMS-v1.1.6-update.zip to exist');
+  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', `BasketHunt-CMS-v${CMS_VERSION}-update.zip`);
+  assert.equal(fs.existsSync(updateZipSrc), true, `Expected BasketHunt-CMS-v${CMS_VERSION}-update.zip to exist`);
 
   const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-v114-to-v115-'));
   const v114Root = path.join(workRoot, 'app');
@@ -41,7 +42,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, convert
 
   // 2. Sign v1.1.6 update ZIP with temporary Ed25519 keypair
   const keys = generateEd25519KeyPair();
-  const signedZip = path.join(workRoot, 'BasketHunt-CMS-v1.1.6-update.signed.zip');
+  const signedZip = path.join(workRoot, `BasketHunt-CMS-v${CMS_VERSION}-update.signed.zip`);
   await signExistingUpdateZip(updateZipSrc, keys.privateKeyPem, signedZip);
 
   // 3. Boot v1.1.4 via app.cjs + supervisor.mjs
@@ -175,7 +176,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, convert
 
     const form = new FormData();
     form.append('_csrf', updCsrf);
-    form.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.6-update.zip');
+    form.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), `BasketHunt-CMS-v${CMS_VERSION}-update.zip`);
     const upRes = await fetch(`${baseUrl}/updates/upload`, {
       method: 'POST',
       headers: { accept: 'application/json', cookie: cookieHeader(jar), 'x-csrf-token': updCsrf },
@@ -205,7 +206,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, convert
         const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const html = await sa.text();
-          if (html.includes('CMS v1.1.6')) {
+          if (html.includes(`CMS v${CMS_VERSION}`)) {
             upgraded = true;
             break;
           }
@@ -292,7 +293,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, convert
     const csrfRe = updReHtml.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const form2 = new FormData();
     form2.append('_csrf', csrfRe);
-    form2.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.6-update.zip');
+    form2.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), `BasketHunt-CMS-v${CMS_VERSION}-update.zip`);
     const up2 = await fetch(`${baseUrl}/updates/upload`, {
       method: 'POST',
       headers: { accept: 'application/json', cookie: cookieHeader(jar), 'x-csrf-token': csrfRe },
@@ -318,7 +319,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, convert
     for (let i = 0; i < 60; i++) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('CMS v1.1.6')) {
+        if (sa.status === 200 && (await sa.text()).includes(`CMS v${CMS_VERSION}`)) {
           reinstalled = true;
           break;
         }
