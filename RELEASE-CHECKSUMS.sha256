@@ -1,8 +1,8 @@
 bc3b72bfcab3ae2ca0f85f4eacc214819729d2ad609bb4037417d40dd9f08176  ./.env.example
 9dcbbb83df3d6a33d40b5b2b0c3e546abd4b8854471a5523d9a8902de723b6a7  ./.gitignore
-80d9eb39bc2e76151e23a114bca2ae2508f899e8f90bdc30723525f2d08ecb44  ./BUILD-INFO.json
-ca759d3798d06e388cb4e435d70973e7305035b96ef21006263fb4482cb5f137  ./DEPLOYMENT.md
-1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8  ./VERSION
+00d1924f3a2506f4371cbcf86ba4190b9cd3c8848c631a80b27b210f402915ff  ./BUILD-INFO.json
+4c8e63f87dba386171a3739af20b411cb683f4ef151d5e524cbc25cd58bb625d  ./DEPLOYMENT.md
+cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989  ./VERSION
 0f6442170e445f77fbbb52fd29c51996fdf32873765474841f2fb01815db8d6c  ./app.cjs
 47eeff3253385c6f005f2f756b7495f153c7e7998f714bd8b9fd32ea57d014f0  ./bootstrap/supervisor.mjs
 7515a9be0faa3a60343a4c9bc2613222c21394e0599fd7a86278d2edf9bb8f41  ./deploy/systemd/baskethunt-updater.service
@@ -31,7 +31,7 @@ bdd40fcffd24418fea5a7e01cf058ef29bf14c6ec85d1421664c3c89236e3573  ./dist/src/aut
 f8dbc92ebf722729de98738c8652086cff618ff430401009d10b6bde0f3c2056  ./dist/src/config/config-store.js
 8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881  ./dist/src/core/app-context.js
 5824c07b6dea97748526ee99b6db9493f96bdb529fff2321edf7ed5f4d9490fa  ./dist/src/core/app-factory.js
-392db65d63d29b966cd547d181edd45c79e6097788c2072ba901af1213e8f29b  ./dist/src/core/constants.js
+65945016441d79b74c76129b0d6db0a32d7eaa58b48ce80d64fc6a6449d7b1fa  ./dist/src/core/constants.js
 8bd2fcf6dffcb379eed1cfbda4b6e57808f06c9f224f2eedf2b5bb59b55ccef9  ./dist/src/core/errors.js
 098a295a9b10585ce222d8f1619b991dbbf0cafac5f97b19dfa5d6981c03ea7b  ./dist/src/core/health-service.js
 05d7d5ad2b9adfc21b7a451730634cc749c97d82bdc0364f982d0b21f2ea518d  ./dist/src/core/logger.js
@@ -83,8 +83,9 @@ a5d4ec3168547bd12e309710493649154a650bc7e3fde74f701e2c33fbd8c640  ./dist/src/ser
 71f81726a098a43e9b5ff6d817036be73c69389a67102936b86ea8ddb9e98fad  ./dist/src/updater/auto-update-scheduler.js
 f2ce6dda87a7b27ba75d08ed973ad700ffe2149c9279eafba8f7312192c42c6c  ./dist/src/updater/backup-service.js
 f04a078b26a5179c4f8a42f1663228c46e837648faebe0b7c5a836086127290a  ./dist/src/updater/crypto.js
-504ba0b485e386352f0a56569e0090f9e9f8cf7ae13b7bd3a26ef3490cd5e93d  ./dist/src/updater/git-release-service.js
+42b9810e7c827b06d47868a3d29b754af1281344b080b29d5ba3141b742d9cbd  ./dist/src/updater/git-release-service.js
 956dc877bc92cf5fa1519d1dfc72b6c917b74bd752136b92f276f10b220fb03c  ./dist/src/updater/manifest.js
+3217df9f635ec0802ba4b56d00e3fe851ed73fcea56dd6f27cecda803fc13456  ./dist/src/updater/tar-extract.js
 325b32a0149e298aabdb28903fea070300674ed3c9623c0ec6234842e31ef109  ./dist/src/updater/trust-store.js
 2121eae48006099f3db4083f88354be7c4cf5cca3006b85503f52f662fed23e3  ./dist/src/updater/update-engine.js
 eab7935bc7692cfc13ecb24fff53e9e591cac30bf5eba4cfa23bb6febd8ba2dc  ./dist/src/updater/update-security-routes.js
@@ -132,8 +133,8 @@ d5d0a828595d42870733244fb9707621f92d51ae3646f6084726c23ae94a1ca7  ./dist/views/u
 08a2522f782100873b2e45fc9222199e5f448fd7f6e585a1688eb77a5a194f5d  ./dist/views/updates/partials/staged-package.njk
 d37c64624c92eacc760ccc829c2bc6c7c89a25d8fbdb6dfaefb4b3146138f73c  ./dist/views/updates/security.njk
 9fb9864f0691a64dea76c9bb69211b74e4bf62b5f458a8acd414734471e621cb  ./ecosystem.config.cjs
-eda96101cbe11231d7cc3921412089c82372c661cfaf2a2cbc3bfcf938a9baa7  ./package-lock.json
-8c2750e34a19b69763b234912519681bcb0640d245fdc9a25b57629a17b3a530  ./package.json
+0d550d30ec7eda268b820522baf4fb42bcce2a535c8022b3ded694db56aadd69  ./package-lock.json
+767de3ee9387543f4d8a4196c668561e61f90c5d7cc2a58f1ac0ce9e80a78fe0  ./package.json
 47b836b163825932d112f7a3f29df43a6f88b7397d41f562521c1642ac4d201b  ./scripts/bhcms
 f9869671df56f09c5bdd155d592d945e0d711af54e47b9f36d523b0dad97b126  ./scripts/migrate-private-to-shared.mjs
 ea41095e45b0e8e3363c858536e18b7a1372bda0e217c44442520ea480f755f4  ./scripts/setup-server.sh
