@@ -384,11 +384,6 @@ export async function runReleaseBuild(): Promise<{
       archive.append(Buffer.from(guideText, 'utf8'), { name: 'INSTALLATION.md' });
       archive.append(Buffer.from(buildInfoJson, 'utf8'), { name: 'BUILD-INFO.json', mode: 0o644 });
 
-      archive.file(path.join(ROOT, 'scripts/bhcms'), {name:'scripts/bhcms', mode:0o755});
-      for (const ext of ['service','timer']) {
-        const name = 'deploy/systemd/baskethunt-updater.' + ext;
-        archive.file(path.join(ROOT, name), {name, mode:0o644});
-      }
       // Directories
       const sections: Array<{ src: string; prefix: string; ignore?: string[] }> = [
         { src: path.join(ROOT, 'bootstrap'), prefix: 'bootstrap' },
