@@ -7,6 +7,7 @@ import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { formatBytes } from '../utilities/format.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
 import { cleanupTenantFavicons, convertAndStoreFaviconVariants, readFaviconVariant } from './favicon-service.js';
+import { readOrGenerateVariant } from './image-optimizer.js';
 import { assertTenantAccess, buildEnterpriseViewData, invalidateBrandingCache, requireSuperAdmin, } from './enterprise-context.js';
 import { APPROVED_CATALOG_MANIFESTS, MANDATORY_CMS_SERVICES, registerPluginCapabilities, setPluginOperationsStatus, } from './plugin-sdk.js';
 import { validatePluginCompliance } from './plugin-validator.js';
@@ -486,7 +487,7 @@ export function registerGovernanceRoutes(app, ctx) {
             });
             return reply.redirect(`${backTo}?status=asset_reset`);
         });
-    const serveTenantBrandingAsset = async (tenantId, slot, isPublicPrimary, reply, requestedSize) => {
+    const serveTenantBrandingAsset = async (tenantId, slot, isPublicPrimary, reply, requestedSize, requestedVariant) => {
         const slotMeta = BRANDING_SLOT_MAP[slot];
         if (!slotMeta)
             return reply.code(404).send({ error: 'Branding slot not found.' });
@@ -518,10 +519,19 @@ export function registerGovernanceRoutes(app, ctx) {
         if (mediaFileId) {
             const item = await ctx.media.getMediaItem(mediaFileId, tenantId);
             if (item) {
+                if (requestedVariant && (slot === 'header_logo' || slot === 'collapse_logo')) {
+                    const variantData = await readOrGenerateVariant(ctx, item.file_id, item.tenant_id, slot, item.mime_type);
+                    if (variantData) {
+                        reply.header('X-Content-Type-Options', 'nosniff');
+                        reply.header('ETag', `"${variantData.etag}"`);
+                        reply.header('Cache-Control', isPublicPrimary ? 'public, max-age=86400, must-revalidate' : 'private, max-age=86400, must-revalidate');
+                        return reply.type(variantData.mimeType).send(variantData.buffer);
+                    }
+                }
                 const content = await ctx.media.readMediaBytes(item);
                 if (content) {
                     reply.header('X-Content-Type-Options', 'nosniff');
-                    reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+                    reply.header('Cache-Control', isPublicPrimary ? 'public, max-age=3600, must-revalidate' : 'private, max-age=3600, must-revalidate');
                     if (content.mimeType === 'image/svg+xml') {
                         reply.header('Content-Security-Policy', 'sandbox');
                     }
@@ -551,8 +561,9 @@ export function registerGovernanceRoutes(app, ctx) {
             return reply.code(404).send({ error: 'Branding asset unavailable.' });
         }
         const { slot } = req.params;
-        const size = Number(req.query.size || 0) || undefined;
-        return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply, size);
+        const q = req.query;
+        const size = Number(q.size || 0) || undefined;
+        return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply, size, q.variant);
     });
     app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
@@ -565,8 +576,9 @@ export function registerGovernanceRoutes(app, ctx) {
         if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
             return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
         }
-        const size = Number(req.query.size || 0) || undefined;
-        return serveTenantBrandingAsset(tenantId, slot, false, reply, size);
+        const q = req.query;
+        const size = Number(q.size || 0) || undefined;
+        return serveTenantBrandingAsset(tenantId, slot, false, reply, size, q.variant);
     });
     // ===== SECURITY & RBAC =====
     app.get('/super-admin/security', async (req, reply) => {

@@ -4,6 +4,7 @@ import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { DEFAULT_APP_ID } from './bootstrap.js';
 import { assertTenantAccess, buildEnterpriseViewData, invalidateBrandingCache, requireSuperAdmin, } from './enterprise-context.js';
 import { BRANDING_SLOT_MAP, isInlinePreviewSafeMime, validateBrandingImageBuffer, } from './media-service.js';
+import { isValidVariantKey, optimizeMediaItem, readOrGenerateVariant, regenerateMissingVariants, } from './image-optimizer.js';
 import { convertAndStoreFaviconVariants } from './favicon-service.js';
 import { verifyStorageDownloadToken } from './s3-storage-service.js';
 import { getStorageState } from './s3-storage-service.js';
@@ -83,6 +84,8 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
         uploaded: 'Media uploaded and cataloged in Media Library.',
         updated: 'Media metadata and visibility updated.',
         regenerated: 'Media metadata regenerated cleanly.',
+        reoptimized: 'Image variants re-optimized cleanly.',
+        batch_reoptimized: 'Background optimization completed for existing images.',
         deleted: 'Media item permanently deleted from Media Library.',
         branding_updated: 'Media asset assigned to tenant branding slot.',
     };
@@ -359,14 +362,42 @@ async function serveMediaFile(req, reply, ctx, options) {
             }
         }
     }
+    const requestedVariant = query.variant && isValidVariantKey(query.variant) ? query.variant : null;
+    if (requestedVariant && query.download !== '1' && item.isImage) {
+        const variantData = await readOrGenerateVariant(ctx, item.file_id, item.tenant_id, requestedVariant, item.mime_type);
+        if (variantData) {
+            const etag = `"${variantData.etag}"`;
+            if (req.headers['if-none-match'] === etag) {
+                return reply.code(304).send();
+            }
+            reply.header('X-Content-Type-Options', 'nosniff');
+            reply.header('ETag', etag);
+            reply.header('Cache-Control', isPublic
+                ? (query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=3600')
+                : 'private, max-age=86400, must-revalidate');
+            const safeName = item.original_name.replace(/["\r\n\\]/g, '_');
+            reply.header('Content-Disposition', `inline; filename="${safeName}"`);
+            return reply.type(variantData.mimeType).send(variantData.buffer);
+        }
+    }
     const content = await ctx.media.readMediaBytes(item);
     if (!content) {
         return reply.code(404).send({ error: 'Media object bytes unavailable in active storage.' });
     }
     const forceDownload = query.download === '1' || (!options.previewMode && !isInlinePreviewSafeMime(item.mime_type)) || !isInlinePreviewSafeMime(item.mime_type);
     const safeName = item.original_name.replace(/["\r\n\\]/g, '_');
+    const etag = item.checksum_sha256 ? `"${item.checksum_sha256.slice(0, 16)}"` : undefined;
+    if (etag && !forceDownload && req.headers['if-none-match'] === etag) {
+        return reply.code(304).send();
+    }
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', isPublic ? 'public, max-age=300' : 'private, no-store');
+    if (etag)
+        reply.header('ETag', etag);
+    reply.header('Cache-Control', forceDownload
+        ? 'private, no-store'
+        : isPublic
+            ? 'public, max-age=3600'
+            : 'private, max-age=3600, must-revalidate');
     if (item.mime_type === 'image/svg+xml' || item.mime_type === 'application/pdf') {
         reply.header('Content-Security-Policy', 'sandbox');
     }
@@ -388,6 +419,32 @@ export function registerMediaRoutes(app, ctx) {
     app.post('/super-admin/media/upload', (req, reply) => handleMediaUpload(req, reply, ctx, 'super_admin'));
     app.post('/super-admin/media/:fileId/update', (req, reply) => handleMediaMetadataUpdate(req, reply, ctx, 'super_admin'));
     app.post('/super-admin/media/:fileId/regenerate-metadata', (req, reply) => handleMediaMetadataRegenerate(req, reply, ctx, 'super_admin'));
+    app.post('/super-admin/media/:fileId/reoptimize', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const tenantId = enterprise.activeTenant.tenant_id;
+        const { fileId } = req.params;
+        const result = await optimizeMediaItem(ctx, fileId, tenantId, { force: true });
+        const status = result?.status === 'optimized' ? 'reoptimized' : 'updated';
+        return reply.redirect(`/super-admin/media?selected=${encodeURIComponent(fileId)}&status=${status}`);
+    });
+    app.post('/super-admin/media/reoptimize-missing', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+        const tenantId = enterprise.activeTenant.tenant_id;
+        const summary = await regenerateMissingVariants(ctx, { tenantId, batchSize: 10 });
+        return reply.redirect(`/super-admin/media?status=batch_reoptimized&msg=${encodeURIComponent(`Optimized ${summary.optimized} existing image(s) (${summary.skipped} already up-to-date, ${summary.failed} skipped/failed).`)}`);
+    });
     app.post('/super-admin/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
     app.post('/super-admin/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
     // Media Picker JSON endpoint (used by Super Admin Design picker modal)
@@ -417,7 +474,7 @@ export function registerMediaRoutes(app, ctx) {
                 mime_type: i.mime_type,
                 sizeFormatted: i.sizeFormatted,
                 provider: i.provider,
-                previewUrl: i.previewUrl,
+                previewUrl: i.thumbnailUrl,
             })),
         });
     });

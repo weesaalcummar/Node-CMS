@@ -5,6 +5,7 @@ import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
 import { hashPassword, validatePasswordStrength, verifyPassword } from './password.js';
 import { clearSessionCookie, ensurePreAuthCsrfCookie, extractCsrfFromRequest, getClientIp, isSameOriginRequest, resolveCookieOptions, setSessionCookie, verifyCsrfToken, verifyPreAuthCsrf, } from '../middleware/security.js';
 import { enforcePostAuthIpPolicy, requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { isValidVariantKey, readOrGenerateVariant } from '../enterprise/image-optimizer.js';
 import { buildEnterpriseViewData, getPublicPrimaryBranding, resolveActiveTenant, setPanelCookie, setTenantCookie, } from '../enterprise/enterprise-context.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from '../enterprise/bootstrap.js';
 import { createAuthorizationRequest, getOidcState, handleOidcCallback, } from '../enterprise/oidc-service.js';
@@ -708,6 +709,7 @@ export function registerProfileRoutes(app, ctx) {
         if (!requireAuth(req, reply, ctx))
             return;
         const { adminId } = req.params;
+        const query = req.query;
         const idNum = Number(adminId);
         if (!Number.isInteger(idNum) || idNum <= 0) {
             return reply.code(404).send();
@@ -732,10 +734,30 @@ export function registerProfileRoutes(app, ctx) {
         if (mediaId) {
             const item = await ctx.media.getMediaItem(mediaId);
             if (item) {
+                if (query.original !== '1' && query.variant && isValidVariantKey(query.variant)) {
+                    const requestedVar = query.variant;
+                    const variantData = await readOrGenerateVariant(ctx, item.file_id, item.tenant_id, requestedVar, item.mime_type);
+                    if (variantData) {
+                        const etag = `"${variantData.etag}"`;
+                        if (req.headers['if-none-match'] === etag) {
+                            return reply.code(304).send();
+                        }
+                        reply.header('X-Content-Type-Options', 'nosniff');
+                        reply.header('ETag', etag);
+                        reply.header('Cache-Control', 'private, max-age=86400, must-revalidate');
+                        return reply.type(variantData.mimeType).send(variantData.buffer);
+                    }
+                }
                 const content = await ctx.media.readMediaBytes(item);
                 if (content) {
+                    const etag = item.checksum_sha256 ? `"${item.checksum_sha256.slice(0, 16)}"` : undefined;
+                    if (etag && req.headers['if-none-match'] === etag) {
+                        return reply.code(304).send();
+                    }
                     reply.header('X-Content-Type-Options', 'nosniff');
-                    reply.header('Cache-Control', 'private, max-age=300');
+                    if (etag)
+                        reply.header('ETag', etag);
+                    reply.header('Cache-Control', 'private, max-age=3600, must-revalidate');
                     return reply.type(content.mimeType).send(content.buffer);
                 }
             }
