@@ -27,20 +27,32 @@ function computeInitials(name: string): string {
   return `${parts[0]![0] || ''}${parts[parts.length - 1]![0] || ''}`.toUpperCase();
 }
 
+const diskStatsCache = new Map<string, { value: { freeBytes: number; totalBytes: number; usedPct: number }; expiresAt: number }>();
+
 function getDiskStats(targetDir: string): { freeBytes: number; totalBytes: number; usedPct: number } {
+  const now = Date.now();
+  const cached = diskStatsCache.get(targetDir);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  let value = { freeBytes: 0, totalBytes: -1, usedPct: 0 };
   try {
     if (typeof fs.statfsSync === 'function') {
       const st = fs.statfsSync(targetDir);
       const total = Number(st.bsize) * Number(st.blocks);
       const free = Number(st.bsize) * Number(st.bavail);
       const usedPct = total > 0 ? Math.min(100, Math.max(0, ((total - free) / total) * 100)) : 0;
-      return { freeBytes: free, totalBytes: total, usedPct: Number(usedPct.toFixed(1)) };
+      value = { freeBytes: free, totalBytes: total, usedPct: Number(usedPct.toFixed(1)) };
+      diskStatsCache.set(targetDir, { value, expiresAt: now + 15_000 });
+      return value;
     }
   } catch {
     // Fallback below
   }
   const free = getAvailableDiskBytes(targetDir);
-  return { freeBytes: free, totalBytes: -1, usedPct: 0 };
+  value = { freeBytes: free, totalBytes: -1, usedPct: 0 };
+  diskStatsCache.set(targetDir, { value, expiresAt: now + 15_000 });
+  return value;
 }
 
 const settingsSchema = z.object({
@@ -108,7 +120,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     const cfg = ctx.configStore.get()!;
     const db = ctx.dbManager.get();
 
-    const [ping, history, backups, migrationHistory, auditLogs, enterprise, pluginsRes, modRes, migRes] = await Promise.all([
+    const [ping, history, backups, migrationHistory, auditLogs, enterprise, pluginsRes, modRes, migRes, latestJob, recentLogs] = await Promise.all([
       db.ping().catch(() => ({ ok: false, latencyMs: -1, version: 'unavailable' })),
       ctx.updateEngine.getHistory(6),
       ctx.backupService.listBackups(5),
@@ -118,13 +130,13 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('plugins')} WHERE status = 'active'`).catch(() => ({ rows: [{ cnt: 0 }] })),
       db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('detachable_modules')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
       db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('migration_archives')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
+      ctx.updateEngine.getLatestJob(),
+      ctx.logger.readRecentAsync(8),
     ]);
 
     const mem = process.memoryUsage();
     const diskStats = getDiskStats(ctx.paths.sharedRoot);
     const activePointer = ctx.releaseManager.getPointer();
-    const latestJob = await ctx.updateEngine.getLatestJob();
-    const recentLogs = ctx.logger.readRecent(8);
 
     return reply.view('dashboard/index.njk', {
       title: `System Health · ${PRODUCT_NAME}`,
@@ -194,7 +206,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     const session = req.cmsSession!;
     const cfg = ctx.configStore.get()!;
     const query = req.query as { status?: string; error?: string };
-    const recentLogs = ctx.logger.readRecent(40);
+    const recentLogs = await ctx.logger.readRecentAsync(40);
     const [auditLogs, enterprise] = await Promise.all([
       ctx.audit.listRecent(25),
       buildEnterpriseViewData(req, ctx),

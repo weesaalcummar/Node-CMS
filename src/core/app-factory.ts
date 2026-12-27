@@ -571,12 +571,35 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
     autoUpdateScheduler.start();
   }
-  const jobWorkerTimer = setInterval(() => {
-    if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
-      void ctx.jobsCache.processNextBatch(5).catch(() => {});
-    }
-  }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '2000'));
-  jobWorkerTimer.unref?.();
+  const baseWorkerIntervalMs = Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '2000');
+  const maxIdleWorkerIntervalMs = Math.max(baseWorkerIntervalMs, 15_000);
+  let currentWorkerDelayMs = baseWorkerIntervalMs;
+  let jobWorkerStopped = false;
+  let jobWorkerTimer: NodeJS.Timeout | null = null;
+
+  const scheduleNextJobPoll = (delayMs: number): void => {
+    if (jobWorkerStopped) return;
+    jobWorkerTimer = setTimeout(async () => {
+      if (jobWorkerStopped) return;
+      let processed = 0;
+      if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
+        try {
+          const res = await ctx.jobsCache.processNextBatch(5);
+          processed = Number(res?.processed || 0);
+        } catch {
+          // ignore transient worker error
+        }
+      }
+      currentWorkerDelayMs =
+        processed > 0
+          ? baseWorkerIntervalMs
+          : Math.min(maxIdleWorkerIntervalMs, Math.round(currentWorkerDelayMs * 1.5));
+      scheduleNextJobPoll(currentWorkerDelayMs);
+    }, delayMs);
+    jobWorkerTimer.unref?.();
+  };
+  scheduleNextJobPoll(baseWorkerIntervalMs);
+
   const imageBackfillTimer = setTimeout(() => {
     if (process.env.BH_DISABLE_IMAGE_BACKFILL !== 'true' && ctx.configStore.isInstalled() && dbManager.isConnected()) {
       void regenerateMissingVariants(ctx, { batchSize: 10 }).catch(() => {});
@@ -584,7 +607,8 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   }, 8000);
   imageBackfillTimer.unref?.();
   app.addHook('onClose', async () => {
-    clearInterval(jobWorkerTimer);
+    jobWorkerStopped = true;
+    if (jobWorkerTimer) clearTimeout(jobWorkerTimer);
     clearTimeout(imageBackfillTimer);
     autoUpdateScheduler.stop();
   });

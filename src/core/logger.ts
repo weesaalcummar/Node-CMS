@@ -111,22 +111,61 @@ export class CmsLogger {
     this.write('error', scope, message, meta);
   }
 
+  private parseTailLines(content: string, limit: number, fromPartialStart: boolean): LogEntry[] {
+    const rawLines = content.split('\n');
+    if (fromPartialStart && rawLines.length > 0) {
+      rawLines.shift();
+    }
+    const lines = rawLines.map((l) => l.trim()).filter(Boolean);
+    const slice = lines.slice(-Math.min(Math.max(1, limit), 500)).reverse();
+    return slice.map((line) => {
+      try {
+        return JSON.parse(line) as LogEntry;
+      } catch {
+        return { ts: '', level: 'info' as LogLevel, scope: 'raw', message: line };
+      }
+    });
+  }
+
   public readRecent(limit = 100): LogEntry[] {
-    if (!fs.existsSync(this.logFilePath)) return [];
+    const maxBytes = 256 * 1024;
+    let fd: number | null = null;
     try {
-      const content = fs.readFileSync(this.logFilePath, 'utf8');
-      const lines = content.trim().split('\n').filter(Boolean);
-      const slice = lines.slice(-Math.min(limit, 500)).reverse();
-      return slice
-        .map((line) => {
-          try {
-            return JSON.parse(line) as LogEntry;
-          } catch {
-            return { ts: '', level: 'info' as LogLevel, scope: 'raw', message: line };
-          }
-        });
+      fd = fs.openSync(this.logFilePath, 'r');
+      const stat = fs.fstatSync(fd);
+      if (stat.size <= 0) return [];
+      const readSize = Math.min(stat.size, maxBytes);
+      const offset = Math.max(0, stat.size - readSize);
+      const buf = Buffer.allocUnsafe(readSize);
+      const bytesRead = fs.readSync(fd, buf, 0, readSize, offset);
+      return this.parseTailLines(buf.subarray(0, bytesRead).toString('utf8'), limit, offset > 0);
     } catch {
       return [];
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+
+  public async readRecentAsync(limit = 100): Promise<LogEntry[]> {
+    const maxBytes = 256 * 1024;
+    let handle: fs.promises.FileHandle | null = null;
+    try {
+      handle = await fs.promises.open(this.logFilePath, 'r');
+      const stat = await handle.stat();
+      if (stat.size <= 0) return [];
+      const readSize = Math.min(stat.size, maxBytes);
+      const offset = Math.max(0, stat.size - readSize);
+      const buf = Buffer.allocUnsafe(readSize);
+      const { bytesRead } = await handle.read(buf, 0, readSize, offset);
+      return this.parseTailLines(buf.subarray(0, bytesRead).toString('utf8'), limit, offset > 0);
+    } catch {
+      return [];
+    } finally {
+      if (handle !== null) {
+        try { await handle.close(); } catch {}
+      }
     }
   }
 }

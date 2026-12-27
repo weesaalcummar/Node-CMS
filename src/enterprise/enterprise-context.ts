@@ -100,6 +100,10 @@ const settingsValueCache = new Map<string, { value: string; expiresAt: number }>
 const brandingRowCache = new Map<string, { row: BrandingDbRow | undefined; expiresAt: number }>();
 const enterpriseMetaCache = new Map<string, { value: unknown; expiresAt: number }>();
 const requestViewDataCache = new WeakMap<FastifyRequest, Map<string, Promise<EnterpriseLayoutData>>>();
+const requestActiveTenantCache = new WeakMap<
+  FastifyRequest,
+  { key: string; promise: Promise<{ activeTenant: TenantSummary; authorizedTenants: TenantSummary[] }> }
+>();
 
 export function invalidateEnterpriseContextCache(prefix?: string): void {
   if (prefix) {
@@ -209,23 +213,34 @@ export async function resolveActiveTenant(req: FastifyRequest, ctx: AppContext):
   authorizedTenants: TenantSummary[];
 }> {
   const session = req.cmsSession!;
-  const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
   const requestedId = String(session.activeTenantId || req.cookies?.[ACTIVE_TENANT_COOKIE] || '').trim();
-  const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
-  if (matched) {
-    return { activeTenant: matched, authorizedTenants };
+  const cacheKey = `${session.adminId}:${session.role}:${requestedId}`;
+  const cached = requestActiveTenantCache.get(req);
+  if (cached && cached.key === cacheKey) {
+    return cached.promise;
   }
-  const fallback = authorizedTenants[0] || {
-    tenant_id: PRIMARY_TENANT_ID,
-    name: ctx.configStore.get()?.siteName || 'Primary Organization',
-    slug: 'primary-organization',
-    status: 'active',
-    is_primary: 1,
-    central_ref: null,
-    contact_email: session.email,
-    created_at: new Date().toISOString(),
-  };
-  return { activeTenant: fallback, authorizedTenants };
+
+  const promise = (async () => {
+    const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
+    const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
+    if (matched) {
+      return { activeTenant: matched, authorizedTenants };
+    }
+    const fallback = authorizedTenants[0] || {
+      tenant_id: PRIMARY_TENANT_ID,
+      name: ctx.configStore.get()?.siteName || 'Primary Organization',
+      slug: 'primary-organization',
+      status: 'active',
+      is_primary: 1,
+      central_ref: null,
+      contact_email: session.email,
+      created_at: new Date().toISOString(),
+    };
+    return { activeTenant: fallback, authorizedTenants };
+  })();
+
+  requestActiveTenantCache.set(req, { key: cacheKey, promise });
+  return promise;
 }
 
 export function resolvePanelMode(req: FastifyRequest): PanelMode {
