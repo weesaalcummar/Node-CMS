@@ -604,6 +604,19 @@
           <div><div class="bh-hint">Active Release ID</div><div class="mono">{{ activePointer.activeVersion if activePointer else 'root' }}</div></div>
           <div><div class="bh-hint">Configured Source</div><div class="mono">{{ gitAuth.repository }} ({{ gitAuth.branch }})</div></div>
         </div>
+        {% if assetDiagnostics %}
+        <div class="bh-panel" style="margin-bottom:14px; background:var(--bg-subtle, rgba(15,23,42,0.03));">
+          <div class="bh-panel-body">
+            <div style="font-weight:600; margin-bottom:8px;">Asset Delivery Diagnostics (Read-Only)</div>
+            <div class="bh-form-grid">
+              <div><div class="bh-hint">Build Fingerprint</div><div class="mono">{{ assetDiagnostics.buildFingerprint }}</div></div>
+              <div><div class="bh-hint">Asset Base URL</div><div class="mono">{{ assetDiagnostics.assetBaseUrl }}/</div></div>
+              <div><div class="bh-hint">Expected CSS SHA-256</div><div class="mono">{{ assetDiagnostics.cssHash }}</div></div>
+              <div><div class="bh-hint">Expected JS SHA-256</div><div class="mono">{{ assetDiagnostics.jsHash }}</div></div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
         {% if deployLogs and deployLogs.length > 0 %}
         <div class="bh-log-box" style="max-height:240px; overflow:auto; margin-bottom:14px;">
           {% for d in deployLogs %}

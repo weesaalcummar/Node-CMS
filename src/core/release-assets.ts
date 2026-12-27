@@ -1,0 +1,144 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from './paths.js';
+import { CMS_VERSION } from './constants.js';
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.eot': 'application/vnd.ms-fontobject',
+  '.json': 'application/json; charset=utf-8',
+};
+
+const fingerprintCache = new Map<string, string>();
+const checksumCache = new Map<string, Record<string, string>>();
+
+function hashFilePrefix(filePath: string, len = 12): string {
+  try {
+    if (fs.existsSync(filePath)) {
+      return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').slice(0, len);
+    }
+  } catch {
+    // ignore unreadable asset
+  }
+  return '';
+}
+
+export function getBuildFingerprint(paths: Pick<AppPaths, 'appRoot' | 'releaseDir' | 'publicDir'>): string {
+  const cacheKey = `${paths.releaseDir || paths.appRoot}:${paths.publicDir}`;
+  const cached = fingerprintCache.get(cacheKey);
+  if (cached) return cached;
+
+  const h = crypto.createHash('sha256');
+  h.update(CMS_VERSION);
+
+  const biDir = paths.releaseDir || paths.appRoot;
+  const biPath = path.join(biDir, 'BUILD-INFO.json');
+  if (fs.existsSync(biPath)) {
+    try {
+      h.update(fs.readFileSync(biPath));
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const rel of ['assets/css/baskethunt.css', 'assets/js/cms.js', 'assets/js/htmx.min.js', 'assets/js/alpine.min.js']) {
+    const full = path.join(paths.publicDir, rel);
+    if (fs.existsSync(full)) {
+      try {
+        h.update(fs.readFileSync(full));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const safeVer = CMS_VERSION.replace(/[^a-zA-Z0-9.-]/g, '');
+  const fp = `${safeVer}-${h.digest('hex').slice(0, 12)}`;
+  fingerprintCache.set(cacheKey, fp);
+  return fp;
+}
+
+export function cmsAssetUrl(pathsOrFingerprint: Pick<AppPaths, 'appRoot' | 'releaseDir' | 'publicDir'> | string, relPath: string): string {
+  const fp = typeof pathsOrFingerprint === 'string' ? pathsOrFingerprint : getBuildFingerprint(pathsOrFingerprint);
+  const cleanRel = String(relPath || '').replace(/^\/+/, '').replace(/^assets\//, '');
+  return `/cms-assets/${encodeURIComponent(fp)}/${cleanRel}`;
+}
+
+export function getReleaseAssetChecksums(paths: Pick<AppPaths, 'publicDir'>): Record<string, string> {
+  const cached = checksumCache.get(paths.publicDir);
+  if (cached) return cached;
+
+  const tracked = [
+    'css/baskethunt.css',
+    'js/cms.js',
+    'js/htmx.min.js',
+    'js/alpine.min.js',
+    'images/logo-mark.svg',
+    'images/site-icon.svg',
+    'images/baskethunt-wordmark.svg',
+  ];
+  const result: Record<string, string> = {};
+  for (const rel of tracked) {
+    const full = path.join(paths.publicDir, 'assets', rel);
+    const hash = hashFilePrefix(full, 12);
+    if (hash) result[rel] = hash;
+  }
+  checksumCache.set(paths.publicDir, result);
+  return result;
+}
+
+export function resolveSafeReleaseAsset(
+  paths: Pick<AppPaths, 'publicDir'>,
+  rawSubpath: string
+): { filePath: string; mimeType: string; etag: string } | null {
+  if (!rawSubpath || rawSubpath.includes('\0') || rawSubpath.includes('\\')) {
+    return null;
+  }
+  let decoded = rawSubpath;
+  try {
+    decoded = decodeURIComponent(rawSubpath);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) {
+    return null;
+  }
+  const normalized = path.posix.normalize('/' + decoded).replace(/^\/+/, '');
+  if (!normalized || normalized.startsWith('..') || normalized.split('/').some((seg) => seg === '..' || seg.startsWith('.'))) {
+    return null;
+  }
+
+  const assetsRoot = path.resolve(paths.publicDir, 'assets');
+  const resolved = path.resolve(assetsRoot, normalized);
+  if (!resolved.startsWith(assetsRoot + path.sep)) {
+    return null;
+  }
+
+  const ext = path.extname(resolved).toLowerCase();
+  const mimeType = MIME_BY_EXT[ext];
+  if (!mimeType) {
+    return null;
+  }
+
+  try {
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile()) return null;
+    const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+    return { filePath: resolved, mimeType, etag };
+  } catch {
+    return null;
+  }
+}

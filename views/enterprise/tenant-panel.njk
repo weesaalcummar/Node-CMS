@@ -184,7 +184,7 @@
             <form method="post" action="/admin/branding/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/admin/branding" /><input type="hidden" name="slot" value="header_logo" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
             {% endif %}
           </div>
-          <div class="bh-brand-preview-box"><img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" /></div>
+          <div class="bh-brand-preview-box"><img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" /></div>
           <form method="post" action="/admin/branding/branding-asset?slot=header_logo&redirect_to=/admin/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
             {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop header logo or click', submitLabel='Update Header Logo', compact=true) }}
           </form>
@@ -196,7 +196,7 @@
             <form method="post" action="/admin/branding/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/admin/branding" /><input type="hidden" name="slot" value="collapse_logo" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
             {% endif %}
           </div>
-          <div class="bh-brand-preview-box"><img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" /></div>
+          <div class="bh-brand-preview-box"><img src="{{ activeBranding.collapseLogoUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" /></div>
           <form method="post" action="/admin/branding/branding-asset?slot=collapse_logo&redirect_to=/admin/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
             {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop square mark or click', submitLabel='Update Collapsed Icon', compact=true) }}
           </form>
@@ -208,7 +208,7 @@
             <form method="post" action="/admin/branding/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/admin/branding" /><input type="hidden" name="slot" value="favicon" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
             {% endif %}
           </div>
-          <div class="bh-brand-preview-box"><img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Favicon Preview" style="max-width:36px; max-height:36px;" /></div>
+          <div class="bh-brand-preview-box"><img src="{{ activeBranding.faviconUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="Favicon Preview" style="max-width:36px; max-height:36px;" /></div>
           <form method="post" action="/admin/branding/branding-asset?slot=favicon&redirect_to=/admin/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
             {{ uploadDropzone(name='file', accept='image/jpeg,image/png,image/webp,image/x-icon,image/svg+xml,.jpg,.jpeg,.png,.webp,.ico,.svg', prompt='Drop .jpg / .png / .webp / .ico / .svg', submitLabel='Update Favicon', compact=true) }}
           </form>

@@ -93,7 +93,7 @@
           {% endif %}
         </div>
         <div class="bh-brand-preview-box">
-          <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" />
+          <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" />
         </div>
         <form method="post" action="/super-admin/design/branding-asset?slot=header_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop wide logo or click', hint='Recommended: 180×36 px PNG/SVG', submitLabel='Update Header Logo', compact=true) }}
@@ -117,7 +117,7 @@
           {% endif %}
         </div>
         <div class="bh-brand-preview-box">
-          <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" />
+          <img src="{{ activeBranding.collapseLogoUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" />
         </div>
         <form method="post" action="/super-admin/design/branding-asset?slot=collapse_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop square mark or click', hint='Recommended: 64×64 px square', submitLabel='Update Collapsed Icon', compact=true) }}
@@ -141,7 +141,7 @@
           {% endif %}
         </div>
         <div class="bh-brand-preview-box">
-          <img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Site Favicon Preview" style="max-width:36px; max-height:36px;" />
+          <img src="{{ activeBranding.faviconUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="Site Favicon Preview" style="max-width:36px; max-height:36px;" />
         </div>
         <form method="post" action="/super-admin/design/branding-asset?slot=favicon&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           <div style="margin-bottom:6px; display:flex; align-items:center; gap:6px;">

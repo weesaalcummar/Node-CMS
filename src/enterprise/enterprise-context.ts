@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
+import { cmsAssetUrl } from '../core/release-assets.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
 
@@ -328,8 +329,8 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     collapse_logo_ref: null,
     favicon_ref: null,
     headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
-    collapseLogoUrl: '/assets/images/logo-mark.svg',
-    faviconUrl: '/assets/images/site-icon.svg',
+    collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+    faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: false,
     hasCustomCollapseLogo: false,
     hasCustomFavicon: false,
@@ -356,8 +357,8 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
-    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : '/assets/images/logo-mark.svg',
-    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
+    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,
@@ -452,10 +453,10 @@ async function buildEnterpriseViewDataInternal(
       : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse
       ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
-      : '/assets/images/logo-mark.svg',
+      : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     faviconUrl: hasFavicon
       ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-      : '/assets/images/logo-mark.svg',
+      : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,

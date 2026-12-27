@@ -43,6 +43,12 @@ import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
 import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
 import { regenerateMissingVariants } from '../enterprise/image-optimizer.js';
+import {
+  cmsAssetUrl,
+  getBuildFingerprint,
+  getReleaseAssetChecksums,
+  resolveSafeReleaseAsset,
+} from './release-assets.js';
 import { ACTIVE_PANEL_COOKIE } from '../enterprise/enterprise-context.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
@@ -259,11 +265,17 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     }
     return ctx.configStore.get()?.version || '1.1.7';
   };
+  const buildFingerprint = getBuildFingerprint(paths);
+  const assetChecksums = getReleaseAssetChecksums(paths);
+  env.addGlobal('buildFingerprint', buildFingerprint);
+  env.addGlobal('assetBaseUrl', `/cms-assets/${encodeURIComponent(buildFingerprint)}`);
+  env.addGlobal('assetChecksums', assetChecksums);
+  env.addGlobal('cmsAsset', (relPath: string) => cmsAssetUrl(buildFingerprint, relPath));
   env.addGlobal('assetVersions', {
-    css: hashAsset('assets/css/baskethunt.css'),
-    cmsJs: hashAsset('assets/js/cms.js'),
-    htmxJs: hashAsset('assets/js/htmx.min.js'),
-    alpineJs: hashAsset('assets/js/alpine.min.js'),
+    css: assetChecksums['css/baskethunt.css'] || hashAsset('assets/css/baskethunt.css'),
+    cmsJs: assetChecksums['js/cms.js'] || hashAsset('assets/js/cms.js'),
+    htmxJs: assetChecksums['js/htmx.min.js'] || hashAsset('assets/js/htmx.min.js'),
+    alpineJs: assetChecksums['js/alpine.min.js'] || hashAsset('assets/js/alpine.min.js'),
   });
   env.addFilter('datefmt', (val: string | Date | null | undefined, tz = 'UTC') => formatDateTime(val, tz));
   env.addFilter('shortid', (val: string | null | undefined, len = 12) => (val ? String(val).slice(0, len) : '—'));
@@ -368,12 +380,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
     }
 
-    if (urlPath !== '/' && !urlPath.startsWith('/public/') && !urlPath.startsWith('/assets/') &&
+    if (urlPath !== '/' && !urlPath.startsWith('/public/') && !urlPath.startsWith('/assets/') && !urlPath.startsWith('/cms-assets/') &&
         urlPath !== '/sitemap.xml' && urlPath !== '/robots.txt') {
       reply.header('X-Robots-Tag', 'noindex, nofollow');
     }
     // Never publicly cache authenticated/admin HTML pages
-    if (!urlPath.startsWith('/assets/')) {
+    if (!urlPath.startsWith('/assets/') && !urlPath.startsWith('/cms-assets/')) {
       reply.header('Cache-Control', 'no-store, private');
       reply.header('Pragma', 'no-cache');
     }
@@ -390,6 +402,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       ctx.maintenance.isActive() &&
       !isHealthProbe &&
       !urlPath.startsWith('/assets/') &&
+      !urlPath.startsWith('/cms-assets/') &&
       !urlPath.startsWith('/branding/public/') &&
       !urlPath.startsWith('/media/public/') &&
       !urlPath.startsWith('/updates/jobs/') &&
@@ -405,6 +418,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
     if (
       !urlPath.startsWith('/assets/') &&
+      !urlPath.startsWith('/cms-assets/') &&
       !urlPath.startsWith('/branding/public/') &&
       !urlPath.startsWith('/media/public/') &&
       !isHealthProbe
@@ -487,6 +501,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       urlPath === '/readyz' ||
       urlPath === '/api/v1/health' ||
       urlPath.startsWith('/assets/') ||
+      urlPath.startsWith('/cms-assets/') ||
       urlPath.startsWith('/branding/public/') ||
       urlPath.startsWith('/media/public/') ||
       urlPath === '/public' ||
@@ -505,9 +520,32 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     if (!allowed) return reply;
   });
 
+  // Dedicated release-aware asset delivery route (bypasses upstream /assets/* document root caches)
+  app.get('/cms-assets/:fingerprint/*', async (req, reply) => {
+    const params = req.params as { fingerprint: string; '*': string };
+    if (!params.fingerprint || params.fingerprint !== buildFingerprint) {
+      return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Asset fingerprint mismatch or expired release.' });
+    }
+    const asset = resolveSafeReleaseAsset(paths, params['*'] || '');
+    if (!asset) {
+      return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Asset not found.' });
+    }
+    if (req.headers['if-none-match'] === asset.etag) {
+      return reply.code(304).send();
+    }
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('ETag', asset.etag);
+    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    if (asset.mimeType === 'image/svg+xml') {
+      reply.header('Content-Security-Policy', 'sandbox');
+    }
+    const stream = fs.createReadStream(asset.filePath);
+    return reply.type(asset.mimeType).send(stream);
+  });
+
   // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
   // Notice fastifyStatic serves from paths.publicDir + '/assets/'
-  app.get('/favicon.ico', async (_req, reply) => reply.redirect('/assets/images/site-icon.svg'));
+  app.get('/favicon.ico', async (_req, reply) => reply.redirect(cmsAssetUrl(buildFingerprint, 'images/site-icon.svg')));
 
   // Register modular route groups
   registerCommWorkerHandler(ctx);

@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from '../core/constants.js';
+import { getBuildFingerprint, getReleaseAssetChecksums } from '../core/release-assets.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { verifyPassword } from '../auth/password.js';
@@ -403,6 +404,17 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       latestLogs,
       isLocked: ctx.updateEngine.isUpdateLocked(),
       maintenance: ctx.maintenance.getState(),
+      assetDiagnostics: (() => {
+        const fp = getBuildFingerprint(ctx.paths);
+        const sums = getReleaseAssetChecksums(ctx.paths);
+        return {
+          buildFingerprint: fp,
+          assetBaseUrl: `/cms-assets/${encodeURIComponent(fp)}`,
+          cssHash: sums['css/baskethunt.css'] || '—',
+          jsHash: sums['js/cms.js'] || '—',
+          releaseDir: ctx.paths.releaseDir || ctx.paths.appRoot,
+        };
+      })(),
       maxUploadLabel: formatBytes(MAX_UPLOAD_SIZE_BYTES),
       notice:
         query.status === 'backup_created'

@@ -23,10 +23,10 @@
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
     <a href="{% if panelMode == 'tenant_admin' %}/admin/users{% else %}/super-admin{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
       <span class="bh-brand-box bh-brand-box-expanded">
-        <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
+        <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
       </span>
       <span class="bh-brand-box bh-brand-box-mini">
-        <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" />
+        <img src="{{ activeBranding.collapseLogoUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" />
       </span>
     </a>
 
