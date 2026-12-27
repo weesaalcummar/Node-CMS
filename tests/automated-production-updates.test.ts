@@ -276,11 +276,12 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
       site:{siteName:'Test schedule',siteUrl:'http://localhost',timezone:'UTC',language:'en'},
       admin:{fullName:'Test Owner',email,password,confirmPassword:password}
     });
-    const release = '1.0.0-b20261122222222.abcdef12';
+    const curVer = ctx.configStore.getCurrentVersion();
+    const release = `${curVer}-b20261122222222.abcdef12`;
     const dest = path.join(ctx.paths.releasesRoot, release);
     fs.cpSync('dist', path.join(dest, 'dist'), {recursive:true});
     ctx.releaseManager.upsertRegistryEntry({
-      releaseId:release,version:'1.0.0',productionCommitSha:'a'.repeat(40),sourceCommitSha:null,
+      releaseId:release,version:curVer,productionCommitSha:'a'.repeat(40),sourceCommitSha:null,
       buildTimestamp:null,downloadedAt:new Date().toISOString(),validationStatus:'valid',status:'staged'
     });
     const session = await ctx.sessions.create({adminId:1,ipAddress:'127.0.0.1',userAgent:'test'});

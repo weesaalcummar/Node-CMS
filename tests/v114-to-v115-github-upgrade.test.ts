@@ -214,6 +214,89 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
     });
     assert.equal(favUp.status, 302);
     assert.match(String(favUp.headers.get('location')), /asset_uploaded/);
+
+    // 8. Git-based rollback to v1.1.4 (using backup snapshot created during Git activation)
+    const updV115Html = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
+    const csrfV115 = updV115Html.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
+    const backupId = updV115Html.match(/openRollback\('([^']+)'/)?.[1];
+    assert.ok(backupId, 'Expected backup snapshot ID after Git-based v1.1.5 upgrade');
+
+    const rbkRes = await fetch(`${baseUrl}/super-admin/updates/rollback`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({
+        _csrf: csrfV115,
+        backup_id: backupId,
+        confirm_rollback: 'yes',
+        confirm_password: 'OwnerPassword123!',
+      }),
+    });
+    assert.ok(rbkRes.status === 200 || rbkRes.status === 302);
+
+    let rolledBack = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        const updCheck = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+        if (updCheck.status === 200 && (await updCheck.text()).includes('v1.1.4')) {
+          rolledBack = true;
+          break;
+        }
+      } catch {
+        // restarting
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.equal(rolledBack, true, 'Failed to roll back to v1.1.4 after Git upgrade');
+
+    // 9. Git-based reinstallation of v1.1.5 from v1.1.4 + data preservation check
+    let updReHtml = '';
+    for (let i = 0; i < 40; i++) {
+      const r = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } });
+      if (r.status === 200) {
+        updReHtml = await r.text();
+        if (!updReHtml.includes('Server maintenance')) break;
+      }
+      await new Promise((r2) => setTimeout(r2, 250));
+    }
+    const csrfRe = updReHtml.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
+    const dl2 = await fetch(`${baseUrl}/updates/git/download`, {
+      method: 'POST',
+      headers: { accept: 'application/json', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({ _csrf: csrfRe }),
+    });
+    const dl2Json = (await dl2.json()) as { ok: boolean; release?: { releaseId: string } };
+    assert.equal(dl2.status, 200, `Re-download failed: ${JSON.stringify(dl2Json)}`);
+    await fetch(`${baseUrl}/updates/git/activate`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
+      body: new URLSearchParams({
+        _csrf: csrfRe,
+        release_id: dl2Json.release!.releaseId,
+        action: 'now',
+        confirm_activate: 'yes',
+        confirm_password: 'OwnerPassword123!',
+      }),
+    });
+
+    let reinstalled = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
+        if (sa.status === 200) {
+          const body = await sa.text();
+          if (body.includes('v1.1.5') && body.includes('GitHub Upgrade Org') && body.includes('owner@gh.test')) {
+            reinstalled = true;
+            break;
+          }
+        }
+      } catch {
+        // restarting
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.equal(reinstalled, true, 'Failed to reinstall v1.1.5 via Git updater after rollback');
   } finally {
     child.kill('SIGTERM');
     await new Promise<void>((resolve) => {

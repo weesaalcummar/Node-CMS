@@ -1316,6 +1316,7 @@ export async function dispatchSubChannelMessage(
     idempotencyKey?: string;
     actorEmail?: string;
     maxAttempts?: number;
+    existingMessageId?: string;
   }
 ): Promise<{ messageId: string; status: string; providerMessageId: string | null; deduplicated: boolean }> {
   const db = ctx.dbManager.get();
@@ -1361,14 +1362,16 @@ export async function dispatchSubChannelMessage(
     throw new Error(`${params.channelKey.toUpperCase()} gateway API key is not configured.`);
   }
 
-  const messageId = `msg_${crypto.randomBytes(8).toString('hex')}`;
+  const messageId = params.existingMessageId || `msg_${crypto.randomBytes(8).toString('hex')}`;
   const now = new Date().toISOString();
-  await db.query(
-    `INSERT INTO ${db.table('comm_messages')}
-      (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?)`,
-    [messageId, idempotencyKey, params.tenantId, params.channelKey, params.recipient, params.body.slice(0, 120), cfg.centralProviderUrl ? 'central' : 'local', null, now]
-  );
+  if (!params.existingMessageId) {
+    await db.query(
+      `INSERT INTO ${db.table('comm_messages')}
+        (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?)`,
+      [messageId, idempotencyKey, params.tenantId, params.channelKey, params.recipient, params.body.slice(0, 120), cfg.centralProviderUrl ? 'central' : 'local', null, now]
+    );
+  }
 
   const maxAttempts = Math.min(5, Math.max(1, params.maxAttempts ?? 3));
   let finalStatus = 'failed';
@@ -1650,6 +1653,7 @@ export function registerCommWorkerHandler(ctx: AppContext): void {
         body: payload.body,
         idempotencyKey: payload.idempotencyKey,
         maxAttempts: 1,
+        existingMessageId: payload.messageId,
       });
       if (res.status !== 'submitted' && res.status !== 'delivered') {
         throw new Error(`Provider returned status ${res.status}`);

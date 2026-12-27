@@ -59,7 +59,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha,
           date: gitState.availableBuildTimestamp, summary: 'Production build',
         }]) : [];
-    const installedVersion = semver.valid(ctx.configStore.getCurrentVersion()) || semver.valid(CMS_VERSION) || '1.0.0';
+    // Use actual running compiled CMS_VERSION as the single primary version source of truth
+    const installedVersion = semver.valid(CMS_VERSION) || '1.0.0';
     const rawIncoming = candidates.filter(item => !installed.has(item.sha));
 
     // Separate same-version repair builds from normal semver upgrades; exclude older/equal versions
@@ -222,15 +223,21 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     }));
 
     const verifiedRunningAfterActivate =
+      actState?.status === 'completed' &&
       !ctx.updateEngine.isUpdateLocked() &&
       !ctx.maintenance.getState()?.active &&
-      (!actState || actState?.status === 'completed' || actState?.status !== 'failed') &&
-      gitBuild?.version === CMS_VERSION;
+      pendingMigrations.pendingCount === 0 &&
+      gitBuild?.version === CMS_VERSION &&
+      Boolean(
+        activePointer?.activeVersion &&
+          (!actState?.release || activePointer.activeVersion === actState.release || activePointer.activeVersion.startsWith(CMS_VERSION))
+      );
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
       title: `Update Center · ${PRODUCT_NAME}`,
       activeNav: 'updates',
+      installedVersion,
       session,
       ...enterprise,
       csrfToken: session.csrfToken,
@@ -555,8 +562,73 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
+    const body = (req.body || {}) as Record<string, string>;
+    const requestedSha = String(body.target_sha || '').trim();
+    const requestedVersion = String(body.target_version || '').replace(/^v/i, '').trim();
+
     try {
-      const entry = await ctx.gitReleaseService.downloadAndStageUpdate({ actor: session.email });
+      const installedVersion = semver.valid(CMS_VERSION) || '1.0.0';
+      const gitState = ctx.gitReleaseService.getState();
+      const releaseRegistry = ctx.releaseManager.listRegistry();
+      const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
+      const installed = new Set([
+        gitBuild.commitSha,
+        ...releaseRegistry
+          .filter((item) => item.status === 'active' || item.status === 'previous' || item.activatedAt)
+          .map((item) => item.productionCommitSha),
+      ]);
+      const head = gitState.availableCommitSha;
+      const candidates =
+        head && gitState.lastCheckStatus === 'update_available' && !installed.has(head)
+          ? gitState.incoming?.[0]?.sha === head
+            ? gitState.incoming
+            : [{ sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha, date: gitState.availableBuildTimestamp, summary: '' }]
+          : [];
+      const seen = new Set<string>();
+      const eligibleDesc = candidates.filter((item) => {
+        if (installed.has(item.sha)) return false;
+        const v = semver.valid(item.version);
+        if (!v || semver.lte(v, installedVersion)) return false;
+        if (seen.has(v)) return false;
+        seen.add(v);
+        return true;
+      });
+      const eligible = eligibleDesc.slice().reverse();
+
+      let targetSha = requestedSha || undefined;
+      if (eligible.length > 0) {
+        const chosen = requestedSha
+          ? eligible.find((e) => e.sha === requestedSha)
+          : requestedVersion
+            ? eligible.find((e) => semver.valid(e.version) === semver.valid(requestedVersion))
+            : eligible[eligible.length - 1];
+        if (!chosen && (requestedSha || requestedVersion)) {
+          throw new Error('Selected update is no longer eligible for this installation.');
+        }
+        if (chosen) {
+          const chosenMeta = getStructuredReleaseMetadata(chosen.version, {
+            appRoot: ctx.paths.appRoot,
+            releasesRoot: ctx.paths.releaseDir,
+            date: chosen.date,
+          });
+          const compat = isReleaseCompatibleWithInstalled(chosenMeta, installedVersion);
+          if (!compat.compatible) {
+            throw new Error(compat.reason || 'Selected release is not compatible with the running CMS version.');
+          }
+          const canCumulative =
+            eligible.length === 1 ||
+            eligible.every((b) => {
+              const m = getStructuredReleaseMetadata(b.version, { appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
+              return isReleaseCompatibleWithInstalled(m, installedVersion).compatible && m.cumulativeUpgradeSupported && !m.requiresSequentialFrom?.length;
+            });
+          if (!canCumulative && eligible[0] && chosen.sha !== eligible[0].sha) {
+            throw new Error(`Sequential upgrade required: install v${eligible[0].version} before v${chosen.version}.`);
+          }
+          targetSha = chosen.sha;
+        }
+      }
+
+      const entry = await ctx.gitReleaseService.downloadAndStageUpdate({ actor: session.email, targetSha });
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, release: entry });
       }
@@ -634,6 +706,26 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (body.action && !['now', 'schedule', 'cancel'].includes(body.action)) throw new Error('Invalid update action.');
       if (body.action === 'schedule' && !time) throw new Error('Choose a date and time.');
       const release = String(body.release_id || '').trim();
+      if (!cancel && release) {
+        const regEntry = ctx.releaseManager.listRegistry().find((r) => r.releaseId === release);
+        if (regEntry) {
+          const instVer = semver.valid(CMS_VERSION) || '1.0.0';
+          const targetVer = semver.valid(regEntry.version);
+          if (targetVer && semver.lt(targetVer, instVer)) {
+            throw new Error(`Cannot install older version v${targetVer} over running v${instVer}. Use Rollback instead.`);
+          }
+          const regMeta = getStructuredReleaseMetadata(regEntry.version, {
+            appRoot: ctx.paths.appRoot,
+            releasesRoot: ctx.paths.releaseDir,
+          });
+          if (targetVer && semver.gt(targetVer, instVer)) {
+            const compat = isReleaseCompatibleWithInstalled(regMeta, instVer);
+            if (!compat.compatible) {
+              throw new Error(compat.reason || 'Staged release failed compatibility verification.');
+            }
+          }
+        }
+      }
       const plan = queue.submit(release, session.adminId, session.email,
         body.action === 'schedule' ? time : '', body.approve_risky_migrations === 'yes', cancel);
       await ctx.audit.log({

@@ -619,7 +619,7 @@ export class GitReleaseService {
     };
   }
 
-  public async downloadAndStageUpdate(options?: { skipNpmInstall?: boolean; actor?: string }): Promise<ReleaseRegistryEntry> {
+  public async downloadAndStageUpdate(options?: { skipNpmInstall?: boolean; actor?: string; targetSha?: string }): Promise<ReleaseRegistryEntry> {
     acquireExclusiveLock(
       this.getLockPath(),
       { scope: 'git-download' },
@@ -637,20 +637,22 @@ export class GitReleaseService {
       this.saveState({ downloadError: null, downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
       fs.mkdirSync(this.opts.paths.tempDir, { recursive: true, mode: 0o750 });
 
-      let commitSha = '';
+      let commitSha = options?.targetSha && /^[a-f0-9]{40}$/i.test(options.targetSha) ? options.targetSha : '';
       if (useGitHubHttpsApi && patToken) {
-        const branchMeta = await withNetworkRetry(async () => {
-          const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
-            headers: {
-              Authorization: `Bearer ${patToken}`,
-              Accept: 'application/vnd.github+json',
-              'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
-            },
+        if (!commitSha) {
+          const branchMeta = await withNetworkRetry(async () => {
+            const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+              headers: {
+                Authorization: `Bearer ${patToken}`,
+                Accept: 'application/vnd.github+json',
+                'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+              },
+            });
+            if (!r.ok) throw new Error(`GitHub API returned HTTP ${r.status}`);
+            return (await r.json()) as { commit?: { sha?: string } };
           });
-          if (!r.ok) throw new Error(`GitHub API returned HTTP ${r.status}`);
-          return (await r.json()) as { commit?: { sha?: string } };
-        });
-        commitSha = branchMeta.commit?.sha || '';
+          commitSha = branchMeta.commit?.sha || '';
+        }
         if (!/^[a-f0-9]{40}$/i.test(commitSha)) {
           throw new UpdateError(`Unable to resolve commit SHA for ${repository}@${branch}.`, 'git-stage');
         }
@@ -696,13 +698,15 @@ export class GitReleaseService {
         await extractTarGzSecure(tarPath, tempCloneDir, { stripComponents: 1 });
         fs.rmSync(tarPath, { force: true });
       } else {
+        const cloneArgs = commitSha
+          ? ['clone', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir]
+          : ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir];
         await withNetworkRetry(() =>
-          execFileAsync(
-            'git',
-            ['clone', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, tempCloneDir],
-            { env: gitEnv, timeoutMs: 120_000 }
-          )
+          execFileAsync('git', cloneArgs, { env: gitEnv, timeoutMs: 120_000 })
         );
+        if (commitSha) {
+          await execFileAsync('git', ['checkout', commitSha], { cwd: tempCloneDir });
+        }
         const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: tempCloneDir });
         commitSha = shaOut.trim();
       }

@@ -821,26 +821,38 @@ export async function handleOidcCallback(
 
   let adminRow = existingBySub.rows[0];
   if (!adminRow && cfg.preset && cfg.preset !== primaryProvider) {
-    const legacyPresetMatch = await db.query<{
-      id: number;
-      email: string;
-      full_name: string;
-      role: string;
-      status: string;
-      mfa_enabled: number;
-    }>(
-      `SELECT id, email, full_name, role, status, mfa_enabled
-         FROM ${db.table('administrators')}
-        WHERE oidc_provider = ? AND oidc_subject = ?
-        LIMIT 1`,
-      [cfg.preset, subject]
-    );
-    if (legacyPresetMatch.rows[0]) {
-      adminRow = legacyPresetMatch.rows[0];
-      await db.query(
-        `UPDATE ${db.table('administrators')} SET oidc_provider = ?, updated_at = ? WHERE id = ?`,
-        [primaryProvider, now, adminRow.id]
+    // Only permit one-time legacy preset migration when issuer provenance matches the preset's expected issuer host or explicit linking is enabled
+    const presetDefaultIssuer = (OIDC_PRESETS[cfg.preset]?.issuer || '').trim().replace(/\/+$/, '');
+    let sameIssuerOrigin = false;
+    try {
+      if (presetDefaultIssuer && issuerKey) {
+        sameIssuerOrigin = new URL(presetDefaultIssuer).origin === new URL(issuerKey).origin;
+      }
+    } catch {
+      sameIssuerOrigin = false;
+    }
+    if (sameIssuerOrigin || cfg.allowTrustedEmailLinking) {
+      const legacyPresetMatch = await db.query<{
+        id: number;
+        email: string;
+        full_name: string;
+        role: string;
+        status: string;
+        mfa_enabled: number;
+      }>(
+        `SELECT id, email, full_name, role, status, mfa_enabled
+           FROM ${db.table('administrators')}
+          WHERE oidc_provider = ? AND oidc_subject = ?
+          LIMIT 1`,
+        [cfg.preset, subject]
       );
+      if (legacyPresetMatch.rows[0]) {
+        adminRow = legacyPresetMatch.rows[0];
+        await db.query(
+          `UPDATE ${db.table('administrators')} SET oidc_provider = ?, updated_at = ? WHERE id = ?`,
+          [primaryProvider, now, adminRow.id]
+        );
+      }
     }
   }
 

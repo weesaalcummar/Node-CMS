@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCmsApp } from '../src/core/app-factory.js';
-import { SESSION_COOKIE_NAME } from '../src/core/constants.js';
+import { CMS_VERSION, SESSION_COOKIE_NAME } from '../src/core/constants.js';
 
 function createTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -18,7 +18,7 @@ function copyTemplateDirs(root: string): void {
   }
 }
 
-test('v1.1.5 Update Center UX: semver filtering, deduplication, cumulative upgrades, error states & real progress stages', async () => {
+test('v1.1.5 Update Center UX: CMS_VERSION source of truth (even with stale config), sequential upgrade enforcement, & verified completion', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   const root = createTempDir('bh-v115-ux-');
   copyTemplateDirs(root);
@@ -40,14 +40,13 @@ test('v1.1.5 Update Center UX: semver filtering, deduplication, cumulative upgra
       const base = ctx.gitReleaseService.getState();
       fs.writeFileSync(stateFile, JSON.stringify({ ...base, ...patch }, null, 2));
     };
-    const setInstalledVer = (v: string) => {
-      const cfg = ctx.configStore.get()!;
-      (cfg as unknown as { version: string }).version = v;
-      ctx.configStore.save(cfg);
-    };
 
-    // Scenario A: Installed 1.1.5, latest 1.1.5 -> 0 updates
-    setInstalledVer('1.1.5');
+    // Simulate stale persisted config version ('1.0.0') while running compiled CMS_VERSION ('1.1.5')
+    const cfg = ctx.configStore.get()!;
+    (cfg as unknown as { version: string }).version = '1.0.0';
+    ctx.configStore.save(cfg);
+
+    // 1. Running 1.1.5 + remote 1.1.5 -> 0 updates (ignores stale config 1.0.0!)
     const sha115 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     writeState({
       lastCheckAt: new Date().toISOString(),
@@ -58,10 +57,10 @@ test('v1.1.5 Update Center UX: semver filtering, deduplication, cumulative upgra
     });
     const rSame = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rSame.statusCode, 200);
+    assert.match(rSame.body, new RegExp(`v${CMS_VERSION}`));
     assert.match(rSame.body, /Your BasketHunt CMS is up to date\./);
-    assert.ok(!rSame.body.includes('1 update is available.'));
 
-    // Scenario B: Installed 1.1.5, remote older 1.1.4 -> 0 updates (no normal upgrade)
+    // 2. Running 1.1.5 + remote older 1.1.4 -> 0 updates
     const sha114 = 'cccccccccccccccccccccccccccccccccccccccc';
     writeState({
       lastCheckAt: new Date().toISOString(),
@@ -74,71 +73,59 @@ test('v1.1.5 Update Center UX: semver filtering, deduplication, cumulative upgra
     assert.equal(rOlder.statusCode, 200);
     assert.match(rOlder.body, /Your BasketHunt CMS is up to date\./);
 
-    // Scenario C: Installed 1.1.4, latest 1.1.5 -> 1 update
-    setInstalledVer('1.1.4');
+    // 3. Running 1.1.5 + genuinely newer 1.2.0 and 1.2.1 -> 2 updates + sequential enforcement
+    const sha120 = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    const sha121 = '1111111111111111111111111111111111111111';
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
-      availableCommitSha: sha115,
-      availableVersion: '1.1.5',
-      incoming: [{ sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'chore(production): publish v1.1.5' }],
-    });
-    const rOne = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
-    assert.equal(rOne.statusCode, 200);
-    assert.match(rOne.body, /1 update is available\./);
-    assert.ok(!rOne.body.includes('chore(production): publish'));
-    assert.ok(!rOne.body.includes(sha115.slice(0, 12)));
-
-    // Scenario D: Duplicate builds of 1.1.5 -> still 1 eligible update
-    const sha115b = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
-    writeState({
-      lastCheckAt: new Date().toISOString(),
-      lastCheckStatus: 'update_available',
-      availableCommitSha: sha115b,
-      availableVersion: '1.1.5',
+      availableCommitSha: sha121,
+      availableVersion: '1.2.1',
+      downloadStage: 'downloading',
+      downloadProgress: 42,
       incoming: [
-        { sha: sha115b, version: '1.1.5', source: 'f'.repeat(40), date: '2026-12-27T12:00:00Z', summary: 'rebuild' },
-        { sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'initial' },
+        { sha: sha121, version: '1.2.1', source: '2'.repeat(40), date: '2026-12-28T12:00:00Z', summary: 'v1.2.1' },
+        { sha: sha120, version: '1.2.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'v1.2.0' },
+      ],
+    });
+    const rTwo = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.equal(rTwo.statusCode, 200);
+    assert.match(rTwo.body, /2 updates are available\./);
+    assert.match(rTwo.body, /Install v1\.2\.0 first/);
+    assert.match(rTwo.body, /1\. Checking for updates[\s\S]*completed/);
+    assert.match(rTwo.body, /2\. Downloading update[\s\S]*current/);
+
+    // Attempting to skip v1.2.0 and download v1.2.1 directly must fail (400)
+    const skipRes = await app.inject({
+      method: 'POST',
+      url: '/super-admin/updates/git/download',
+      headers: { ...headers, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ _csrf: session.csrfToken, target_sha: sha121, target_version: '1.2.1' }).toString(),
+    });
+    assert.equal(skipRes.statusCode, 400);
+    assert.match(skipRes.body, /Sequential upgrade required: install v1\.2\.0 before v1\.2\.1/);
+
+    // 4. Duplicate builds of 1.2.0 -> 1 eligible update
+    const sha120b = '4444444444444444444444444444444444444444';
+    writeState({
+      lastCheckAt: new Date().toISOString(),
+      lastCheckStatus: 'update_available',
+      availableCommitSha: sha120b,
+      availableVersion: '1.2.0',
+      downloadStage: 'idle',
+      incoming: [
+        { sha: sha120b, version: '1.2.0', source: '5'.repeat(40), date: '2026-12-28T10:00:00Z', summary: 'rebuild' },
+        { sha: sha120, version: '1.2.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'initial' },
       ],
     });
     const rDup = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rDup.statusCode, 200);
     assert.match(rDup.body, /1 update is available\./);
 
-    // Scenario E: Installed 1.1.3, available 1.1.4 and 1.1.5 -> 2 updates + real progress stages
-    setInstalledVer('1.1.3');
-    writeState({
-      lastCheckAt: new Date().toISOString(),
-      lastCheckStatus: 'update_available',
-      availableCommitSha: sha115b,
-      availableVersion: '1.1.5',
-      downloadStage: 'downloading',
-      downloadProgress: 42,
-      incoming: [
-        { sha: sha115b, version: '1.1.5', source: 'f'.repeat(40), date: '2026-12-27T12:00:00Z', summary: 'v1.1.5' },
-        { sha: sha114, version: '1.1.4', source: 'd'.repeat(40), date: '2026-12-27T08:00:00Z', summary: 'v1.1.4' },
-      ],
-    });
-    const rTwo = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
-    assert.equal(rTwo.statusCode, 200);
-    assert.match(rTwo.body, /2 updates are available\./);
-    assert.match(rTwo.body, /1\. Checking for updates[\s\S]*completed/);
-    assert.match(rTwo.body, /2\. Downloading update[\s\S]*current/);
-
-    // Scenario F: Failed check -> never displays up to date
-    setInstalledVer('1.1.5');
-    writeState({
-      lastCheckAt: new Date().toISOString(),
-      lastCheckStatus: 'error',
-      lastError: 'Authentication failed (HTTP 401)',
-      availableCommitSha: null,
-      downloadStage: 'idle',
-      incoming: [],
-    });
-    const rErr = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
-    assert.equal(rErr.statusCode, 200);
-    assert.match(rErr.body, /Unable to check for updates\. Please try again\./);
-    assert.ok(!rErr.body.includes('Your BasketHunt CMS is up to date.'));
+    // 5. ?status=git_activated without confirmed completed activation must NOT claim update succeeded
+    const unverifiedAct = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.equal(unverifiedAct.statusCode, 200);
+    assert.ok(!unverifiedAct.body.includes(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`));
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

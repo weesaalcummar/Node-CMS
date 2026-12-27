@@ -113,14 +113,14 @@
       <div class="bh-form-grid" style="margin-bottom:14px;">
         <div>
           <div class="bh-hint">Installed Version</div>
-          <div class="mono" style="font-weight:700;">v{{ cmsVersion }}</div>
+          <div class="mono" style="font-weight:700;">v{{ installedVersion or cmsVersion }}</div>
           {% if trustedKeys.length > 0 %}
           <div class="bh-hint" style="margin-top:2px;">Update signature verification is active.</div>
           {% endif %}
         </div>
         <div>
           <div class="bh-hint">Latest Available Version</div>
-          <div class="mono" style="font-weight:700;">{% if latestAvailableVersion %}v{{ latestAvailableVersion }}{% else %}v{{ cmsVersion }}{% endif %}</div>
+          <div class="mono" style="font-weight:700;">{% if latestAvailableVersion %}v{{ latestAvailableVersion }}{% else %}v{{ installedVersion or cmsVersion }}{% endif %}</div>
         </div>
         <div>
           <div class="bh-hint">Update Status</div>
@@ -233,6 +233,8 @@
             {% else %}
             <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <input type="hidden" name="target_sha" value="{{ latestBuild.sha }}" />
+              <input type="hidden" name="target_version" value="{{ latestBuild.meta.version }}" />
               <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
                 {{ icon('cloud-upload') }}
                 <span>Update to Latest Version (v{{ latestAvailableVersion }})</span>
@@ -279,10 +281,16 @@
                     <span>Install Update</span>
                   </button>
                 {% elif (build.isLatest or not canDirectCumulativeUpgrade) and session.role == 'super_admin' %}
+                  {% if not canDirectCumulativeUpgrade and not loop.first %}
+                  <span class="bh-chip-subtle">Install v{{ incomingBuilds[0].meta.version }} first</span>
+                  {% else %}
                   <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
                     <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                    <input type="hidden" name="target_sha" value="{{ build.sha }}" />
+                    <input type="hidden" name="target_version" value="{{ build.meta.version }}" />
                     <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Download Update</button>
                   </form>
+                  {% endif %}
                 {% else %}
                   <span class="bh-chip-subtle">Included in v{{ latestAvailableVersion }}</span>
                 {% endif %}

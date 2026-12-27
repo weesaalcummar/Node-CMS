@@ -123,8 +123,14 @@ test('v1.1.5 Full HTTP Workflows: Auto-worker Comm Outbox, Storage Checkpointed 
     assert.equal(deliveredSms[0]!.to, '+15551230001');
     assert.equal(deliveredSms[0]!.body, 'Queued from admin UI');
 
+    // Blocker 5: Verify exactly ONE canonical comm_messages row exists (no duplicate inserted by worker)
     const primaryRow = await ctx.dbManager.get().query<{ tenant_id: string }>(`SELECT tenant_id FROM bh_tenants WHERE is_primary = 1 LIMIT 1`);
     const primaryTenantId = primaryRow.rows[0]!.tenant_id;
+    const msgCnt = await ctx.dbManager.get().query<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM bh_comm_messages WHERE tenant_id = ?`,
+      [primaryTenantId]
+    );
+    assert.equal(Number(msgCnt.rows[0]?.cnt), 1, 'Expected exactly 1 canonical comm_messages row');
 
     // 2. Storage Management via authenticated HTTP routes (migrate -> rollback -> reconcile)
     const uploaded = await ctx.media.uploadMedia({
@@ -150,6 +156,50 @@ test('v1.1.5 Full HTTP Workflows: Auto-worker Comm Outbox, Storage Checkpointed 
     );
     await testStorageConnection(ctx, 'owner@http.local');
     await activateCloudStorage(ctx, 'owner@http.local');
+
+    // Blocker 6: Upload object under Provider A (s3_compatible), switch active provider to Provider B (cloudflare_r2),
+    // upload under Provider B, and verify BOTH remain independently accessible!
+    const objA = await ctx.media.uploadMedia({
+      tenantId: primaryTenantId,
+      ownerEmail: 'owner@http.local',
+      originalName: 'provider-a.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('from-provider-A'),
+    });
+    assert.equal(objA.provider, 's3_compatible');
+
+    await saveStorageConfiguration(
+      ctx,
+      {
+        providerType: 'cloudflare_r2',
+        bucket: 'bh-bucket-b',
+        region: 'auto',
+        endpoint: `http://127.0.0.1:${s3Port}`,
+        forcePathStyle: true,
+        prefix: 'r2',
+        accessKeyId: 'AKIA_R2',
+        secretAccessKey: 'SECRET_R2',
+      },
+      'owner@http.local'
+    );
+    await testStorageConnection(ctx, 'owner@http.local');
+    await activateCloudStorage(ctx, 'owner@http.local');
+
+    const objB = await ctx.media.uploadMedia({
+      tenantId: primaryTenantId,
+      ownerEmail: 'owner@http.local',
+      originalName: 'provider-b.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('from-provider-B'),
+    });
+    assert.equal(objB.provider, 'cloudflare_r2');
+
+    const readA = await app.inject({ method: 'GET', url: `/media/file/${objA.file_id}`, headers: saHeaders });
+    const readB = await app.inject({ method: 'GET', url: `/media/file/${objB.file_id}`, headers: saHeaders });
+    assert.equal(readA.statusCode, 200);
+    assert.equal(readA.body, 'from-provider-A');
+    assert.equal(readB.statusCode, 200);
+    assert.equal(readB.body, 'from-provider-B');
 
     const migRes = await app.inject({
       method: 'POST',

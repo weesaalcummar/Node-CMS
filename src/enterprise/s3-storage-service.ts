@@ -393,6 +393,17 @@ export async function saveStorageConfiguration(
       now,
     ]
   );
+  // Persist provider-keyed configuration snapshot so historical objects remain readable after provider switching
+  const provKey = `storage_provider_cfg:${providerType}`;
+  const exProv = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [provKey]);
+  if (exProv.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [JSON.stringify(nextConfig), now, provKey]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_providers', ?)`,
+      [provKey, JSON.stringify(nextConfig), now]
+    );
+  }
   await db.query(
     `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
      VALUES ('storage', 'configure_cloud', 'testing', ?, ?, ?)`,
@@ -581,14 +592,27 @@ export async function uploadObjectToCloud(params: {
   return { bucket: cfg.bucket, objectKey, etag };
 }
 
+async function getStorageConfigForProvider(ctx: AppContext, provider: string): Promise<StorageProviderConfig> {
+  const db = ctx.dbManager.get();
+  if (provider && provider !== 'local') {
+    const res = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
+      [`storage_provider_cfg:${provider}`]
+    );
+    if (res.rows[0]?.setting_value) {
+      return normalizeStorageConfig(res.rows[0].setting_value);
+    }
+  }
+  return (await getStorageState(ctx)).config;
+}
+
 export async function downloadObjectFromCloud(params: {
   ctx: AppContext;
   tenantId: string;
   storageRef: string;
   provider: string;
 }): Promise<{ body: Buffer; contentType: string | null } | null> {
-  const state = await getStorageState(params.ctx);
-  const cfg = state.config;
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return null;
   }
@@ -618,8 +642,7 @@ export async function deleteObjectFromCloud(params: {
   storageRef: string;
   provider: string;
 }): Promise<boolean> {
-  const state = await getStorageState(params.ctx);
-  const cfg = state.config;
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return false;
   }
@@ -999,7 +1022,7 @@ export async function runCheckpointedCloudMigration(
     }
   }
 
-  state.status = 'completed';
+  state.status = state.failed > 0 ? 'paused' : 'completed';
   state.updatedAt = new Date().toISOString();
   await saveStorageMigrationCheckpoint(ctx, tenantId, state);
   return state;
