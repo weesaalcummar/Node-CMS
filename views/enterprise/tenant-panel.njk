@@ -210,7 +210,7 @@
           </div>
           <div class="bh-brand-preview-box"><img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Favicon Preview" style="max-width:36px; max-height:36px;" /></div>
           <form method="post" action="/admin/branding/branding-asset?slot=favicon&redirect_to=/admin/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
-            {{ uploadDropzone(name='file', accept='image/png,image/x-icon,image/svg+xml,.ico,.png,.svg', prompt='Drop .ico / .png / .svg', submitLabel='Update Favicon', compact=true) }}
+            {{ uploadDropzone(name='file', accept='image/jpeg,image/png,image/webp,image/x-icon,image/svg+xml,.jpg,.jpeg,.png,.webp,.ico,.svg', prompt='Drop .jpg / .png / .webp / .ico / .svg', submitLabel='Update Favicon', compact=true) }}
           </form>
         </div>
       </div>

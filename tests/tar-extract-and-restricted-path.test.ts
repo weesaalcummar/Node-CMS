@@ -103,8 +103,8 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
 
   const validTarGz = await buildTarGzBuffer([
     { name: `${prefix}/`, type: 'directory' },
-    { name: `${prefix}/package.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.1.1', engines: { node: '>=20.0.0' } }) },
-    { name: `${prefix}/package-lock.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.1.1', lockfileVersion: 3 }) },
+    { name: `${prefix}/package.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', engines: { node: '>=20.0.0' } }) },
+    { name: `${prefix}/package-lock.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', lockfileVersion: 3 }) },
     { name: `${prefix}/app.cjs`, content: 'module.exports = { startupPreflight: () => ({ ok: true }) };\n' },
     { name: `${prefix}/bootstrap/supervisor.mjs`, content: 'export const ok = true;\n' },
     { name: `${prefix}/ecosystem.config.cjs`, content: 'module.exports = { apps: [] };\n' },
@@ -112,7 +112,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     { name: `${prefix}/dist/migrations/0001_initial_schema.js`, content: 'exports.ok = true;\n' },
     {
       name: `${prefix}/BUILD-INFO.json`,
-      content: JSON.stringify({ product: 'baskethunt-cms', version: '1.1.1', commitSha, buildTimestampUtc: new Date().toISOString() }),
+      content: JSON.stringify({ product: 'baskethunt-cms', version: '1.2.0', commitSha, buildTimestampUtc: new Date().toISOString() }),
     },
   ]);
 
@@ -135,7 +135,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
           {
             sha: commitSha,
             commit: {
-              message: `chore(production): publish v1.1.1 from ${'deadbeef'.repeat(5)}`,
+              message: `chore(production): publish v1.2.0 from ${'deadbeef'.repeat(5)}`,
               committer: { date: new Date().toISOString() },
             },
           },
@@ -182,7 +182,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     const check = await ctx.gitReleaseService.checkForUpdates();
     assert.equal(check.lastCheckStatus, 'update_available');
     assert.equal(check.availableCommitSha, commitSha);
-    assert.equal(check.availableVersion, '1.1.1');
+    assert.equal(check.availableVersion, '1.2.0');
 
     // 1. Failing tarball (symlink) cleans up temp .tar.gz and surfaces actionable downloadError
     serveBadTarball = true;
@@ -200,7 +200,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test' });
     const diagRes = await app.inject({
       method: 'GET',
-      url: '/updates/git/diagnostics',
+      url: '/super-admin/updates/git/diagnostics',
       headers: { cookie: `bh_cms_session=${session.rawToken}` },
     });
     assert.equal(diagRes.statusCode, 200);
@@ -208,7 +208,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
 
     const clearRes = await app.inject({
       method: 'POST',
-      url: '/updates/git/clear-failed',
+      url: '/super-admin/updates/git/clear-failed',
       headers: { cookie: `bh_cms_session=${session.rawToken}`, 'content-type': 'application/x-www-form-urlencoded' },
       payload: `_csrf=${session.csrfToken}`,
     });
@@ -218,7 +218,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     // 2. Valid tarball extracts purely in Node without `tar` or `git` on PATH
     serveBadTarball = false;
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@restricted.test' });
-    assert.equal(staged.version, '1.1.1');
+    assert.equal(staged.version, '1.2.0');
     assert.equal(staged.productionCommitSha, commitSha);
     assert.equal(ctx.gitReleaseService.getState().downloadProgress, 100);
     assert.equal(ctx.gitReleaseService.getState().downloadError, null);

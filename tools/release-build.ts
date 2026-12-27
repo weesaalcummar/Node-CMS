@@ -120,7 +120,10 @@ function pruneNonLinuxPrebuilds(nodeModulesDir: string): number {
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (/^(win32|darwin|android|ios)-/i.test(entry.name)) {
+        if (
+          /^(win32|darwin|android|ios)-/i.test(entry.name) ||
+          /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name)
+        ) {
           fs.rmSync(full, { recursive: true, force: true });
           removed += 1;
           continue;
@@ -297,7 +300,7 @@ export async function runReleaseBuild(): Promise<{
   try {
     fs.copyFileSync(pkgPath, path.join(stageDir, 'package.json'));
     fs.copyFileSync(lockPath, path.join(stageDir, 'package-lock.json'));
-    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], stageDir);
+    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=x64'], stageDir);
 
     const prodNodeModules = path.join(stageDir, 'node_modules');
     const prunedCount = pruneNonLinuxPrebuilds(prodNodeModules);

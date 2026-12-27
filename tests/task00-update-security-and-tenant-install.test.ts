@@ -131,7 +131,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     process.env.NODE_ENV = 'production';
     const updatesPageNoKey = await app.inject({
       method: 'GET',
-      url: '/updates',
+      url: '/super-admin/updates',
       headers: { cookie: cookieHeader(authCookies) },
     });
     assert.equal(updatesPageNoKey.statusCode, 200);
@@ -165,7 +165,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // 4. Open Update Security settings and validate + add keyPair1
     const secPage = await app.inject({
       method: 'GET',
-      url: '/settings/update-security',
+      url: '/super-admin/settings/update-security',
       headers: { cookie: cookieHeader(authCookies) },
     });
     assert.equal(secPage.statusCode, 200);
@@ -174,7 +174,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Reject private key via HTTP endpoint
     const validatePriv = await app.inject({
       method: 'POST',
-      url: '/settings/update-security/validate',
+      url: '/super-admin/settings/update-security/validate',
       headers: {
         cookie: cookieHeader(authCookies),
         'x-csrf-token': secCsrf,
@@ -188,7 +188,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Validate valid Ed25519 public key
     const validatePub = await app.inject({
       method: 'POST',
-      url: '/settings/update-security/validate',
+      url: '/super-admin/settings/update-security/validate',
       headers: {
         cookie: cookieHeader(authCookies),
         'x-csrf-token': secCsrf,
@@ -202,7 +202,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Reject wrong password on save
     const badPwdSave = await app.inject({
       method: 'POST',
-      url: '/settings/update-security/keys',
+      url: '/super-admin/settings/update-security/keys',
       headers: {
         cookie: cookieHeader(authCookies),
         accept: 'application/json',
@@ -220,7 +220,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Save & Activate valid key
     const goodSave = await app.inject({
       method: 'POST',
-      url: '/settings/update-security/keys',
+      url: '/super-admin/settings/update-security/keys',
       headers: {
         cookie: cookieHeader(authCookies),
         accept: 'application/json',
@@ -240,7 +240,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Duplicate key detection
     const dupSave = await app.inject({
       method: 'POST',
-      url: '/settings/update-security/keys',
+      url: '/super-admin/settings/update-security/keys',
       headers: {
         cookie: cookieHeader(authCookies),
         accept: 'application/json',
@@ -258,7 +258,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Update Center now shows active verification!
     const updatesPageActive = await app.inject({
       method: 'GET',
-      url: '/updates',
+      url: '/super-admin/updates',
       headers: { cookie: cookieHeader(authCookies) },
     });
     assert.match(updatesPageActive.body, /Update signature verification is active/);
@@ -312,7 +312,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     const tAuthCookies = { ...tLoginCookies, ...parseCookies(tLoginPost.headers['set-cookie']) };
     const tForbidden = await app.inject({
       method: 'GET',
-      url: '/settings/update-security',
+      url: '/super-admin/settings/update-security',
       headers: { cookie: cookieHeader(tAuthCookies) },
     });
     assert.equal(tForbidden.statusCode, 403);
@@ -333,7 +333,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     const authCookies2 = { ...loginCookies2, ...parseCookies(loginPost2.headers['set-cookie']) };
     const secPage2 = await app.inject({
       method: 'GET',
-      url: '/settings/update-security',
+      url: '/super-admin/settings/update-security',
       headers: { cookie: cookieHeader(authCookies2) },
     });
     const secCsrf2 = extractCsrfFromHtml(secPage2.body);
@@ -341,7 +341,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Block revoking the last active key via standard revoke
     const blockRevokeLast = await app.inject({
       method: 'POST',
-      url: `/settings/update-security/keys/${keyPair1.keyId}/revoke`,
+      url: `/super-admin/settings/update-security/keys/${keyPair1.keyId}/revoke`,
       headers: { cookie: cookieHeader(authCookies2), accept: 'application/json' },
       payload: { _csrf: secCsrf2, reason: 'Accidental', confirm_password: 'OwnerPassword123!' },
     });
@@ -350,7 +350,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     // Rotate keyPair1 -> keyPair2 (revoking keyPair1)
     const rotateRes = await app.inject({
       method: 'POST',
-      url: `/settings/update-security/keys/${keyPair1.keyId}/rotate`,
+      url: `/super-admin/settings/update-security/keys/${keyPair1.keyId}/rotate`,
       headers: { cookie: cookieHeader(authCookies2), accept: 'application/json' },
       payload: {
         _csrf: secCsrf2,
@@ -389,7 +389,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
 
     const missingMfa = await app.inject({
       method: 'POST',
-      url: `/settings/update-security/keys/${keyPair2.keyId}/recover-revoke`,
+      url: `/super-admin/settings/update-security/keys/${keyPair2.keyId}/recover-revoke`,
       headers: { cookie: cookieHeader(authCookies2), accept: 'application/json' },
       payload: {
         _csrf: secCsrf2,
@@ -403,7 +403,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
 
     const validMfa = await app.inject({
       method: 'POST',
-      url: `/settings/update-security/keys/${keyPair2.keyId}/recover-revoke`,
+      url: `/super-admin/settings/update-security/keys/${keyPair2.keyId}/recover-revoke`,
       headers: { cookie: cookieHeader(authCookies2), accept: 'application/json' },
       payload: {
         _csrf: secCsrf2,

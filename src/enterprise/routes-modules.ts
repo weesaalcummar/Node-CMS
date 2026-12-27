@@ -29,16 +29,21 @@ import {
 } from './oidc-service.js';
 import {
   activateCloudStorage,
+  cancelCloudMigration,
+  getStorageMigrationCheckpoint,
   getStorageState,
-  migrateLocalTenantFilesToCloud,
+  pauseCloudMigration,
+  reconcileTenantStorage,
   resetToLocalStorage,
+  rollbackCloudMigration,
+  runCheckpointedCloudMigration,
   saveStorageConfiguration,
   testStorageConnection,
 } from './s3-storage-service.js';
 import {
   activateEmailChannelMode,
   AWS_SES_REGIONS,
-  dispatchRealEmail,
+  enqueueCommMessage,
   getEmailChannelState,
   parseSubChannelConfig,
   saveEmailChannelConfig,
@@ -179,6 +184,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       extra.apps = enterprise.authorizedApps;
       extra.storageState = storageState;
       extra.localFileCount = files.rows.filter((f) => f.provider === 'local').length;
+      extra.migrationCheckpoint = await getStorageMigrationCheckpoint(ctx, activeTenantId);
     } else if (moduleKey === 'search') {
       const searchQ = String(query.q || '').trim();
       const params: unknown[] = [activeTenantId];
@@ -311,7 +317,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const { moduleKey } = req.params as { moduleKey: string };
     const spec = DETACHABLE_MODULE_MAP.get(moduleKey);
-    if (!spec) return reply.redirect('/modules');
+    if (!spec) return reply.redirect('/super-admin/modules');
 
     const body = (req.body || {}) as Record<string, string>;
     const action = String(body.action || 'test');
@@ -322,7 +328,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const modRes = await db.query(`SELECT * FROM ${db.table('detachable_modules')} WHERE module_key = ? LIMIT 1`, [moduleKey]);
     const current = modRes.rows[0];
-    if (!current) return reply.redirect('/modules');
+    if (!current) return reply.redirect('/super-admin/modules');
 
     const operatingMode = await getOperatingMode(ctx);
     const logEvent = async (act: string, status: string, details: string) => {
@@ -344,7 +350,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       operatingMode !== 'multi_tenant'
     ) {
       await logEvent(action, 'blocked', 'Central Tenant Management unavailable in Single-Tenant Mode.');
-      return reply.redirect(`/modules/${moduleKey}?error=` + encodeURIComponent('Central Tenant Management is unavailable in Single-Tenant Mode. Transition to Multi-Tenant Mode first.'));
+      return reply.redirect(`/super-admin/modules/${moduleKey}?error=` + encodeURIComponent('Central Tenant Management is unavailable in Single-Tenant Mode. Transition to Multi-Tenant Mode first.'));
     }
 
     if (action === 'test') {
@@ -353,12 +359,12 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         [now, 'Local service contract check passed (healthy).', now, moduleKey]
       );
       await logEvent('test', 'passed', 'Ran functional contract test on local implementation.');
-      return reply.redirect(`/modules/${moduleKey}?status=test_passed`);
+      return reply.redirect(`/super-admin/modules/${moduleKey}?status=test_passed`);
     }
 
     if (action === 'configure_central') {
       if (!endpoint || !/^https?:\/\/.+/.test(endpoint)) {
-        return reply.redirect(`/modules/${moduleKey}?error=` + encodeURIComponent('Provide a valid http:// or https:// Central service endpoint URL.'));
+        return reply.redirect(`/super-admin/modules/${moduleKey}?error=` + encodeURIComponent('Provide a valid http:// or https:// Central service endpoint URL.'));
       }
       await db.query(
         `UPDATE ${db.table('detachable_modules')}
@@ -368,16 +374,16 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         [providerLabel, JSON.stringify({ endpoint }), now, 'Credentials saved; functional verification required before activation.', now, moduleKey]
       );
       await logEvent('configure_central', 'testing', `Saved Central endpoint for ${providerLabel}.`);
-      return reply.redirect(`/modules/${moduleKey}?status=central_configured`);
+      return reply.redirect(`/super-admin/modules/${moduleKey}?status=central_configured`);
     }
 
     if (action === 'activate_central') {
       if (String(current.central_status) !== 'verified' && String(current.central_status) !== 'testing') {
-        return reply.redirect(`/modules/${moduleKey}?error=` + encodeURIComponent('Configure and test a Central provider before activating it.'));
+        return reply.redirect(`/super-admin/modules/${moduleKey}?error=` + encodeURIComponent('Configure and test a Central provider before activating it.'));
       }
       const cfg = String(current.central_config_json || '');
       if (!cfg.includes('endpoint')) {
-        return reply.redirect(`/modules/${moduleKey}?error=` + encodeURIComponent('Central endpoint is not configured.'));
+        return reply.redirect(`/super-admin/modules/${moduleKey}?error=` + encodeURIComponent('Central endpoint is not configured.'));
       }
       await db.query(
         `UPDATE ${db.table('detachable_modules')}
@@ -386,7 +392,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         ['Live Central connectivity probe required before switching traffic; local implementation remains active.', now, moduleKey]
       );
       await logEvent('activate_central', 'migration_required', 'Activation staged — local remains active until live Central verification passes.');
-      return reply.redirect(`/modules/${moduleKey}?status=migration_required`);
+      return reply.redirect(`/super-admin/modules/${moduleKey}?status=migration_required`);
     }
 
     if (action === 'remove') {
@@ -399,7 +405,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       }
       if (locked) {
         await logEvent('remove', 'blocked', 'Removal blocked — Central prerequisites are not yet verified.');
-        return reply.redirect(`/modules/${moduleKey}?error=` + encodeURIComponent('Removal Locked: all module-specific Central migration and verification prerequisites must pass before removing the local implementation.'));
+        return reply.redirect(`/super-admin/modules/${moduleKey}?error=` + encodeURIComponent('Removal Locked: all module-specific Central migration and verification prerequisites must pass before removing the local implementation.'));
       }
     }
 
@@ -409,10 +415,10 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         [now, moduleKey]
       );
       await logEvent('reinstall', 'ok', 'Re-enabled local implementation.');
-      return reply.redirect(`/modules/${moduleKey}?status=reinstalled`);
+      return reply.redirect(`/super-admin/modules/${moduleKey}?status=reinstalled`);
     }
 
-    return reply.redirect(`/modules/${moduleKey}`);
+    return reply.redirect(`/super-admin/modules/${moduleKey}`);
   });
 
   // --- Module 1: Accounts & OIDC Identity + Account Directory ---
@@ -443,9 +449,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         },
         session.email
       );
-      return reply.redirect('/modules/identity?msg=' + encodeURIComponent('OIDC provider settings saved. Next, click "Test OIDC Discovery & JWKS".'));
+      return reply.redirect('/super-admin/modules/identity?msg=' + encodeURIComponent('OIDC provider settings saved. Next, click "Test OIDC Discovery & JWKS".'));
     } catch (err) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save OIDC config.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save OIDC config.'));
     }
   });
 
@@ -458,11 +464,11 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     try {
       const res = await testOidcDiscovery(ctx, session.email);
       return reply.redirect(
-        '/modules/identity?msg=' +
+        '/super-admin/modules/identity?msg=' +
           encodeURIComponent(`Discovery & JWKS verified for ${res.config.providerLabel} (${res.jwkCount} signing key(s)). You can now sign in via OIDC or activate Central mode.`)
       );
     } catch (err) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'OIDC discovery test failed.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'OIDC discovery test failed.'));
     }
   });
 
@@ -474,9 +480,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     try {
       await activateCentralIdentity(ctx, session.email);
-      return reply.redirect('/modules/identity?msg=' + encodeURIComponent('Central Accounts & OIDC is now active.'));
+      return reply.redirect('/super-admin/modules/identity?msg=' + encodeURIComponent('Central Accounts & OIDC is now active.'));
     } catch (err) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
     }
   });
 
@@ -487,7 +493,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
 
     await resetToLocalIdentity(ctx, session.email);
-    return reply.redirect('/modules/identity?tab=oidc&msg=' + encodeURIComponent('Switched primary identity back to Local Account Directory (OIDC remains available in CMS core).'));
+    return reply.redirect('/super-admin/modules/identity?tab=oidc&msg=' + encodeURIComponent('Switched primary identity back to Local Account Directory (OIDC remains available in CMS core).'));
   });
 
   app.post('/modules/identity/saml/configure', async (req, reply) => {
@@ -516,9 +522,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         },
         session.email
       );
-      return reply.redirect('/modules/identity?tab=saml&msg=' + encodeURIComponent('SAML 2.0 SP settings saved. Click "Verify X.509 & Activate SAML".'));
+      return reply.redirect('/super-admin/modules/identity?tab=saml&msg=' + encodeURIComponent('SAML 2.0 SP settings saved. Click "Verify X.509 & Activate SAML".'));
     } catch (err) {
-      return reply.redirect('/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save SAML config.'));
+      return reply.redirect('/super-admin/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save SAML config.'));
     }
   });
 
@@ -530,9 +536,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     try {
       const msg = await testAndActivateSaml(ctx, session.email);
-      return reply.redirect('/modules/identity?tab=saml&msg=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/modules/identity?tab=saml&msg=' + encodeURIComponent(msg));
     } catch (err) {
-      return reply.redirect('/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'SAML verification failed.'));
+      return reply.redirect('/super-admin/modules/identity?tab=saml&error=' + encodeURIComponent(err instanceof Error ? err.message : 'SAML verification failed.'));
     }
   });
 
@@ -545,7 +551,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const detach = ((req.body || {}) as Record<string, string>).detach === '1';
     await toggleSamlDetach(ctx, detach, session.email);
     return reply.redirect(
-      '/modules/identity?tab=saml&msg=' +
+      '/super-admin/modules/identity?tab=saml&msg=' +
         encodeURIComponent(detach ? 'Optional SAML 2.0 SP detached. Core OIDC remains active.' : 'SAML 2.0 SP re-attached.')
     );
   });
@@ -564,17 +570,17 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const password = String(body.password || '');
 
     if (fullName.length < 2 || !email || !email.includes('@')) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent('Valid full name and email are required.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent('Valid full name and email are required.'));
     }
     const strength = validatePasswordStrength(password);
     if (!strength.valid) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent(strength.message || 'Weak password.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent(strength.message || 'Weak password.'));
     }
 
     const db = ctx.dbManager.get();
     const existing = await db.query<{ id: number }>(`SELECT id FROM ${db.table('administrators')} WHERE email = ? LIMIT 1`, [email]);
     if (existing.rows[0]) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent('An account with that email already exists in the directory.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent('An account with that email already exists in the directory.'));
     }
 
     const now = new Date().toISOString();
@@ -596,7 +602,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Created directory account ${email} (${role})`,
     });
-    return reply.redirect('/modules/identity?msg=' + encodeURIComponent(`Account created for ${email}.`));
+    return reply.redirect('/super-admin/modules/identity?msg=' + encodeURIComponent(`Account created for ${email}.`));
   });
 
   app.post('/modules/identity/users/:userId/role', async (req, reply) => {
@@ -608,7 +614,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const userId = Number((req.params as { userId: string }).userId);
     const nextRole = String(((req.body || {}) as Record<string, string>).role || '');
     if (!Number.isInteger(userId) || !VALID_ROLES.has(nextRole)) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent('Invalid account or role.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent('Invalid account or role.'));
     }
 
     const db = ctx.dbManager.get();
@@ -617,27 +623,28 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       [userId]
     );
     if (!current.rows[0]) {
-      return reply.redirect('/modules/identity?error=' + encodeURIComponent('Directory user not found.'));
+      return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent('Directory user not found.'));
     }
     if (current.rows[0].role === 'super_admin' && nextRole !== 'super_admin') {
       const cnt = await db.query<{ cnt: number }>(
         `SELECT COUNT(*) AS cnt FROM ${db.table('administrators')} WHERE role = 'super_admin' AND status = 'active'`
       );
       if (Number(cnt.rows[0]?.cnt || 0) <= 1) {
-        return reply.redirect('/modules/identity?error=' + encodeURIComponent('Cannot demote the last active Super Administrator.'));
+        return reply.redirect('/super-admin/modules/identity?error=' + encodeURIComponent('Cannot demote the last active Super Administrator.'));
       }
     }
 
     const now = new Date().toISOString();
     await db.query(`UPDATE ${db.table('administrators')} SET role = ?, updated_at = ? WHERE id = ?`, [nextRole, now, userId]);
     await db.query(`UPDATE ${db.table('tenant_memberships')} SET role_slug = ? WHERE admin_id = ? AND tenant_id = ?`, [nextRole, userId, PRIMARY_TENANT_ID]);
+    await ctx.sessions.revokeAllSessions(userId);
     await ctx.audit.log({
       eventType: 'directory.role_updated',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
       summary: `Changed role for ${current.rows[0].email} to ${nextRole}`,
     });
-    return reply.redirect('/modules/identity?tab=users&msg=' + encodeURIComponent(`Updated role for ${current.rows[0].email} to ${nextRole}.`));
+    return reply.redirect('/super-admin/modules/identity?tab=users&msg=' + encodeURIComponent(`Updated role for ${current.rows[0].email} to ${nextRole}.`));
   });
 
   app.post('/modules/identity/users/:userId/status', async (req, reply) => {
@@ -649,10 +656,24 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const userId = Number((req.params as { userId: string }).userId);
     const nextStatus = String(((req.body || {}) as Record<string, string>).status || '') === 'suspended' ? 'suspended' : 'active';
     if (!Number.isInteger(userId) || userId === session.adminId) {
-      return reply.redirect('/modules/identity?tab=users&error=' + encodeURIComponent('Cannot suspend your own active administrator account.'));
+      return reply.redirect('/super-admin/modules/identity?tab=users&error=' + encodeURIComponent('Cannot suspend your own active administrator account.'));
     }
 
     const db = ctx.dbManager.get();
+    if (nextStatus === 'suspended') {
+      const targetAdmin = await db.query<{ role: string }>(
+        `SELECT role FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+        [userId]
+      );
+      if (targetAdmin.rows[0]?.role === 'super_admin') {
+        const cnt = await db.query<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM ${db.table('administrators')} WHERE role = 'super_admin' AND status = 'active'`
+        );
+        if (Number(cnt.rows[0]?.cnt || 0) <= 1) {
+          return reply.redirect('/super-admin/modules/identity?tab=users&error=' + encodeURIComponent('Cannot suspend the last active Super Administrator.'));
+        }
+      }
+    }
     await db.query(`UPDATE ${db.table('administrators')} SET status = ?, updated_at = ? WHERE id = ?`, [nextStatus, new Date().toISOString(), userId]);
     if (nextStatus === 'suspended') {
       await ctx.sessions.revokeAllSessions(userId);
@@ -663,7 +684,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Set directory account #${userId} status to ${nextStatus}`,
     });
-    return reply.redirect('/modules/identity?tab=users&msg=' + encodeURIComponent(`Account #${userId} marked ${nextStatus}.`));
+    return reply.redirect('/super-admin/modules/identity?tab=users&msg=' + encodeURIComponent(`Account #${userId} marked ${nextStatus}.`));
   });
 
   app.post('/modules/identity/sessions/revoke-all', async (req, reply) => {
@@ -683,7 +704,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: 'Revoked all other administrator browser sessions platform-wide',
     });
-    return reply.redirect('/modules/identity?tab=sessions&msg=' + encodeURIComponent('Revoked all other active sessions platform-wide.'));
+    return reply.redirect('/super-admin/modules/identity?tab=sessions&msg=' + encodeURIComponent('Revoked all other active sessions platform-wide.'));
   });
 
   // --- Module 2: Tenant Management (Idempotent Central Sync & Reconcile) ---
@@ -695,7 +716,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const mode = await getOperatingMode(ctx);
     if (mode !== 'multi_tenant') {
-      return reply.redirect('/modules/tenants?error=' + encodeURIComponent('Central tenant sync requires Multi-Tenant Mode.'));
+      return reply.redirect('/super-admin/modules/tenants?error=' + encodeURIComponent('Central tenant sync requires Multi-Tenant Mode.'));
     }
 
     const db = ctx.dbManager.get();
@@ -728,7 +749,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary,
     });
-    return reply.redirect('/modules/tenants?msg=' + encodeURIComponent(summary));
+    return reply.redirect('/super-admin/modules/tenants?msg=' + encodeURIComponent(summary));
   });
 
   // --- Module 3: Storage Management (Cloudflare R2, Amazon S3 & Tenant-Isolated Local) ---
@@ -756,11 +777,11 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         session.email
       );
       return reply.redirect(
-        '/modules/storage?msg=' +
+        '/super-admin/modules/storage?msg=' +
           encodeURIComponent(`${saved.providerLabel} bucket "${saved.bucket}" saved. Run Live Bucket Test to verify permissions.`)
       );
     } catch (err) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save storage configuration.'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save storage configuration.'));
     }
   });
 
@@ -773,11 +794,11 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     try {
       const res = await testStorageConnection(ctx, session.email);
       return reply.redirect(
-        '/modules/storage?msg=' +
+        '/super-admin/modules/storage?msg=' +
           encodeURIComponent(`${res.providerLabel} bucket "${res.bucket}" verified (List/Put/Get/Delete passed).`)
       );
     } catch (err) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Storage test failed.'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Storage test failed.'));
     }
   });
 
@@ -789,9 +810,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     try {
       await activateCloudStorage(ctx, session.email);
-      return reply.redirect('/modules/storage?msg=' + encodeURIComponent('Cloud storage provider is now active for new uploads and reads.'));
+      return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Cloud storage provider is now active for new uploads and reads.'));
     } catch (err) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
     }
   });
 
@@ -802,7 +823,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
 
     await resetToLocalStorage(ctx, session.email);
-    return reply.redirect('/modules/storage?msg=' + encodeURIComponent('Reverted active storage uploads to Local Disk Storage.'));
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Reverted active storage uploads to Local Disk Storage.'));
   });
 
   app.post('/modules/storage/migrate-local', async (req, reply) => {
@@ -813,14 +834,67 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     try {
-      const rep = await migrateLocalTenantFilesToCloud(ctx, enterprise.activeTenant.tenant_id, session.email);
+      const cp = await runCheckpointedCloudMigration(ctx, enterprise.activeTenant.tenant_id);
       return reply.redirect(
-        '/modules/storage?msg=' +
-          encodeURIComponent(`Copied ${rep.migrated} of ${rep.total} object(s) to cloud bucket (skipped: ${rep.skipped}, failed: ${rep.failed}; local originals preserved).`)
+        '/super-admin/modules/storage?msg=' +
+          encodeURIComponent(`Migration ${cp.status}: ${cp.completed} of ${cp.total} object(s) verified in cloud (failed: ${cp.failed}; local originals preserved).`)
       );
     } catch (err) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Migration failed.'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Migration failed.'));
     }
+  });
+
+  app.post('/modules/storage/migration/pause', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    await pauseCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Cloud storage migration paused.'));
+  });
+
+  app.post('/modules/storage/migration/resume', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const cp = await runCheckpointedCloudMigration(ctx, enterprise.activeTenant.tenant_id, { resume: true });
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent(`Resumed migration (${cp.status}: ${cp.completed}/${cp.total}).`));
+  });
+
+  app.post('/modules/storage/migration/cancel', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    await cancelCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Cloud storage migration cancelled.'));
+  });
+
+  app.post('/modules/storage/migration/rollback', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const rb = await rollbackCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent(`Rolled back ${rb.reverted} object(s) to original local storage references.`));
+  });
+
+  app.post('/modules/storage/reconcile', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const rep = await reconcileTenantStorage(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect(
+      '/super-admin/modules/storage?msg=' +
+        encodeURIComponent(`Reconciliation complete: ${rep.verified}/${rep.total} verified, ${rep.missing} missing, ${rep.mismatches} mismatch(es).`)
+    );
   });
 
   app.post('/modules/storage/upload', async (req, reply) => {
@@ -831,7 +905,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const queryCsrf = (req.query as { _csrf?: string })._csrf;
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : queryCsrf;
     if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent('Invalid security token (CSRF).'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent('Invalid security token (CSRF).'));
     }
 
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
@@ -841,7 +915,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     }
     const part = await req.file({ limits: { fileSize: 25 * 1024 * 1024, files: 1 } });
     if (!part) {
-      return reply.redirect('/modules/storage?error=' + encodeURIComponent('Select a file to upload.'));
+      return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent('Select a file to upload.'));
     }
 
     const buf = await part.toBuffer();
@@ -858,11 +932,11 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       });
     } catch (err) {
       return reply.redirect(
-        '/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Upload failed.')
+        '/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Upload failed.')
       );
     }
 
-    return reply.redirect('/modules/storage?status=file_uploaded');
+    return reply.redirect('/super-admin/modules/storage?status=file_uploaded');
   });
 
   app.get('/modules/storage/files/:fileId', async (req, reply) => {
@@ -899,7 +973,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const title = String(body.title || '').trim();
     const content = String(body.body_text || '').trim();
     const visibility = body.visibility === 'public' ? 'public' : 'private';
-    if (!title) return reply.redirect('/modules/search?error=' + encodeURIComponent('Title is required.'));
+    if (!title) return reply.redirect('/super-admin/modules/search?error=' + encodeURIComponent('Title is required.'));
 
     const db = ctx.dbManager.get();
     await db.query(
@@ -917,7 +991,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         new Date().toISOString(),
       ]
     );
-    return reply.redirect('/modules/search?status=entry_indexed');
+    return reply.redirect('/super-admin/modules/search?status=entry_indexed');
   });
 
   app.post('/modules/search/:entryId/delete', async (req, reply) => {
@@ -932,7 +1006,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       `DELETE FROM ${db.table('search_index_entries')} WHERE entry_id = ? AND tenant_id = ?`,
       [entryId, enterprise.activeTenant.tenant_id]
     );
-    return reply.redirect('/modules/search?msg=' + encodeURIComponent('Removed entry from tenant search index.'));
+    return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent('Removed entry from tenant search index.'));
   });
 
   app.post('/modules/search/rebuild', async (req, reply) => {
@@ -957,7 +1031,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
        VALUES ('search', 'rebuild_index', 'passed', ?, ?, ?)`,
       [session.email, `Rebuilt tenant search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`, now]
     );
-    return reply.redirect('/modules/search?msg=' + encodeURIComponent(`Search index rebuilt for ${enterprise.activeTenant.name} (${cnt.rows[0]?.cnt || 0} record(s)).`));
+    return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent(`Search index rebuilt for ${enterprise.activeTenant.name} (${cnt.rows[0]?.cnt || 0} record(s)).`));
   });
 
   // --- Module 5: Media Optimization (NO local video transcoding!) ---
@@ -992,7 +1066,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Updated Media & Optimization policy (WebP=${saved.webpEnabled}, Quality=${saved.compressionQuality}%, MaxUpload=${saved.maxUploadMb}MB, VisionAI=${saved.visionProviderEnabled})`,
     });
-    return reply.redirect('/modules/media?msg=' + encodeURIComponent('Media optimization and metadata automation settings saved.'));
+    return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent('Media optimization and metadata automation settings saved.'));
   });
 
   app.post('/modules/media/register', async (req, reply) => {
@@ -1017,7 +1091,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
        VALUES (?, ?, ?, 'app_central_cms', ?, ?, ?, ?, 'local', ?)`,
       [`med_${crypto.randomBytes(6).toString('hex')}`, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]
     );
-    return reply.redirect('/modules/media?status=asset_registered');
+    return reply.redirect('/super-admin/modules/media?status=asset_registered');
   });
 
   app.post('/modules/media/:mediaId/webp', async (req, reply) => {
@@ -1033,9 +1107,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       `SELECT media_type, original_ref FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ? LIMIT 1`,
       [mediaId, tenantId]
     );
-    if (!row.rows[0]) return reply.redirect('/modules/media?error=' + encodeURIComponent('Media asset not found in active tenant.'));
+    if (!row.rows[0]) return reply.redirect('/super-admin/modules/media?error=' + encodeURIComponent('Media asset not found in active tenant.'));
     if (row.rows[0].media_type === 'video') {
-      return reply.redirect('/modules/media?error=' + encodeURIComponent('Local video transcoding is prohibited by CMS policy. Videos serve originals until Central 360p/480p/720p processing is connected.'));
+      return reply.redirect('/super-admin/modules/media?error=' + encodeURIComponent('Local video transcoding is prohibited by CMS policy. Videos serve originals until Central 360p/480p/720p processing is connected.'));
     }
     const now = new Date().toISOString();
     await db.query(
@@ -1046,7 +1120,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         WHERE media_id = ? AND tenant_id = ?`,
       [JSON.stringify({ variants: ['original', `${row.rows[0].original_ref}.webp`], fallback: 'original' }), now, mediaId, tenantId]
     );
-    return reply.redirect('/modules/media?msg=' + encodeURIComponent(`WebP derivative prepared with original fallback for ${mediaId}.`));
+    return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent(`WebP derivative prepared with original fallback for ${mediaId}.`));
   });
 
   app.post('/modules/media/:mediaId/delete', async (req, reply) => {
@@ -1061,7 +1135,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       `DELETE FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ?`,
       [mediaId, enterprise.activeTenant.tenant_id]
     );
-    return reply.redirect('/modules/media?msg=' + encodeURIComponent('Media asset policy record removed.'));
+    return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent('Media asset policy record removed.'));
   });
 
   // --- Module 6: Quotas, Entitlements & Idempotent Metering ---
@@ -1087,7 +1161,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         [enterprise.activeTenant.tenant_id, featureKey, enabled, new Date().toISOString()]
       );
     }
-    return reply.redirect('/modules/quota?status=entitlement_updated');
+    return reply.redirect('/super-admin/modules/quota?status=entitlement_updated');
   });
 
   app.post('/modules/quota/entitlement/create', async (req, reply) => {
@@ -1099,7 +1173,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const body = (req.body || {}) as Record<string, string>;
     const featureKey = String(body.feature_key || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
     if (!featureKey || featureKey.length < 2) {
-      return reply.redirect('/modules/quota?error=' + encodeURIComponent('Provide a valid feature key (e.g., advanced_exports).'));
+      return reply.redirect('/super-admin/modules/quota?error=' + encodeURIComponent('Provide a valid feature key (e.g., advanced_exports).'));
     }
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
@@ -1113,7 +1187,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         [enterprise.activeTenant.tenant_id, featureKey, now]
       );
     }
-    return reply.redirect('/modules/quota?msg=' + encodeURIComponent(`Added entitlement "${featureKey}" for ${enterprise.activeTenant.name}.`));
+    return reply.redirect('/super-admin/modules/quota?msg=' + encodeURIComponent(`Added entitlement "${featureKey}" for ${enterprise.activeTenant.name}.`));
   });
 
   app.post('/modules/quota/policy', async (req, reply) => {
@@ -1154,7 +1228,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Updated quota policy ${resourceKey}: mode=${policyMode}, limit=${limitVal ?? 'unlimited'}, exhaustion=${exhaustion}`,
     });
-    return reply.redirect('/modules/quota?msg=' + encodeURIComponent(`Quota policy updated for ${resourceKey}.`));
+    return reply.redirect('/super-admin/modules/quota?msg=' + encodeURIComponent(`Quota policy updated for ${resourceKey}.`));
   });
 
   app.post('/modules/quota/meter', async (req, reply) => {
@@ -1170,14 +1244,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const db = ctx.dbManager.get();
     const exists = await db.query<{ id: number }>(`SELECT id FROM ${db.table('usage_events')} WHERE idempotency_key = ? LIMIT 1`, [idemKey]);
     if (exists.rows.length > 0) {
-      return reply.redirect('/modules/quota?status=duplicate_ignored');
+      return reply.redirect('/super-admin/modules/quota?status=duplicate_ignored');
     }
     await db.query(
       `INSERT INTO ${db.table('usage_events')} (idempotency_key, tenant_id, app_id, resource_key, amount, period_month, recorded_at)
        VALUES (?, ?, 'app_central_cms', ?, ?, ?, ?)`,
       [idemKey, enterprise.activeTenant.tenant_id, resourceKey, amount, new Date().toISOString().slice(0, 7), new Date().toISOString()]
     );
-    return reply.redirect('/modules/quota?status=usage_recorded');
+    return reply.redirect('/super-admin/modules/quota?status=usage_recorded');
   });
 
   // --- Module 7: Universal Analytics (separate from Audit Trail) ---
@@ -1195,7 +1269,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
        VALUES (?, ?, ?, 'app_central_cms', ?, ?, ?)`,
       [`evt_${crypto.randomBytes(8).toString('hex')}`, eventName, enterprise.activeTenant.tenant_id, session.email, JSON.stringify({ note: body.note || 'manual_emit' }), new Date().toISOString()]
     );
-    return reply.redirect('/modules/analytics?status=event_recorded');
+    return reply.redirect('/super-admin/modules/analytics?status=event_recorded');
   });
 
   app.get('/modules/analytics/export', async (req, reply) => {
@@ -1260,11 +1334,11 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       );
       const label = target === 'identity' ? 'Sender Identity' : target === 'central' ? 'Central Email' : 'Mailer Provider';
       return reply.redirect(
-        `/modules/communication?tab=${encodeURIComponent(tab)}&msg=` +
+        `/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` +
           encodeURIComponent(`${label} settings saved cleanly.`)
       );
     } catch (err) {
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save email configuration.'));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to save email configuration.'));
     }
   });
 
@@ -1279,9 +1353,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const tab = body.tab || (target === 'central' ? 'central' : 'providers');
     try {
       const msg = await testEmailChannelConnection(ctx, target, session.email, body.test_recipient);
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
     } catch (err) {
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Email connection test failed.'));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Email connection test failed.'));
     }
   });
 
@@ -1296,9 +1370,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const tab = body.tab || (mode === 'central' ? 'central' : 'providers');
     try {
       await activateEmailChannelMode(ctx, mode, session.email);
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email delivery mode switched to ${mode.toUpperCase()}.`));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email delivery mode switched to ${mode.toUpperCase()}.`));
     } catch (err) {
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Activation failed.'));
     }
   });
 
@@ -1309,7 +1383,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
     const { channelKey } = req.params as { channelKey: string };
     if (channelKey !== 'sms' && channelKey !== 'whatsapp' && channelKey !== 'voice') {
-      return reply.redirect('/modules/communication');
+      return reply.redirect('/super-admin/modules/communication');
     }
     const body = (req.body || {}) as Record<string, string>;
     const tab = body.tab || channelKey;
@@ -1326,9 +1400,9 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         },
         session.email
       );
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`${channelKey.toUpperCase()} gateway settings saved. Run Test & Verify.`));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`${channelKey.toUpperCase()} gateway settings saved. Run Test & Verify.`));
     } catch (err) {
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Failed to save channel config.'));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Failed to save channel config.'));
     }
   });
 
@@ -1339,14 +1413,14 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
     const { channelKey } = req.params as { channelKey: string };
     if (channelKey !== 'sms' && channelKey !== 'whatsapp' && channelKey !== 'voice') {
-      return reply.redirect('/modules/communication');
+      return reply.redirect('/super-admin/modules/communication');
     }
     const tab = ((req.body || {}) as Record<string, string>).tab || channelKey;
     try {
       const msg = await testAndVerifySubChannel(ctx, channelKey, session.email);
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(msg));
     } catch (err) {
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Channel verification failed.'));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Channel verification failed.'));
     }
   });
 
@@ -1356,7 +1430,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { channelKey } = req.params as { channelKey: string };
-    if (!['email', 'sms', 'whatsapp', 'voice'].includes(channelKey)) return reply.redirect('/modules/communication');
+    if (!['email', 'sms', 'whatsapp', 'voice'].includes(channelKey)) return reply.redirect('/super-admin/modules/communication');
     const body = (req.body || {}) as Record<string, string>;
     const centralProvider = String(body.central_provider || '').trim();
     const db = ctx.dbManager.get();
@@ -1367,7 +1441,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         WHERE channel_key = ?`,
       [centralProvider || null, centralProvider ? 'testing' : 'local_active', now, centralProvider ? 'Central provider staged; live delivery test required.' : 'Local channel active.', now, channelKey]
     );
-    return reply.redirect('/modules/communication?tab=central&status=channel_updated');
+    return reply.redirect('/super-admin/modules/communication?tab=central&status=channel_updated');
   });
 
   app.post('/modules/communication/send', async (req, reply) => {
@@ -1377,47 +1451,31 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     const body = (req.body || {}) as Record<string, string>;
-    const channelKey = ['email', 'sms', 'whatsapp', 'voice'].includes(String(body.channel_key)) ? String(body.channel_key) : 'email';
+    const channelKey = (['email', 'sms', 'whatsapp', 'voice'].includes(String(body.channel_key))
+      ? String(body.channel_key)
+      : 'email') as 'email' | 'sms' | 'whatsapp' | 'voice';
     const recipient = String(body.recipient || '').trim();
     const subject = String(body.subject || 'BasketHunt Enterprise CMS Notification').trim();
     const messageBody = String(body.body_text || 'This is a live test communication sent from BasketHunt Enterprise CMS.').trim();
     const tab = body.tab || 'outbox';
-    if (!recipient) return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient is required.'));
+    if (!recipient) return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient is required.'));
 
-    const db = ctx.dbManager.get();
-    const now = new Date().toISOString();
-    const messageId = `msg_${crypto.randomBytes(6).toString('hex')}`;
-    const idemKey = `idm_${crypto.randomBytes(6).toString('hex')}`;
-
-    if (channelKey === 'email') {
-      const result = await dispatchRealEmail(ctx, { to: recipient, subject, body: messageBody });
-      await db.query(
-        `INSERT INTO ${db.table('comm_messages')} (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
-         VALUES (?, ?, ?, 'email', ?, ?, ?, ?, 1, ?, ?)`,
-        [
-          messageId,
-          idemKey,
-          enterprise.activeTenant.tenant_id,
-          recipient,
-          subject,
-          result.ok ? 'sent' : 'failed',
-          result.providerUsed,
-          result.error || (result.externalId ? `MessageId: ${result.externalId}` : null),
-          now,
-        ]
-      );
-      if (!result.ok) {
-        return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(result.error || 'Email delivery failed.'));
+    try {
+      const queued = await enqueueCommMessage(ctx, {
+        tenantId: enterprise.activeTenant.tenant_id,
+        channelKey,
+        recipient,
+        subject,
+        body: messageBody,
+        idempotencyKey: body.idempotency_key || undefined,
+      });
+      if (queued.status === 'suppressed') {
+        return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient has opted out of communications.'));
       }
-      return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email dispatched via ${result.providerUsed} to ${recipient}.`));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued&msg=` + encodeURIComponent(`Message ${queued.messageId} queued in outbox for ${channelKey.toUpperCase()} delivery.`));
+    } catch (err) {
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to queue message.'));
     }
-
-    await db.query(
-      `INSERT INTO ${db.table('comm_messages')} (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'queued_local', 'local', 1, ?)`,
-      [messageId, idemKey, enterprise.activeTenant.tenant_id, channelKey, recipient, subject, now]
-    );
-    return reply.redirect(`/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued`);
   });
 
   // --- Module 9: Application IP & Site-to-Site VPN Security (Static IP + CIDR + VPN + fail closed) ---
@@ -1436,7 +1494,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const parsed = parseIpRuleInput(body.rule_type, rawValue);
     if (!parsed.valid) {
-      return reply.redirect('/modules/ip-security?error=' + encodeURIComponent(parsed.error));
+      return reply.redirect('/super-admin/modules/ip-security?error=' + encodeURIComponent(parsed.error));
     }
 
     const action = body.action === 'deny' ? 'deny' : 'allow';
@@ -1467,7 +1525,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Added ${scope} ${parsed.ruleType} ${action} rule ${parsed.normalized}`,
     });
-    return reply.redirect('/modules/ip-security?status=rule_added');
+    return reply.redirect('/super-admin/modules/ip-security?status=rule_added');
   });
 
   app.post('/modules/ip-security/rules/:policyId/toggle', async (req, reply) => {
@@ -1498,7 +1556,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         summary: `${next ? 'Enabled' : 'Disabled'} IP policy ${policyId}`,
       });
     }
-    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent('Updated IP policy rule status and invalidated cache.'));
+    return reply.redirect('/super-admin/modules/ip-security?msg=' + encodeURIComponent('Updated IP policy rule status and invalidated cache.'));
   });
 
   app.post('/modules/ip-security/rules/:policyId/delete', async (req, reply) => {
@@ -1514,7 +1572,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       [policyId, enterprise.activeTenant.tenant_id]
     );
     ctx.ipPolicy.invalidateTenant(enterprise.activeTenant.tenant_id);
-    return reply.redirect('/modules/ip-security?status=rule_removed');
+    return reply.redirect('/super-admin/modules/ip-security?status=rule_removed');
   });
 
   app.post('/modules/ip-security/vpn', async (req, reply) => {
@@ -1542,7 +1600,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     });
 
     if (!created.ok) {
-      return reply.redirect('/modules/ip-security?error=' + encodeURIComponent(created.error));
+      return reply.redirect('/super-admin/modules/ip-security?error=' + encodeURIComponent(created.error));
     }
 
     await ctx.audit.log({
@@ -1552,7 +1610,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ipAddress: getClientIp(req),
       summary: `Configured Site-to-Site VPN "${created.name}" (${created.vpnId})`,
     });
-    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN "${created.name}" configured and credentials encrypted in Secrets Vault.`));
+    return reply.redirect('/super-admin/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN "${created.name}" configured and credentials encrypted in Secrets Vault.`));
   });
 
   app.post('/modules/ip-security/vpn/:vpnId/verify', async (req, reply) => {
@@ -1565,7 +1623,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const { vpnId } = req.params as { vpnId: string };
     const result = await verifyTenantVpnConnection(ctx, vpnId, tenantId);
     return reply.redirect(
-      `/modules/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
+      `/super-admin/modules/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
     );
   });
 
@@ -1578,7 +1636,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const tenantId = enterprise.activeTenant.tenant_id;
     const { vpnId } = req.params as { vpnId: string };
     const next = await toggleTenantVpnConnection(ctx, vpnId, tenantId);
-    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN ${vpnId} is now ${next || 'updated'}.`));
+    return reply.redirect('/super-admin/modules/ip-security?msg=' + encodeURIComponent(`Site-to-Site VPN ${vpnId} is now ${next || 'updated'}.`));
   });
 
   app.post('/modules/ip-security/vpn/:vpnId/delete', async (req, reply) => {
@@ -1590,7 +1648,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const tenantId = enterprise.activeTenant.tenant_id;
     const { vpnId } = req.params as { vpnId: string };
     await deleteTenantVpnConnection(ctx, vpnId, tenantId);
-    return reply.redirect('/modules/ip-security?msg=' + encodeURIComponent('Site-to-Site VPN connection removed and secret revoked.'));
+    return reply.redirect('/super-admin/modules/ip-security?msg=' + encodeURIComponent('Site-to-Site VPN connection removed and secret revoked.'));
   });
 
   app.post('/modules/ip-security/test', async (req, reply) => {
@@ -1603,6 +1661,6 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const testIp = String(body.test_ip || getClientIp(req)).trim();
     const evalRes = await ctx.ipPolicy.evaluate(enterprise.activeTenant.tenant_id, 'app_central_cms', testIp);
     const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
-    return reply.redirect('/modules/ip-security?ip_result=' + encodeURIComponent(summary));
+    return reply.redirect('/super-admin/modules/ip-security?ip_result=' + encodeURIComponent(summary));
   });
 }

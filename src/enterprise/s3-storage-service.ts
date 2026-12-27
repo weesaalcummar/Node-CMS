@@ -7,6 +7,7 @@ import { sha256File } from '../updater/crypto.js';
 export type StorageProviderType = 'local' | 'cloudflare_r2' | 'amazon_s3' | 's3_compatible';
 
 export interface StorageProviderConfig {
+  configId?: string;
   providerType: StorageProviderType;
   providerLabel: string;
   bucket: string;
@@ -362,7 +363,9 @@ export async function saveStorageConfiguration(
     throw new Error('Access Key ID and Secret Access Key are required.');
   }
 
+  const configId = `scfg_${crypto.randomBytes(6).toString('hex')}`;
   const nextConfig: StorageProviderConfig = {
+    configId,
     providerType,
     providerLabel,
     bucket,
@@ -393,6 +396,22 @@ export async function saveStorageConfiguration(
       now,
     ]
   );
+  // Persist provider-keyed AND versioned config snapshot so historical objects remain accessible even across different buckets of the same provider type
+  const verKey = `storage_config_ver:${configId}`;
+  await db.query(
+    `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_providers', ?)`,
+    [verKey, JSON.stringify(nextConfig), now]
+  );
+  const provKey = `storage_provider_cfg:${providerType}`;
+  const exProv = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [provKey]);
+  if (exProv.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [JSON.stringify(nextConfig), now, provKey]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_providers', ?)`,
+      [provKey, JSON.stringify(nextConfig), now]
+    );
+  }
   await db.query(
     `INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
      VALUES ('storage', 'configure_cloud', 'testing', ?, ?, ?)`,
@@ -581,14 +600,41 @@ export async function uploadObjectToCloud(params: {
   return { bucket: cfg.bucket, objectKey, etag };
 }
 
+async function getStorageConfigForProvider(
+  ctx: AppContext,
+  provider: string,
+  providerConfigId?: string | null
+): Promise<StorageProviderConfig> {
+  const db = ctx.dbManager.get();
+  if (providerConfigId) {
+    const verRes = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
+      [`storage_config_ver:${providerConfigId}`]
+    );
+    if (verRes.rows[0]?.setting_value) {
+      return normalizeStorageConfig(verRes.rows[0].setting_value);
+    }
+  }
+  if (provider && provider !== 'local') {
+    const res = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
+      [`storage_provider_cfg:${provider}`]
+    );
+    if (res.rows[0]?.setting_value) {
+      return normalizeStorageConfig(res.rows[0].setting_value);
+    }
+  }
+  return (await getStorageState(ctx)).config;
+}
+
 export async function downloadObjectFromCloud(params: {
   ctx: AppContext;
   tenantId: string;
   storageRef: string;
   provider: string;
+  providerConfigId?: string | null;
 }): Promise<{ body: Buffer; contentType: string | null } | null> {
-  const state = await getStorageState(params.ctx);
-  const cfg = state.config;
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider, params.providerConfigId);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return null;
   }
@@ -617,9 +663,9 @@ export async function deleteObjectFromCloud(params: {
   tenantId: string;
   storageRef: string;
   provider: string;
+  providerConfigId?: string | null;
 }): Promise<boolean> {
-  const state = await getStorageState(params.ctx);
-  const cfg = state.config;
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider, params.providerConfigId);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return false;
   }
@@ -691,7 +737,18 @@ export async function migrateLocalTenantFilesToCloud(
         data: buf,
         contentType: row.mime_type,
       });
-      // Preserve local original file on disk (PDF Sec 8.2), update DB provider + cloud ref metadata
+      // Independent remote integrity verification before marking migration successful
+      const verifiedObj = await downloadObjectFromCloud({
+        ctx,
+        tenantId: row.tenant_id,
+        storageRef: up.objectKey,
+        provider: cfg.providerType,
+      });
+      if (!verifiedObj || crypto.createHash('sha256').update(verifiedObj.body).digest('hex') !== localChecksum) {
+        failed++;
+        continue;
+      }
+      // Preserve local original file on disk, update DB provider + cloud ref metadata
       await db.query(
         `UPDATE ${db.table('storage_files')}
             SET provider = ?, bucket = ?, etag = ?
@@ -724,4 +781,332 @@ export async function migrateLocalTenantFilesToCloud(
   });
 
   return { total: filesRes.rows.length, migrated, skipped, failed };
+}
+
+export function signStorageDownloadToken(
+  ctx: AppContext,
+  fileId: string,
+  tenantId: string,
+  ttlSeconds = 300
+): string {
+  const exp = Math.floor(Date.now() / 1000) + Math.min(3600, Math.max(30, ttlSeconds));
+  const payload = Buffer.from(JSON.stringify({ fileId, tenantId, exp }), 'utf8').toString('base64url');
+  const secret = ctx.configStore.getSessionSecret();
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyStorageDownloadToken(
+  ctx: AppContext,
+  token: string
+): { valid: true; fileId: string; tenantId: string } | { valid: false; reason: string } {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return { valid: false, reason: 'Malformed download token.' };
+  const [payload, sig] = parts;
+  if (!payload || !sig) return { valid: false, reason: 'Malformed download token.' };
+  const secret = ctx.configStore.getSessionSecret();
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { valid: false, reason: 'Invalid download token signature.' };
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      fileId?: string;
+      tenantId?: string;
+      exp?: number;
+    };
+    if (!parsed.fileId || !parsed.tenantId || !parsed.exp) {
+      return { valid: false, reason: 'Incomplete token payload.' };
+    }
+    if (Math.floor(Date.now() / 1000) > parsed.exp) {
+      return { valid: false, reason: 'Download token has expired.' };
+    }
+    return { valid: true, fileId: parsed.fileId, tenantId: parsed.tenantId };
+  } catch {
+    return { valid: false, reason: 'Invalid token encoding.' };
+  }
+}
+
+export async function reconcileTenantStorage(
+  ctx: AppContext,
+  tenantId: string
+): Promise<{ total: number; verified: number; missing: number; mismatches: number }> {
+  const db = ctx.dbManager.get();
+  const rows = await db.query<{
+    file_id: string;
+    storage_ref: string;
+    provider: string;
+    checksum_sha256: string;
+  }>(
+    `SELECT file_id, storage_ref, provider, checksum_sha256 FROM ${db.table('storage_files')} WHERE tenant_id = ?`,
+    [tenantId]
+  );
+
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let verified = 0;
+  let missing = 0;
+  let mismatches = 0;
+
+  for (const r of rows.rows) {
+    if (r.provider === 'local') {
+      const localPath = path.resolve(mediaRoot, r.storage_ref);
+      if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) {
+        missing++;
+        continue;
+      }
+      const sum = await sha256File(localPath);
+      if (r.checksum_sha256 && sum !== r.checksum_sha256) {
+        mismatches++;
+      } else {
+        verified++;
+      }
+    } else {
+      try {
+        const obj = await downloadObjectFromCloud({ ctx, tenantId, storageRef: r.storage_ref, provider: r.provider });
+        if (!obj) {
+          missing++;
+          continue;
+        }
+        const sum = crypto.createHash('sha256').update(obj.body).digest('hex');
+        if (r.checksum_sha256 && sum !== r.checksum_sha256) {
+          mismatches++;
+        } else {
+          verified++;
+        }
+      } catch {
+        missing++;
+      }
+    }
+  }
+
+  return { total: rows.rows.length, verified, missing, mismatches };
+}
+
+export interface StorageMigrationCheckpoint {
+  migrationId: string;
+  status: 'running' | 'paused' | 'cancelled' | 'completed' | 'rolled_back';
+  total: number;
+  completed: number;
+  failed: number;
+  lastFileId: string | null;
+  migratedFiles: Array<{ fileId: string; originalStorageRef: string; originalProvider: string }>;
+  updatedAt: string;
+}
+
+function migrationCheckpointKey(tenantId: string): string {
+  return `storage_migration:${tenantId}`;
+}
+
+export async function getStorageMigrationCheckpoint(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const db = ctx.dbManager.get();
+  const res = await db.query<{ setting_value: string }>(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [
+    migrationCheckpointKey(tenantId),
+  ]);
+  if (!res.rows[0]?.setting_value) return null;
+  try {
+    return JSON.parse(res.rows[0].setting_value) as StorageMigrationCheckpoint;
+  } catch {
+    return null;
+  }
+}
+
+async function saveStorageMigrationCheckpoint(ctx: AppContext, tenantId: string, state: StorageMigrationCheckpoint): Promise<void> {
+  const db = ctx.dbManager.get();
+  const key = migrationCheckpointKey(tenantId);
+  const val = JSON.stringify(state);
+  const now = new Date().toISOString();
+  const ex = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
+  if (ex.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [val, now, key]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_migration', ?)`,
+      [key, val, now]
+    );
+  }
+}
+
+export async function pauseCloudMigration(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const cur = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cur) return null;
+  cur.status = 'paused';
+  cur.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cur);
+  return cur;
+}
+
+export async function cancelCloudMigration(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const cur = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cur) return null;
+  cur.status = 'cancelled';
+  cur.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cur);
+  return cur;
+}
+
+export async function runCheckpointedCloudMigration(
+  ctx: AppContext,
+  tenantId: string,
+  opts?: { maxFilesPerStep?: number; resume?: boolean }
+): Promise<StorageMigrationCheckpoint> {
+  const db = ctx.dbManager.get();
+  const existing = opts?.resume ? await getStorageMigrationCheckpoint(ctx, tenantId) : null;
+  if (existing && existing.status === 'cancelled') {
+    return existing;
+  }
+
+  const localRows = await db.query<{
+    file_id: string;
+    storage_ref: string;
+    mime_type: string;
+    original_name: string;
+    size_bytes: number;
+  }>(
+    `SELECT file_id, storage_ref, mime_type, original_name, size_bytes FROM ${db.table('storage_files')} WHERE tenant_id = ? AND provider = 'local' ORDER BY id ASC`,
+    [tenantId]
+  );
+
+  const state: StorageMigrationCheckpoint = existing && existing.status === 'paused'
+    ? { ...existing, status: 'running', updatedAt: new Date().toISOString() }
+    : {
+        migrationId: `mig_${crypto.randomBytes(6).toString('hex')}`,
+        status: 'running',
+        total: localRows.rows.length,
+        completed: 0,
+        failed: 0,
+        lastFileId: null,
+        migratedFiles: [],
+        updatedAt: new Date().toISOString(),
+      };
+  await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+
+  const limit = opts?.maxFilesPerStep ?? localRows.rows.length;
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let processed = 0;
+
+  for (const row of localRows.rows) {
+    if (processed >= limit) {
+      state.status = 'paused';
+      state.updatedAt = new Date().toISOString();
+      await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+      return state;
+    }
+    const latest = await getStorageMigrationCheckpoint(ctx, tenantId);
+    if (latest && (latest.status === 'paused' || latest.status === 'cancelled')) {
+      return latest;
+    }
+
+    const localPath = path.resolve(mediaRoot, row.storage_ref);
+    if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) {
+      state.failed++;
+      state.lastFileId = row.file_id;
+      continue;
+    }
+    try {
+      const buf = fs.readFileSync(localPath);
+      const localSha = crypto.createHash('sha256').update(buf).digest('hex');
+      const stateCfg = await getStorageState(ctx);
+      if (stateCfg.activeProvider === 'local') {
+        state.failed++;
+        continue;
+      }
+      const uploaded = await uploadObjectToCloud({
+        ctx,
+        tenantId,
+        storedRef: row.storage_ref,
+        data: buf,
+        contentType: row.mime_type,
+      });
+      const remoteObj = await downloadObjectFromCloud({
+        ctx,
+        tenantId,
+        storageRef: uploaded.objectKey,
+        provider: stateCfg.activeProvider,
+        providerConfigId: stateCfg.config.configId || null,
+      });
+      const remoteSha = remoteObj ? crypto.createHash('sha256').update(remoteObj.body).digest('hex') : '';
+      if (!remoteObj || remoteSha !== localSha) {
+        state.failed++;
+        continue;
+      }
+      await db.query(
+        `UPDATE ${db.table('storage_files')} SET storage_ref = ?, provider = ?, provider_config_id = ?, bucket = ?, etag = ?, checksum_sha256 = ? WHERE file_id = ? AND tenant_id = ?`,
+        [uploaded.objectKey, stateCfg.activeProvider, stateCfg.config.configId || null, uploaded.bucket, uploaded.etag, localSha, row.file_id, tenantId]
+      );
+      state.completed++;
+      state.lastFileId = row.file_id;
+      state.migratedFiles.push({
+        fileId: row.file_id,
+        originalStorageRef: row.storage_ref,
+        originalProvider: 'local',
+      });
+      processed++;
+      state.updatedAt = new Date().toISOString();
+      await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+    } catch {
+      state.failed++;
+      state.lastFileId = row.file_id;
+    }
+  }
+
+  state.status = state.failed > 0 ? 'paused' : 'completed';
+  state.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+  return state;
+}
+
+export async function rollbackCloudMigration(ctx: AppContext, tenantId: string): Promise<{ reverted: number }> {
+  const cp = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cp || cp.migratedFiles.length === 0) return { reverted: 0 };
+  const db = ctx.dbManager.get();
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let reverted = 0;
+  for (const entry of cp.migratedFiles) {
+    const localPath = path.resolve(mediaRoot, entry.originalStorageRef);
+    if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) continue;
+    await db.query(
+      `UPDATE ${db.table('storage_files')} SET provider = ?, provider_config_id = NULL, storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
+      [entry.originalProvider, entry.originalStorageRef, entry.fileId, tenantId]
+    );
+    reverted++;
+  }
+  cp.status = 'rolled_back';
+  cp.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cp);
+  return { reverted };
+}
+
+export async function detectOrphanedStorageFiles(
+  ctx: AppContext,
+  tenantId: string
+): Promise<{ diskOrphans: string[]; missingDiskFiles: string[] }> {
+  const db = ctx.dbManager.get();
+  const rows = await db.query<{ file_id: string; storage_ref: string; provider: string }>(
+    `SELECT file_id, storage_ref, provider FROM ${db.table('storage_files')} WHERE tenant_id = ?`,
+    [tenantId]
+  );
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  const tenantDir = path.join(mediaRoot, tenantId);
+  const trackedBasenames = new Set(rows.rows.map((r) => path.basename(r.storage_ref)));
+
+  const diskOrphans: string[] = [];
+  if (fs.existsSync(tenantDir)) {
+    for (const entry of fs.readdirSync(tenantDir)) {
+      if (!trackedBasenames.has(entry) && !entry.startsWith('favicon-')) {
+        diskOrphans.push(entry);
+      }
+    }
+  }
+
+  const missingDiskFiles: string[] = [];
+  for (const r of rows.rows) {
+    if (r.provider === 'local') {
+      const p = path.resolve(mediaRoot, r.storage_ref);
+      if (!fs.existsSync(p)) missingDiskFiles.push(r.file_id);
+    }
+  }
+
+  return { diskOrphans, missingDiskFiles };
 }

@@ -6,6 +6,8 @@ import { resolveActiveTenant } from './enterprise-context.js';
 import { probeFullHealth } from '../core/health-service.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
+import { enqueueCommMessage, handleCommDeliveryWebhook } from './comm-email-service.js';
+import { reconcileTenantStorage, signStorageDownloadToken } from './s3-storage-service.js';
 import { hasPermission } from './rbac-service.js';
 
 interface ApiCaller {
@@ -437,5 +439,97 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
       return reply.code(outcome.statusCode).send({ ok: false, error: outcome.error });
     }
     return reply.code(outcome.statusCode).send(outcome.body);
+  });
+
+  // Scoped Communication API (v1.1.5) — routes all channels including email through persistent outbox
+  app.post('/api/v1/communication/send', async (req, reply) => {
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:write'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    const body = (req.body || {}) as Record<string, string>;
+    const channel = String(body.channel || '').toLowerCase();
+    const recipient = String(body.recipient || '').trim();
+    const subject = String(body.subject || 'BasketHunt CMS Notification').trim();
+    const messageBody = String(body.body || '').trim();
+    if (!['email', 'sms', 'whatsapp', 'voice'].includes(channel) || !recipient || !messageBody) {
+      return reply.code(400).send({ error: 'channel (email|sms|whatsapp|voice), recipient, and body are required.' });
+    }
+    const idem = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : body.idempotency_key;
+    try {
+      const res = await enqueueCommMessage(ctx, {
+        tenantId: caller.tenantId,
+        channelKey: channel as 'email' | 'sms' | 'whatsapp' | 'voice',
+        recipient,
+        subject,
+        body: messageBody,
+        idempotencyKey: idem,
+      });
+      return reply.code(res.status === 'suppressed' ? 200 : 202).send({ ok: true, tenantId: caller.tenantId, ...res });
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : 'Outbox enqueue failed.' });
+    }
+  });
+
+  // Scoped Storage Signed Download & Reconciliation APIs (v1.1.5)
+  app.post('/api/v1/storage/signed-url', async (req, reply) => {
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fileId = String(body.file_id || '').trim();
+    const ttl = Number(body.ttl_seconds || 300);
+    const item = await ctx.media.getMediaItem(fileId, caller.tenantId);
+    if (!item) return reply.code(404).send({ error: 'Media item not found in tenant.' });
+    const token = signStorageDownloadToken(ctx, fileId, caller.tenantId, ttl);
+    return reply.send({
+      ok: true,
+      fileId,
+      tenantId: caller.tenantId,
+      signedUrl: `/media/signed/${encodeURIComponent(fileId)}?token=${encodeURIComponent(token)}`,
+      expiresInSeconds: Math.min(3600, Math.max(30, ttl)),
+    });
+  });
+
+  app.post('/api/v1/storage/reconcile', async (req, reply) => {
+    const caller = await authenticateApiCaller(req, reply, ctx);
+    if (!caller) return;
+    if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
+      return reply.code(403).send({ error: 'Forbidden.' });
+    }
+    const report = await reconcileTenantStorage(ctx, caller.tenantId);
+    return reply.send({ ok: true, tenantId: caller.tenantId, ...report });
+  });
+
+  app.post('/api/v1/communication/webhook/:provider', async (req, reply) => {
+    const { provider } = req.params as { provider: string };
+    const sig = String(req.headers['x-comm-signature'] || '');
+    const ts = String(req.headers['x-comm-timestamp'] || '');
+    const db = ctx.dbManager.get();
+    const secretRow = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = 'comm_webhook_secret_id' LIMIT 1`
+    );
+    const secretId = secretRow.rows[0]?.setting_value || '';
+    const webhookSecret = secretId ? await ctx.vault.getPlaintextForService(secretId).catch(() => null) : null;
+    const secret = webhookSecret || process.env.BH_COMM_WEBHOOK_SECRET || '';
+    if (!secret) {
+      return reply.code(503).send({ error: 'Communication webhook secret is not configured.' });
+    }
+    try {
+      const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+      const out = await handleCommDeliveryWebhook(ctx, {
+        provider,
+        rawBody,
+        signatureHex: sig,
+        timestampSec: ts,
+        secret,
+      });
+      return reply.send(out);
+    } catch (err) {
+      return reply.code(401).send({ error: err instanceof Error ? err.message : 'Webhook rejected.' });
+    }
   });
 }

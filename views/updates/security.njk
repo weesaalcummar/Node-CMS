@@ -117,7 +117,7 @@
       <span class="bh-panel-meta">Public key only · Private keys rejected</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/settings/update-security/keys" class="bh-form-grid" @submit="return onSubmitAdd($event)">
+      <form method="post" action="/super-admin/settings/update-security/keys" class="bh-form-grid" @submit="return onSubmitAdd($event)">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
 
         <div class="bh-field">

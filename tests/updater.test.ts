@@ -276,7 +276,7 @@ test('Update Center negative security & failure-recovery tests', async () => {
     assert.equal(ctx.maintenance.isActive(), false);
 
     // 9. Unauthorized update upload rejected (redirects to /login)
-    const unauthUpload = await app.inject({ method: 'POST', url: '/updates/upload' });
+    const unauthUpload = await app.inject({ method: 'POST', url: '/super-admin/updates/upload' });
     assert.equal(unauthUpload.statusCode, 302);
     assert.equal(unauthUpload.headers.location, '/login');
 

@@ -8,6 +8,7 @@ import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { formatBytes } from '../utilities/format.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
+import { cleanupTenantFavicons, convertAndStoreFaviconVariants, readFaviconVariant } from './favicon-service.js';
 import {
   assertTenantAccess,
   buildEnterpriseViewData,
@@ -44,7 +45,7 @@ const EXT_TO_MIME: Record<string, string> = {
 
 export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext): void {
   // ===== PLUGIN CENTER (9 navigation tabs per PDF Section 19) =====
-  app.get('/plugins', async (req, reply) => {
+  app.get('/super-admin/plugins', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -82,7 +83,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/plugins/validate-install', async (req, reply) => {
+  app.post('/super-admin/plugins/validate-install', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -104,7 +105,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
             sourceSnippet: String(body.source_snippet || ''),
           };
     } catch {
-      return reply.redirect('/plugins?tab=upload&error=' + encodeURIComponent('Invalid JSON in plugin manifest.'));
+      return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent('Invalid JSON in plugin manifest.'));
     }
 
     const result = validatePluginCompliance(manifest);
@@ -136,7 +137,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         ipAddress: getClientIp(req),
         summary: `Rejected non-compliant plugin ${manifest.pluginId || 'unknown'}: ${result.violations[0]?.rule}`,
       });
-      return reply.redirect('/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
+      return reply.redirect('/super-admin/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
     }
 
     const exists = await db.query<{ plugin_id: string }>(
@@ -190,10 +191,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Installed verified BasketHunt plugin ${manifest.name} v${manifest.version}`,
     });
-    return reply.redirect('/plugins?tab=installed&status=plugin_installed_and_verified');
+    return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_installed_and_verified');
   });
 
-  app.post('/plugins/catalog/install', async (req, reply) => {
+  app.post('/super-admin/plugins/catalog/install', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -202,7 +203,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const pluginId = String(((req.body || {}) as Record<string, string>).plugin_id || '').trim();
     const manifest = APPROVED_CATALOG_MANIFESTS[pluginId];
     if (!manifest) {
-      return reply.redirect('/plugins?tab=catalog&error=' + encodeURIComponent('Unknown approved catalog package.'));
+      return reply.redirect('/super-admin/plugins?tab=catalog&error=' + encodeURIComponent('Unknown approved catalog package.'));
     }
 
     const result = validatePluginCompliance(manifest);
@@ -226,7 +227,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     );
 
     if (!result.passed) {
-      return reply.redirect('/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
+      return reply.redirect('/super-admin/plugins?tab=compliance&error=' + encodeURIComponent(result.remediationSummary));
     }
 
     const exists = await db.query<{ plugin_id: string }>(
@@ -280,17 +281,17 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Installed approved plugin ${manifest.name} v${manifest.version} (${capStats.operationsRegistered} API op(s))`,
     });
-    return reply.redirect('/plugins?tab=installed&status=catalog_plugin_installed');
+    return reply.redirect('/super-admin/plugins?tab=installed&status=catalog_plugin_installed');
   });
 
-  app.post('/plugins/:pluginId/toggle', async (req, reply) => {
+  app.post('/super-admin/plugins/:pluginId/toggle', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const { pluginId } = req.params as { pluginId: string };
     const status = String(((req.body || {}) as Record<string, string>).status || 'inactive');
-    if (!['active', 'inactive'].includes(status)) return reply.redirect('/plugins?tab=installed');
+    if (!['active', 'inactive'].includes(status)) return reply.redirect('/super-admin/plugins?tab=installed');
     const db = ctx.dbManager.get();
     await db.query(`UPDATE ${db.table('plugins')} SET status = ?, updated_at = ? WHERE plugin_id = ?`, [status, new Date().toISOString(), pluginId]);
     await setPluginOperationsStatus(ctx, pluginId, status === 'active');
@@ -300,11 +301,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Set plugin ${pluginId} status to ${status}`,
     });
-    return reply.redirect('/plugins?tab=installed&status=plugin_updated');
+    return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_updated');
   });
 
   // ===== THEME CENTER (Permanent built-in, Super Admin only) =====
-  app.get('/themes', async (req, reply) => {
+  app.get('/super-admin/themes', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -324,7 +325,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/themes/create', async (req, reply) => {
+  app.post('/super-admin/themes/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -332,7 +333,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const body = (req.body || {}) as Record<string, string>;
     const name = String(body.name || '').trim();
     const slug = String(body.slug || name).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
-    if (!name || !slug) return reply.redirect('/themes?error=' + encodeURIComponent('Theme name and slug are required.'));
+    if (!name || !slug) return reply.redirect('/super-admin/themes?error=' + encodeURIComponent('Theme name and slug are required.'));
     const db = ctx.dbManager.get();
     const now = new Date().toISOString();
     await db.query(
@@ -346,11 +347,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Published approved theme ${name} (${slug})`,
     });
-    return reply.redirect('/themes?status=created');
+    return reply.redirect('/super-admin/themes?status=created');
   });
 
   // ===== DESIGN & BRANDING CENTER (colors & custom header/collapse/favicon logos — no fonts/layout/custom domains) =====
-  app.get('/design', async (req, reply) => {
+  app.get('/super-admin/design', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -375,14 +376,14 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/save', async (req, reply) => {
+  for (const prefix of ['/super-admin/design', '/admin/branding']) app.post(prefix + '/save', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx);
     const tenantId = enterprise.activeTenant.tenant_id;
     const rawRedirect = ((req.body || {}) as Record<string, string>).redirect_to;
-    const backTo = session.role === 'super_admin' && rawRedirect !== '/admin/branding' ? '/design' : '/admin/branding';
+    const backTo = session.role === 'super_admin' && rawRedirect !== '/admin/branding' ? '/super-admin/design' : '/admin/branding';
 
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
@@ -426,13 +427,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
-  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/branding-asset', async (req, reply) => {
+  for (const prefix of ['/super-admin/design', '/admin/branding']) app.post(prefix + '/branding-asset', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     const query = req.query as { _csrf?: string; slot?: string; redirect_to?: string };
     const headerCsrf = req.headers['x-csrf-token'];
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
-    const backTo = session.role === 'super_admin' && query.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
+    const backTo = session.role === 'super_admin' && query.redirect_to !== '/admin/branding' ? '/super-admin/design' : '/admin/branding';
     if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
       return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
     }
@@ -457,6 +458,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.redirect(`${backTo}?error=` + encodeURIComponent('Select an image file to upload.'));
     }
 
+    const fitMode = (query as { fit_mode?: string }).fit_mode === 'cover' || part.fields?.fit_mode && (part.fields.fit_mode as { value?: string }).value === 'cover' ? 'cover' : 'contain';
     const buf = await part.toBuffer();
     let mediaItem;
     try {
@@ -471,6 +473,16 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         sourceContext: 'branding',
         title: `${enterprise.activeTenant.name} ${slotMeta.label}`,
       });
+      if (slot === 'favicon') {
+        await convertAndStoreFaviconVariants({
+          ctx,
+          tenantId,
+          fileId: mediaItem.file_id,
+          buffer: buf,
+          mimeType: mediaItem.mime_type,
+          fitMode,
+        });
+      }
     } catch (err) {
       return reply.redirect(
         `${backTo}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload branding asset.')
@@ -511,13 +523,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     return reply.redirect(`${backTo}?status=asset_uploaded`);
   });
 
-  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/branding-asset/reset', async (req, reply) => {
+  for (const prefix of ['/super-admin/design', '/admin/branding']) app.post(prefix + '/branding-asset/reset', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
-    const backTo = session.role === 'super_admin' && body.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
+    const backTo = session.role === 'super_admin' && body.redirect_to !== '/admin/branding' ? '/super-admin/design' : '/admin/branding';
     const slot = String(body.slot || '').trim() as BrandingSlot;
     const slotMeta = BRANDING_SLOT_MAP[slot];
     if (!slotMeta) return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
@@ -538,6 +550,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         WHERE tenant_id = ?`,
       [session.email, new Date().toISOString(), tenantId]
     );
+    if (slot === 'favicon') {
+      cleanupTenantFavicons(ctx, tenantId);
+    }
     invalidateBrandingCache(tenantId);
     await ctx.audit.log({
       eventType: 'branding.asset_reset',
@@ -553,7 +568,8 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     tenantId: string,
     slot: string,
     isPublicPrimary: boolean,
-    reply: import('fastify').FastifyReply
+    reply: import('fastify').FastifyReply,
+    requestedSize?: number
   ) => {
     const slotMeta = BRANDING_SLOT_MAP[slot as BrandingSlot];
     if (!slotMeta) return reply.code(404).send({ error: 'Branding slot not found.' });
@@ -581,6 +597,14 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     }
 
     const mediaFileId = fileIdRef || (assetRef && assetRef.startsWith('fil_') ? assetRef : null);
+    if (slot === 'favicon' && mediaFileId) {
+      const variant = readFaviconVariant(ctx, tenantId, mediaFileId, requestedSize);
+      if (variant) {
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+        return reply.type(variant.mimeType).send(variant.buffer);
+      }
+    }
     if (mediaFileId) {
       const item = await ctx.media.getMediaItem(mediaFileId, tenantId);
       if (item) {
@@ -620,7 +644,8 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.code(404).send({ error: 'Branding asset unavailable.' });
     }
     const { slot } = req.params as { slot: string };
-    return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply);
+    const size = Number((req.query as { size?: string }).size || 0) || undefined;
+    return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply, size);
   });
 
   app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
@@ -635,11 +660,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
     }
 
-    return serveTenantBrandingAsset(tenantId, slot, false, reply);
+    const size = Number((req.query as { size?: string }).size || 0) || undefined;
+    return serveTenantBrandingAsset(tenantId, slot, false, reply, size);
   });
 
   // ===== SECURITY & RBAC =====
-  app.get('/security', async (req, reply) => {
+  app.get('/super-admin/security', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -667,7 +693,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/security/roles/create', async (req, reply) => {
+  app.post('/super-admin/security/roles/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -690,12 +716,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
     });
     if (!res.ok) {
-      return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent(res.error));
     }
-    return reply.redirect('/security?status=role_created');
+    return reply.redirect('/super-admin/security?status=role_created');
   });
 
-  app.post('/security/roles/:slug/permissions', async (req, reply) => {
+  app.post('/super-admin/security/roles/:slug/permissions', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -710,12 +736,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
 
     const res = await updateRolePermissions(ctx, slug, permList, session.role, session.email, getClientIp(req));
     if (!res.ok) {
-      return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent(res.error));
     }
-    return reply.redirect('/security?status=role_permissions_updated');
+    return reply.redirect('/super-admin/security?status=role_permissions_updated');
   });
 
-  app.post('/security/roles/:slug/delete', async (req, reply) => {
+  app.post('/super-admin/security/roles/:slug/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -724,12 +750,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const { slug } = req.params as { slug: string };
     const res = await deleteCustomRole(ctx, slug, session.role, session.email, getClientIp(req));
     if (!res.ok) {
-      return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent(res.error));
     }
-    return reply.redirect('/security?status=role_deleted');
+    return reply.redirect('/super-admin/security?status=role_deleted');
   });
 
-  app.post('/security/users/assign', async (req, reply) => {
+  app.post('/super-admin/security/users/assign', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -740,7 +766,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const roleSlug = String(body.role_slug || '').trim();
     const tenantId = String(body.tenant_id || '').trim() || undefined;
     if (!userId || !roleSlug) {
-      return reply.redirect('/security?error=' + encodeURIComponent('Select a valid account and role.'));
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Select a valid account and role.'));
     }
 
     const res = await assignUserRoleAndTenant(ctx, {
@@ -752,13 +778,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
     });
     if (!res.ok) {
-      return reply.redirect('/security?error=' + encodeURIComponent(res.error));
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent(res.error));
     }
-    return reply.redirect('/security?status=user_role_assigned');
+    return reply.redirect('/super-admin/security?status=user_role_assigned');
   });
 
   // ===== SECRETS VAULT (AES-256-GCM encrypted at rest) =====
-  app.get('/settings/secrets', async (req, reply) => {
+  app.get('/super-admin/settings/secrets', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const [enterprise, secrets] = await Promise.all([
@@ -777,7 +803,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/settings/secrets/store', async (req, reply) => {
+  app.post('/super-admin/settings/secrets/store', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -785,7 +811,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const body = (req.body || {}) as Record<string, string>;
     const name = String(body.name || '').trim();
     const value = String(body.value || '');
-    if (!name || !value) return reply.redirect('/settings/secrets?error=' + encodeURIComponent('Secret name and value are required.'));
+    if (!name || !value) return reply.redirect('/super-admin/settings/secrets?error=' + encodeURIComponent('Secret name and value are required.'));
     await ctx.vault.store({
       name,
       value,
@@ -799,10 +825,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Stored encrypted secret "${name}" (AES-256-GCM, value redacted)`,
     });
-    return reply.redirect('/settings/secrets?status=stored_encrypted');
+    return reply.redirect('/super-admin/settings/secrets?status=stored_encrypted');
   });
 
-  app.post('/settings/secrets/:secretId/revoke', async (req, reply) => {
+  app.post('/super-admin/settings/secrets/:secretId/revoke', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -815,11 +841,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Revoked secret ${secretId}`,
     });
-    return reply.redirect('/settings/secrets?status=revoked');
+    return reply.redirect('/super-admin/settings/secrets?status=revoked');
   });
 
   // ===== BACKGROUND JOBS, QUEUES & TENANT-SCOPED CACHE =====
-  app.get('/operations/jobs', async (req, reply) => {
+  app.get('/super-admin/operations/jobs', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -841,7 +867,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/operations/jobs/enqueue', async (req, reply) => {
+  app.post('/super-admin/operations/jobs/enqueue', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -855,10 +881,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       priority: Number(body.priority || 5),
       payload: { triggeredBy: session.email },
     });
-    return reply.redirect('/operations/jobs?status=job_enqueued');
+    return reply.redirect('/super-admin/operations/jobs?status=job_enqueued');
   });
 
-  app.post('/operations/jobs/run-batch', async (req, reply) => {
+  app.post('/super-admin/operations/jobs/run-batch', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     requireValidCsrf(req, req.cmsSession!.csrfToken);
@@ -866,16 +892,16 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     return reply.redirect(`/operations/jobs?status=processed_${result.processed}_failed_${result.failed}`);
   });
 
-  app.post('/operations/jobs/:jobId/retry', async (req, reply) => {
+  app.post('/super-admin/operations/jobs/:jobId/retry', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     requireValidCsrf(req, req.cmsSession!.csrfToken);
     const { jobId } = req.params as { jobId: string };
     await ctx.jobsCache.retryJob(jobId);
-    return reply.redirect('/operations/jobs?status=job_requeued');
+    return reply.redirect('/super-admin/operations/jobs?status=job_requeued');
   });
 
-  app.post('/operations/cache/purge', async (req, reply) => {
+  app.post('/super-admin/operations/cache/purge', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     requireValidCsrf(req, req.cmsSession!.csrfToken);
@@ -885,7 +911,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // ===== DEVELOPER: UNIVERSAL REST API & WEBHOOKS =====
-  app.get('/developer/api', async (req, reply) => {
+  app.get('/super-admin/developer/api', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
@@ -913,7 +939,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/developer/api-keys/create', async (req, reply) => {
+  app.post('/super-admin/developer/api-keys/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -921,7 +947,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     const body = (req.body || {}) as Record<string, string | string[]>;
     const name = String(body.name || '').trim();
-    if (!name) return reply.redirect('/developer/api?error=' + encodeURIComponent('API key name is required.'));
+    if (!name) return reply.redirect('/super-admin/developer/api?error=' + encodeURIComponent('API key name is required.'));
 
     const rawScopes = Array.isArray(body.scopes)
       ? body.scopes.map((s) => String(s))
@@ -943,10 +969,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Created scoped API key "${name}" (${rawKey.slice(0, 14)}...) with scopes [${scopes.join(', ')}]`,
     });
-    return reply.redirect('/developer/api?status=key_created&new_key=' + encodeURIComponent(rawKey));
+    return reply.redirect('/super-admin/developer/api?status=key_created&new_key=' + encodeURIComponent(rawKey));
   });
 
-  app.post('/developer/api-keys/:keyId/revoke', async (req, reply) => {
+  app.post('/super-admin/developer/api-keys/:keyId/revoke', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -965,10 +991,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Revoked API key ${keyId}`,
     });
-    return reply.redirect('/developer/api?status=key_revoked');
+    return reply.redirect('/super-admin/developer/api?status=key_revoked');
   });
 
-  app.post('/developer/webhooks/create', async (req, reply) => {
+  app.post('/super-admin/developer/webhooks/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -978,7 +1004,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const targetUrl = String(body.target_url || '').trim();
     const safety = isSafeWebhookTargetUrl(targetUrl);
     if (!safety.ok) {
-      return reply.redirect('/developer/api?error=' + encodeURIComponent(safety.reason || 'Unsafe webhook URL.'));
+      return reply.redirect('/super-admin/developer/api?error=' + encodeURIComponent(safety.reason || 'Unsafe webhook URL.'));
     }
     const secretValue = crypto.randomBytes(24).toString('hex');
     const secretId = await ctx.vault.store({
@@ -994,10 +1020,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
        VALUES (?, ?, 'app_central_cms', ?, ?, ?, 'active', ?, ?)`,
       [`wh_${crypto.randomBytes(6).toString('hex')}`, enterprise.activeTenant.tenant_id, targetUrl, JSON.stringify(String(body.events || 'tenant.updated,plugin.installed').split(',').map((s) => s.trim())), secretId, session.email, new Date().toISOString()]
     );
-    return reply.redirect('/developer/api?status=webhook_created');
+    return reply.redirect('/super-admin/developer/api?status=webhook_created');
   });
 
-  app.post('/developer/webhooks/:webhookId/test', async (req, reply) => {
+  app.post('/super-admin/developer/webhooks/:webhookId/test', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     requireValidCsrf(req, req.cmsSession!.csrfToken);
@@ -1010,11 +1036,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       payload: { source: 'BasketHunt Enterprise CMS' },
       simulateOnly: true,
     });
-    return reply.redirect('/developer/api?status=signed_test_recorded');
+    return reply.redirect('/super-admin/developer/api?status=signed_test_recorded');
   });
 
   // ===== AUDIT & ACTIVITY =====
-  app.get('/audit', async (req, reply) => {
+  app.get('/super-admin/audit', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const [enterprise, logs] = await Promise.all([
@@ -1031,7 +1057,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // ===== MIGRATION CENTER (Separate from Update Center, PDF Sec 25) =====
-  app.get('/migrations', async (req, reply) => {
+  app.get('/super-admin/migrations', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const [enterprise, archives] = await Promise.all([
@@ -1050,7 +1076,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/migrations/create', async (req, reply) => {
+  app.post('/super-admin/migrations/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -1074,10 +1100,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ipAddress: getClientIp(req),
       summary: `Created ${mode} migration archive ${arch.archive_id}`,
     });
-    return reply.redirect('/migrations?status=created');
+    return reply.redirect('/super-admin/migrations?status=created');
   });
 
-  app.get('/migrations/download/:filename', async (req, reply) => {
+  app.get('/super-admin/migrations/download/:filename', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const { filename } = req.params as { filename: string };

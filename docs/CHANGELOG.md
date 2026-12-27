@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.5 — 2026-12-27
+
+Enterprise Foundation, Administration Isolation & Core Module Reliability:
+
+- **Automatic Favicon Conversion (`sharp`)**: Favicon picker now accepts JPG, JPEG, PNG, WEBP, ICO, and sanitized SVG; converts valid images atomically into optimized PNG variants (`16x16`, `32x32`, `48x48`, `180x180`, `192x192`, `512x512`) with EXIF orientation, metadata stripping, `contain`/`cover` fit, and fallback preservation on error
+- **Compact Enterprise Sidebar**: Removed conflicting `min-height: 38px` CSS override; desktop primary rows `32px`, submenu rows `30px`, `40px` mobile touch targets, and visible keyboard focus indicators
+- **Super Admin Route Isolation**: All Super Admin management pages and endpoints moved under `/super-admin/*` (`/super-admin/updates`, `/super-admin/migrations`, `/super-admin/plugins`, `/super-admin/modules`, `/super-admin/design`, `/super-admin/themes`, `/super-admin/media`, `/super-admin/settings/*`), with `302` redirects for authorized legacy GETs, `410 Gone` for retired legacy POSTs, and `403` for non-Super-Admins
+- **Accounts & OIDC Hardening**: Issuer+subject external binding, email-only takeover protection (blocked by default unless `email_verified: true` & `allowTrustedEmailLinking: true`), UserInfo `sub` consistency check, `super_admin` escalation guard, and session revocation on role/status changes
+- **Communication Center & Background Jobs**: Replaced `HEAD` gateway check with authenticated `GET` (`2xx` only, `authentication_failed` on 401/403); added `dispatchSubChannelMessage()` with idempotency, exponential backoff retries, and strict job handler registry in `JobsAndCacheService`
+- **Storage Management & Integration APIs**: Added SHA-256 remote integrity verification during cloud migration, `reconcileTenantStorage()`, HMAC-signed expiring download tokens (`/media/signed/:fileId`), and scoped `/api/v1/communication/send`, `/api/v1/storage/signed-url`, `/api/v1/storage/reconcile` endpoints + `docs/ENTERPRISE-INTEGRATION.md`
+
 ## 1.1.3 — 2026-12-27
 
 Critical production dependency & Update Center hotfix:

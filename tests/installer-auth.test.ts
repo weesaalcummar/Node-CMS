@@ -133,7 +133,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(reInstallPost.statusCode, 403);
 
     // 7. Unauthenticated access to dashboard / updates / settings redirects to /login
-    for (const protectedUrl of ['/super-admin', '/updates', '/settings', '/profile']) {
+    for (const protectedUrl of ['/super-admin', '/super-admin/updates', '/super-admin/settings', '/super-admin/profile']) {
       const r = await app.inject({ method: 'GET', url: protectedUrl });
       assert.equal(r.statusCode, 302, `Expected redirect for ${protectedUrl}`);
       assert.equal(r.headers.location, '/login');
@@ -181,7 +181,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     // 10. XSS autoescaping test via settings site_name
     const settingsGet = await app.inject({
       method: 'GET',
-      url: '/settings',
+      url: '/super-admin/settings',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     const csrfMatch = settingsGet.body.match(/name="csrf-token"\s+content="([a-f0-9]+)"/);
@@ -190,7 +190,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
 
     await app.inject({
       method: 'POST',
-      url: '/settings',
+      url: '/super-admin/settings',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',

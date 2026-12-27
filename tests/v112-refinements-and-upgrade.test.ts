@@ -66,16 +66,16 @@ test('v1.1.2 Sidebar route-aware state, Module Center Media & Optimization isola
     const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
 
     // 1. Verify route-aware serverOpenGroup on /modules, /modules/media, /media, and /super-admin
-    const modPage = await app.inject({ method: 'GET', url: '/modules', headers });
+    const modPage = await app.inject({ method: 'GET', url: '/super-admin/modules', headers });
     assert.equal(modPage.statusCode, 200);
     assert.match(modPage.body, /data-open-group="modules"/);
 
-    const modMedia = await app.inject({ method: 'GET', url: '/modules/media', headers });
+    const modMedia = await app.inject({ method: 'GET', url: '/super-admin/modules/media', headers });
     assert.equal(modMedia.statusCode, 200);
     assert.match(modMedia.body, /data-open-group="modules"/);
     assert.match(modMedia.body, /Save Media &amp; Optimization Policy/);
 
-    const mediaPage = await app.inject({ method: 'GET', url: '/media', headers });
+    const mediaPage = await app.inject({ method: 'GET', url: '/super-admin/media', headers });
     assert.equal(mediaPage.statusCode, 200);
     assert.match(mediaPage.body, /data-open-group="services"/);
     assert.equal(mediaPage.body.includes('Storage Backend'), false);
@@ -87,7 +87,7 @@ test('v1.1.2 Sidebar route-aware state, Module Center Media & Optimization isola
     // 2. Save Media & Optimization policy inside Module Center
     const policyRes = await app.inject({
       method: 'POST',
-      url: '/modules/media/policy',
+      url: '/super-admin/modules/media/policy',
       headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: session.csrfToken,
@@ -101,7 +101,7 @@ test('v1.1.2 Sidebar route-aware state, Module Center Media & Optimization isola
       }).toString(),
     });
     assert.equal(policyRes.statusCode, 302);
-    assert.equal(policyRes.headers.location?.startsWith('/modules/media?msg='), true);
+    assert.equal(policyRes.headers.location?.startsWith('/super-admin/modules/media?msg='), true);
 
     // 3. Upload generic image -> flags needsReview; descriptive image -> contextual altText
     const genericRec = await ctx.media.uploadMedia({

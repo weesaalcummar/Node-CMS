@@ -277,37 +277,37 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
 
     const routesToCheck = [
       '/super-admin',
-      '/organization-profile',
-      '/operating-mode',
-      '/tenants',
-      '/modules',
-      '/modules/identity',
-      '/modules/tenants',
-      '/modules/storage',
-      '/modules/search',
-      '/modules/media',
-      '/modules/quota',
-      '/modules/analytics',
-      '/modules/communication',
-      '/modules/ip-security',
-      '/plugins',
-      '/plugins?tab=installed',
-      '/plugins?tab=catalog',
-      '/plugins?tab=upload',
-      '/plugins?tab=details',
-      '/plugins?tab=api',
-      '/plugins?tab=compliance',
-      '/plugins?tab=updates',
-      '/plugins?tab=logs',
-      '/themes',
-      '/design',
-      '/security',
-      '/settings/secrets',
-      '/operations/jobs',
-      '/developer/api',
-      '/audit',
-      '/migrations',
-      '/updates',
+      '/super-admin/organization-profile',
+      '/super-admin/operating-mode',
+      '/super-admin/tenants',
+      '/super-admin/modules',
+      '/super-admin/modules/identity',
+      '/super-admin/modules/tenants',
+      '/super-admin/modules/storage',
+      '/super-admin/modules/search',
+      '/super-admin/modules/media',
+      '/super-admin/modules/quota',
+      '/super-admin/modules/analytics',
+      '/super-admin/modules/communication',
+      '/super-admin/modules/ip-security',
+      '/super-admin/plugins',
+      '/super-admin/plugins?tab=installed',
+      '/super-admin/plugins?tab=catalog',
+      '/super-admin/plugins?tab=upload',
+      '/super-admin/plugins?tab=details',
+      '/super-admin/plugins?tab=api',
+      '/super-admin/plugins?tab=compliance',
+      '/super-admin/plugins?tab=updates',
+      '/super-admin/plugins?tab=logs',
+      '/super-admin/themes',
+      '/super-admin/design',
+      '/super-admin/security',
+      '/super-admin/settings/secrets',
+      '/super-admin/operations/jobs',
+      '/super-admin/developer/api',
+      '/super-admin/audit',
+      '/super-admin/migrations',
+      '/super-admin/updates',
       '/admin/users',
       '/admin/branding',
       '/admin/ip-security',
@@ -353,7 +353,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // 7. Module 2 Central config is blocked in single-tenant mode
     const mod2Block = await app.inject({
       method: 'POST',
-      url: '/modules/tenants/lifecycle',
+      url: '/super-admin/modules/tenants/lifecycle',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -370,7 +370,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // 8. Module 8 removal is locked while channels remain local
     const mod8Block = await app.inject({
       method: 'POST',
-      url: '/modules/communication/lifecycle',
+      url: '/super-admin/modules/communication/lifecycle',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -386,7 +386,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // 9. Operating mode transition to multi_tenant succeeds and unlocks Module 2 staging
     const modeRes = await app.inject({
       method: 'POST',
-      url: '/operating-mode/transition',
+      url: '/super-admin/operating-mode/transition',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -403,7 +403,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // 10. Verify migration archive creation succeeds via Migration Center
     const migRes = await app.inject({
       method: 'POST',
-      url: '/migrations/create',
+      url: '/super-admin/migrations/create',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -428,7 +428,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
 
     const designPage = await app.inject({
       method: 'GET',
-      url: '/design',
+      url: '/super-admin/design',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.match(designPage.body, /x-data="bhDropzone\(\)"/);
@@ -439,7 +439,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       const mp = buildMultipartUpload('file', `${slot}.png`, 'image/png', SAMPLE_PNG);
       const upRes = await app.inject({
         method: 'POST',
-        url: `/design/branding-asset?slot=${slot}&_csrf=${sessionCsrf}`,
+        url: `/super-admin/design/branding-asset?slot=${slot}&_csrf=${sessionCsrf}`,
         headers: {
           cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
           'content-type': mp.contentType,
@@ -467,7 +467,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     );
     const badBrandRes = await app.inject({
       method: 'POST',
-      url: `/design/branding-asset?slot=header_logo&_csrf=${sessionCsrf}`,
+      url: `/super-admin/design/branding-asset?slot=header_logo&_csrf=${sessionCsrf}`,
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': xssSvg.contentType,
@@ -481,7 +481,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     const uploadPrimary = buildMultipartUpload('file', 'tenant-a-secret.txt', 'text/plain', Buffer.from('Tenant A Confidential'));
     const upPrimaryRes = await app.inject({
       method: 'POST',
-      url: `/modules/storage/upload?_csrf=${sessionCsrf}`,
+      url: `/super-admin/modules/storage/upload?_csrf=${sessionCsrf}`,
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': uploadPrimary.contentType,
@@ -499,7 +499,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // Create Tenant B
     const createTenantB = await app.inject({
       method: 'POST',
-      url: '/tenants/create',
+      url: '/super-admin/tenants/create',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -583,34 +583,33 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.ok(!tenantBPage.body.includes('Uploaded custom header_logo for'));
 
     // Cross-tenant protections & strict Super Admin Center lockdown for non-super-admin users:
-    // a) Root / redirects non-super-admin to /admin/users and forged panel cookie cannot access Super Admin routes
-    const rootRedirectB = await app.inject({
+    // a) Direct /super-admin access with forged panel cookie is blocked with 403 for non-super-admin users
+    const rootBlockedB = await app.inject({
       method: 'GET',
       url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}; ${ACTIVE_PANEL_COOKIE}=super_admin` },
     });
-    assert.equal(rootRedirectB.statusCode, 302);
-    assert.equal(rootRedirectB.headers.location, '/admin/users');
+    assert.equal(rootBlockedB.statusCode, 403);
 
     for (const superRoute of [
-      '/settings',
-      '/tenants',
-      '/modules',
-      '/modules/identity',
-      '/modules/ip-security',
-      '/plugins',
-      '/themes',
-      '/design',
-      '/security',
-      '/media',
-      '/updates',
-      '/audit',
-      '/migrations',
-      '/settings/secrets',
-      '/operations/jobs',
-      '/developer/api',
-      '/organization-profile',
-      '/operating-mode',
+      '/super-admin/settings',
+      '/super-admin/tenants',
+      '/super-admin/modules',
+      '/super-admin/modules/identity',
+      '/super-admin/modules/ip-security',
+      '/super-admin/plugins',
+      '/super-admin/themes',
+      '/super-admin/design',
+      '/super-admin/security',
+      '/super-admin/media',
+      '/super-admin/updates',
+      '/super-admin/audit',
+      '/super-admin/migrations',
+      '/super-admin/settings/secrets',
+      '/super-admin/operations/jobs',
+      '/super-admin/developer/api',
+      '/super-admin/organization-profile',
+      '/super-admin/operating-mode',
     ]) {
       const superBlocked = await app.inject({
         method: 'GET',
@@ -654,10 +653,16 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // d) Cannot download Tenant A's uploaded file even with guessed file_id
     const fileBlocked = await app.inject({
       method: 'GET',
-      url: `/modules/storage/files/${tenantAFileId}`,
+      url: `/super-admin/modules/storage/files/${tenantAFileId}`,
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}` },
     });
-    assert.equal(fileBlocked.statusCode, 404);
+    assert.equal(fileBlocked.statusCode, 403);
+    const mediaCrossTenantBlocked = await app.inject({
+      method: 'GET',
+      url: `/media/file/${tenantAFileId}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}` },
+    });
+    assert.equal(mediaCrossTenantBlocked.statusCode, 404);
 
     // 14. Per-Tenant Static IP + CIDR + Site-to-Site VPN Security (isolated to Tenant B)
     const addStaticIp = await app.inject({

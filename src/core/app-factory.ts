@@ -10,6 +10,7 @@ import nunjucks from 'nunjucks';
 import path from 'node:path';
 import type { AppPaths } from './paths.js';
 import { createAppPaths, ensurePrivateDirectories } from './paths.js';
+import { SUPER_ADMIN_LEGACY_GET_PREFIXES, SUPER_ADMIN_PREFIX, superAdminUrl } from './routes-registry.js';
 import { ConfigStore } from '../config/config-store.js';
 import { DatabaseManager } from '../database/database-manager.js';
 import { CmsLogger } from './logger.js';
@@ -27,7 +28,7 @@ import { InstallerService } from '../installer/installer-service.js';
 import type { AppContext } from './app-context.js';
 import { attachSessionIfPresent, enforceAuthenticatedRequestIpPolicy } from '../middleware/auth-guard.js';
 import { registerInstallerRoutes } from '../installer/installer-routes.js';
-import { registerAuthRoutes } from '../auth/auth-routes.js';
+import { registerAuthRoutes, registerProfileRoutes } from '../auth/auth-routes.js';
 import { registerDashboardRoutes } from '../dashboard/dashboard-routes.js';
 import { registerUpdaterRoutes } from '../updater/updater-routes.js';
 import { MigrationEngine } from '../database/migrations.js';
@@ -39,6 +40,8 @@ import { JobsAndCacheService } from '../enterprise/jobs-cache.js';
 import { WebhookService } from '../enterprise/webhook-service.js';
 import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
+import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
+import { ACTIVE_PANEL_COOKIE } from '../enterprise/enterprise-context.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
 import { registerGovernanceRoutes } from '../enterprise/routes-governance.js';
@@ -350,7 +353,8 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       !urlPath.startsWith('/assets/') &&
       !urlPath.startsWith('/branding/public/') &&
       !urlPath.startsWith('/media/public/') &&
-      !urlPath.startsWith('/updates/jobs/')
+      !urlPath.startsWith('/updates/jobs/') &&
+      !urlPath.startsWith('/super-admin/updates/jobs/')
     ) {
       const state = ctx.maintenance.getState();
       return reply.header('Retry-After', '10').header('Cache-Control', 'no-store').code(503).view('errors/maintenance.njk', {
@@ -372,9 +376,67 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   app.addHook('preHandler', async (req, reply) => {
     if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) return;
-    if (!req.cmsSession || req.cmsSession.role === 'super_admin') return;
-
     const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+
+    if (urlPath === '/super-admin' || urlPath.startsWith('/super-admin/')) {
+      if (!req.cmsSession) {
+        if (String(req.headers.accept || '').includes('application/json')) {
+          return reply.code(401).send({ error: 'Authentication required.' });
+        }
+        return reply.redirect('/login');
+      }
+      if (req.cmsSession.role !== 'super_admin') {
+        if (String(req.headers.accept || '').includes('application/json')) {
+          return reply.code(403).send({ error: 'Super Administrator authorization required.' });
+        }
+        return reply.code(403).view('errors/error.njk', {
+          title: 'Forbidden',
+          statusCode: 403,
+          message: 'Super Administrator authorization is required to access /super-admin.',
+        });
+      }
+      if (req.cookies?.[ACTIVE_PANEL_COOKIE] === 'tenant_admin') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return reply.code(403).send({
+            error: 'Super Admin actions are blocked while operating in Tenant Admin panel. Switch back to Super Admin panel first.',
+          });
+        }
+        if (String(req.headers.accept || '').includes('application/json')) {
+          return reply.code(403).send({ error: 'Active panel is Tenant Admin. Switch to Super Admin panel to access /super-admin.' });
+        }
+        return reply.redirect('/admin/users');
+      }
+    }
+
+    const isSharedMediaDelivery =
+      urlPath.startsWith('/media/file/') ||
+      urlPath.startsWith('/media/preview/') ||
+      urlPath.startsWith('/media/public/') ||
+      urlPath.startsWith('/media/signed/');
+    const matchesLegacySa =
+      !isSharedMediaDelivery &&
+      SUPER_ADMIN_LEGACY_GET_PREFIXES.some((p) => urlPath === p || urlPath.startsWith(p + '/'));
+
+    if (matchesLegacySa) {
+      if (!req.cmsSession) {
+        if (String(req.headers.accept || '').includes('application/json')) {
+          return reply.code(401).send({ error: 'Authentication required.' });
+        }
+        return reply.redirect('/login');
+      }
+      if (req.cmsSession.role !== 'super_admin') {
+        return reply.code(403).send({ error: 'Super Administrator authorization required.' });
+      }
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        return reply.redirect(superAdminUrl(req.url));
+      }
+      return reply.code(410).send({
+        error: `Legacy Super Admin endpoint retired. Use ${superAdminUrl(urlPath)}.`,
+        canonicalUrl: superAdminUrl(urlPath),
+      });
+    }
+
+    if (!req.cmsSession || req.cmsSession.role === 'super_admin') return;
     const isExempt =
       urlPath === '/' ||
       urlPath === '/favicon.ico' ||
@@ -409,12 +471,20 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   app.get('/favicon.ico', async (_req, reply) => reply.redirect('/assets/images/site-icon.svg'));
 
   // Register modular route groups
+  registerCommWorkerHandler(ctx);
   registerInstallerRoutes(app, ctx);
   registerAuthRoutes(app, ctx);
+  registerProfileRoutes(app, ctx);
   registerDashboardRoutes(app, ctx);
-  registerUpdaterRoutes(app, ctx);
+  await app.register(
+    async (sa) => {
+      registerProfileRoutes(sa, ctx);
+      registerUpdaterRoutes(sa, ctx);
+      registerModuleRoutes(sa, ctx);
+    },
+    { prefix: SUPER_ADMIN_PREFIX }
+  );
   registerContextRoutes(app, ctx);
-  registerModuleRoutes(app, ctx);
   registerGovernanceRoutes(app, ctx);
   registerMediaRoutes(app, ctx);
   registerApiRoutes(app, ctx);
@@ -424,7 +494,14 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
     autoUpdateScheduler.start();
   }
+  const jobWorkerTimer = setInterval(() => {
+    if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
+      void ctx.jobsCache.processNextBatch(5).catch(() => {});
+    }
+  }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '250'));
+  jobWorkerTimer.unref?.();
   app.addHook('onClose', async () => {
+    clearInterval(jobWorkerTimer);
     autoUpdateScheduler.stop();
   });
 

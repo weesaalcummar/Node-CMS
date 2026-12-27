@@ -220,6 +220,21 @@ fs.writeFileSync(
   ].join('\n')
 );
 fs.writeFileSync(path.join(outDir, 'VERSION'), `${version}\n`);
+const explicitMetaPath = path.join(ROOT, 'docs', 'releases', `${version}.json`);
+const releaseMeta = fs.existsSync(explicitMetaPath)
+  ? JSON.parse(fs.readFileSync(explicitMetaPath, 'utf8'))
+  : {
+      version,
+      releaseDate: buildTimestampUtc.slice(0, 10),
+      releaseTitle: `BasketHunt CMS v${version}`,
+      releaseType: 'Maintenance & Security Update',
+      summary: `BasketHunt Enterprise CMS v${version} compiled production release.`,
+      minCompatibleVersion: '',
+      cumulativeUpgradeSupported: false,
+      restartRequired: true,
+      migrationRequired: fs.existsSync(path.join(ROOT, 'migrations')) && fs.readdirSync(path.join(ROOT, 'migrations')).length > 0,
+    };
+fs.writeFileSync(path.join(outDir, 'release-metadata.json'), JSON.stringify(releaseMeta, null, 2) + '\n');
 fs.writeFileSync(
   path.join(outDir, 'BUILD-INFO.json'),
   JSON.stringify(

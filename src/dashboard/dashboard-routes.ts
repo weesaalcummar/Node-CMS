@@ -188,7 +188,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   // Essential Settings
-  app.get('/settings', async (req, reply) => {
+  app.get('/super-admin/settings', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -220,7 +220,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     });
   });
 
-  app.post('/settings', async (req, reply) => {
+  app.post('/super-admin/settings', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const session = req.cmsSession!;
@@ -229,7 +229,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     const parsed = settingsSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return reply.redirect(
-        '/settings?error=' + encodeURIComponent(parsed.error.issues[0]?.message || 'Invalid settings input.')
+        '/super-admin/settings?error=' + encodeURIComponent(parsed.error.issues[0]?.message || 'Invalid settings input.')
       );
     }
 
@@ -237,7 +237,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     try {
       normalizedUrl = sanitizeSlugUrl(parsed.data.site_url);
     } catch {
-      return reply.redirect('/settings?error=' + encodeURIComponent('Website URL must start with http:// or https://'));
+      return reply.redirect('/super-admin/settings?error=' + encodeURIComponent('Website URL must start with http:// or https://'));
     }
 
     const db = ctx.dbManager.get();
@@ -306,6 +306,6 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       },
     });
 
-    return reply.redirect('/settings?status=saved');
+    return reply.redirect('/super-admin/settings?status=saved');
   });
 }

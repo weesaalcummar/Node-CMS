@@ -8,11 +8,11 @@
     <p class="bh-page-subtitle">Deferred work queue runner with retries, dead-letter tracking, and tenant-isolated cache keys.</p>
   </div>
   <div class="bh-actions-row">
-    <form method="post" action="/operations/jobs/run-batch" style="margin:0;">
+    <form method="post" action="/super-admin/operations/jobs/run-batch" style="margin:0;">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('zap') }}<span>Process Next Batch</span></button>
     </form>
-    <form method="post" action="/operations/cache/purge" style="margin:0;">
+    <form method="post" action="/super-admin/operations/cache/purge" style="margin:0;">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Purge Tenant Cache</button>
     </form>
@@ -25,7 +25,7 @@
 <section class="bh-panel" style="margin-bottom:20px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Enqueue Background Job ({{ activeTenant.name }})</h2></div>
   <div class="bh-panel-body">
-    <form method="post" action="/operations/jobs/enqueue" class="bh-actions-row">
+    <form method="post" action="/super-admin/operations/jobs/enqueue" class="bh-actions-row">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <select name="queue_name" class="bh-select" style="width:160px;">
         <option value="default">default</option>
@@ -59,7 +59,7 @@
         <td class="tabular">{{ j.attempts }} / {{ j.max_attempts }}</td>
         <td class="num">
           {% if j.status == 'failed' or j.status == 'dead_letter' %}
-          <form method="post" action="/operations/jobs/{{ j.job_id }}/retry" style="margin:0;">
+          <form method="post" action="/super-admin/operations/jobs/{{ j.job_id }}/retry" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Retry</button>
           </form>

@@ -21,11 +21,18 @@ export interface BackgroundJobRecord {
   created_at: string;
 }
 
+export type JobHandler = (job: BackgroundJobRecord) => Promise<Record<string, unknown>>;
+
 export class JobsAndCacheService {
   private readonly getDb: () => DatabaseAdapter;
+  private readonly handlers = new Map<string, JobHandler>();
 
   constructor(getDb: () => DatabaseAdapter) {
     this.getDb = getDb;
+  }
+
+  public registerHandler(jobType: string, handler: JobHandler): void {
+    this.handlers.set(jobType, handler);
   }
 
   public async enqueue(params: {
@@ -107,12 +114,18 @@ export class JobsAndCacheService {
         if (job.job_type === 'video_transcode_local') {
           throw new Error('Local video transcoding is prohibited by policy. Use Central Media Processing.');
         }
+        const handler = this.handlers.get(job.job_type);
+        if (!handler && job.job_type !== 'health_ping' && job.job_type !== 'cache_warm' && job.job_type !== 'cache_warmup') {
+          throw new Error(`No registered background worker handler for job_type "${job.job_type}".`);
+        }
+        const handlerOutput = handler ? await handler(job) : { ping: 'ok' };
         const result = {
           ok: true,
           queue: job.queue_name,
           jobType: job.job_type,
           tenantId: job.tenant_id,
           executedAt: new Date().toISOString(),
+          ...handlerOutput,
         };
         await db.query(
           `UPDATE ${db.table('background_jobs')}
@@ -124,7 +137,8 @@ export class JobsAndCacheService {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const exhausted = attempts >= Number(job.max_attempts);
-        const retryAt = new Date(Date.now() + Math.min(300, 15 * 2 ** attempts) * 1000).toISOString();
+        const baseMs = Number(process.env.BH_JOB_RETRY_BASE_MS || '15000');
+        const retryAt = new Date(Date.now() + Math.min(300_000, baseMs * 2 ** attempts)).toISOString();
         await db.query(
           `UPDATE ${db.table('background_jobs')}
               SET status = ?, attempts = ?, error_message = ?, scheduled_for = ?

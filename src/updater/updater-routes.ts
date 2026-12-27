@@ -2,6 +2,7 @@ import { activationQueue } from './activation-queue.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import semver from 'semver';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
@@ -15,6 +16,7 @@ import { registerUpdateSecurityRoutes } from './update-security-routes.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 import { requirePermission } from '../enterprise/rbac-service.js';
+import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from './release-catalog.js';
 
 export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
   registerUpdateSecurityRoutes(app, ctx);
@@ -57,15 +59,185 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha,
           date: gitState.availableBuildTimestamp, summary: 'Production build',
         }]) : [];
-    const incomingBuilds = candidates.filter(item => !installed.has(item.sha)).map(item => ({
-      ...item, staged: releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged'),
-    }));
+    // Use actual running compiled CMS_VERSION as the single primary version source of truth
+    const installedVersion = semver.valid(CMS_VERSION) || '1.0.0';
+    const rawIncoming = candidates.filter(item => !installed.has(item.sha));
+
+    // Separate same-version repair builds from normal semver upgrades; exclude older/equal versions
+    let sameVersionRepairBuild: (typeof rawIncoming)[number] | null = null;
+    const seenVersions = new Set<string>();
+    const distinctDesc: typeof rawIncoming = [];
+    for (const item of rawIncoming) {
+      const candVer = semver.valid(item.version);
+      if (!candVer) continue;
+      if (semver.lt(candVer, installedVersion)) continue; // Exclude older versions
+      if (semver.eq(candVer, installedVersion)) {
+        if (!sameVersionRepairBuild && item.sha === head) {
+          sameVersionRepairBuild = item;
+        }
+        continue; // Exclude currently installed version from normal upgrades
+      }
+      if (seenVersions.has(candVer)) continue; // Deduplicate duplicate builds of same version
+      seenVersions.add(candVer);
+      distinctDesc.push(item);
+    }
+
+    const incomingBuilds = distinctDesc
+      .slice()
+      .reverse()
+      .map((item, idx, arr) => {
+        const staged = releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged');
+        const meta = getStructuredReleaseMetadata(item.version, {
+          appRoot: ctx.paths.appRoot,
+          releasesRoot: ctx.paths.releaseDir,
+          date: item.date,
+          fallbackNotes: staged?.releaseNotes || item.summary,
+          migrationRequired: pendingMigrations.pendingCount > 0,
+        });
+        const compat = isReleaseCompatibleWithInstalled(meta, installedVersion);
+        return {
+          ...item,
+          staged,
+          meta,
+          compat,
+          isLatest: idx === arr.length - 1,
+        };
+      });
+
+    const canDirectCumulativeUpgrade =
+      incomingBuilds.length === 1
+        ? incomingBuilds[0]!.compat.compatible
+        : incomingBuilds.length > 1 &&
+          incomingBuilds.every(
+            (b) => b.compat.compatible && b.meta.cumulativeUpgradeSupported && !b.meta.requiresSequentialFrom?.length
+          );
+
+    const latestAvailableVersion =
+      incomingBuilds.length > 0
+        ? incomingBuilds[incomingBuilds.length - 1]!.version || installedVersion
+        : installedVersion;
+
+    const effectiveCheckStatus =
+      gitState.lastCheckStatus === 'error'
+        ? 'error'
+        : incomingBuilds.length > 0
+          ? 'update_available'
+          : gitState.lastCheckStatus === 'update_available' || gitState.lastCheckStatus === 'up_to_date'
+            ? 'up_to_date'
+            : 'never';
+
+    const updateStatusText =
+      effectiveCheckStatus === 'error'
+        ? 'Unable to check for updates. Please try again.'
+        : incomingBuilds.length === 1
+          ? '1 update is available.'
+          : incomingBuilds.length > 1
+            ? `${incomingBuilds.length} updates are available.`
+            : effectiveCheckStatus === 'up_to_date'
+              ? 'Your BasketHunt CMS is up to date.'
+              : 'Ready to check for updates.';
+
+    // Map real backend execution state to 10 progress stages
+    const STAGE_DEFS = [
+      { key: 'checking', label: '1. Checking for updates' },
+      { key: 'downloading', label: '2. Downloading update' },
+      { key: 'verifying', label: '3. Verifying update' },
+      { key: 'compatibility', label: '4. Checking system compatibility' },
+      { key: 'backup', label: '5. Creating backup' },
+      { key: 'installing', label: '6. Installing update' },
+      { key: 'database', label: '7. Updating database' },
+      { key: 'restarting', label: '8. Restarting CMS' },
+      { key: 'health', label: '9. Verifying system health' },
+      { key: 'completed', label: '10. Update completed' },
+    ];
+    const stageAliases: Record<string, string> = {
+      checking: 'checking',
+      downloading: 'downloading',
+      extracting: 'downloading',
+      validating: 'verifying',
+      verifying: 'verifying',
+      installing_deps: 'compatibility',
+      compatibility: 'compatibility',
+      preparing_migrations: 'compatibility',
+      creating_backup: 'backup',
+      backup: 'backup',
+      ready_for_activation: 'backup',
+      activating: 'installing',
+      installing: 'installing',
+      database: 'database',
+      restarting: 'restarting',
+      verifying_health: 'health',
+      health: 'health',
+      completed: 'completed',
+    };
+    const actState = queue.read();
+    const rawCurrentStage =
+      actState?.status === 'running'
+        ? 'installing'
+        : gitState.downloadStage && gitState.downloadStage !== 'idle'
+          ? gitState.downloadStage
+          : '';
+    const mappedCurrent = stageAliases[rawCurrentStage] || '';
+    const mappedFailed = stageAliases[gitState.failedStage || ''] || '';
+    const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
+    const currentIdx = STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
+    const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
+    const showProgressTracker = Boolean(
+      (gitState.downloadStage && gitState.downloadStage !== 'idle') || actState?.status === 'running'
+    );
+    const progressStages = STAGE_DEFS.map((s, idx) => {
+      let status: 'completed' | 'current' | 'failed' | 'pending' = 'pending';
+      if (mappedFailed && s.key === mappedFailed) {
+        status = 'failed';
+      } else if (mappedCurrent === 'ready_for_activation' && idx <= 4) {
+        status = 'completed';
+      } else if (currentIdx >= 0) {
+        if (idx < currentIdx) status = 'completed';
+        else if (idx === currentIdx) status = mappedFailed ? 'failed' : 'current';
+      } else if (lastOkIdx >= 0 && idx <= lastOkIdx) {
+        status = 'completed';
+      }
+      return { ...s, status };
+    });
+
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
+    const enrichedRegistry = releaseRegistry
+      .filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha))
+      .map(r => ({
+        ...r,
+        meta: getStructuredReleaseMetadata(r.version, {
+          appRoot: ctx.paths.appRoot,
+          releasesRoot: ctx.paths.releaseDir,
+          date: r.activatedAt || r.downloadedAt,
+          fallbackNotes: r.releaseNotes,
+        }),
+      }));
+    const enrichedHistory = history.map((h) => ({
+      ...h,
+      meta: getStructuredReleaseMetadata(h.to_version, {
+        appRoot: ctx.paths.appRoot,
+        releasesRoot: ctx.paths.releaseDir,
+        date: h.completed_at,
+        fallbackNotes: h.summary,
+      }),
+    }));
+
+    const verifiedRunningAfterActivate =
+      actState?.status === 'completed' &&
+      !ctx.updateEngine.isUpdateLocked() &&
+      !ctx.maintenance.getState()?.active &&
+      pendingMigrations.pendingCount === 0 &&
+      gitBuild?.version === CMS_VERSION &&
+      Boolean(
+        activePointer?.activeVersion &&
+          (!actState?.release || activePointer.activeVersion === actState.release || activePointer.activeVersion.startsWith(CMS_VERSION))
+      );
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
       title: `Update Center · ${PRODUCT_NAME}`,
       activeNav: 'updates',
+      installedVersion,
       session,
       ...enterprise,
       csrfToken: session.csrfToken,
@@ -80,15 +252,22 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       trustedKeys: trustedKeys.map((k) => ({ source: k.source, keyId: k.keyId, name: k.name })),
       trustSummary,
       gitState,
-      activation: queue.read(),
+      effectiveCheckStatus,
+      activation: actState,
       gitBuild,
       gitAuth,
       autoPolicy,
       incomingBuilds,
-      releaseRegistry: releaseRegistry.filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha)),
+      sameVersionRepairBuild,
+      canDirectCumulativeUpgrade,
+      latestAvailableVersion,
+      updateStatusText,
+      showProgressTracker,
+      progressStages,
+      releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
-      history,
+      history: enrichedHistory,
       backups: backups.map((b) => ({
         ...b,
         sizeFormatted: formatBytes(Number(b.size_bytes)),
@@ -104,15 +283,17 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           : query.status === 'staged_removed'
             ? 'Staged update package removed.'
             : query.status === 'rollback_done'
-              ? 'Rollback completed and health checks passed.'
+              ? 'BasketHunt CMS rollback completed and health checks passed.'
               : query.status === 'git_checked'
-                ? 'Checked GitHub production branch for new releases.'
+                ? updateStatusText
                 : query.status === 'git_downloaded'
-                  ? 'Downloaded and validated staged production release.'
+                  ? 'Update downloaded and verified.'
                   : query.status === 'git_activated'
-                    ? 'Activated staged release and requested graceful application reload.'
+                    ? verifiedRunningAfterActivate
+                      ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
+                      : 'Update activation is in progress. Restarting BasketHunt CMS…'
                     : query.status === 'git_auth_saved'
-                      ? 'GitHub update authorization saved securely.'
+                      ? 'Update connection settings saved securely.'
                       : query.status === 'auto_policy_saved'
                         ? 'Automatic update policy updated.'
                         : query.status === 'git_scheduled'
@@ -216,9 +397,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const { stagedId } = req.params as { stagedId: string };
     try {
       ctx.updateEngine.clearStagedPackage(stagedId);
-      return reply.redirect('/updates?status=staged_removed');
+      return reply.redirect('/super-admin/updates?status=staged_removed');
     } catch (err) {
-      return reply.redirect('/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Failed to remove package.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Failed to remove package.'));
     }
   });
 
@@ -312,10 +493,10 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
         ipAddress: getClientIp(req),
         summary: `Created manual backup ${backup.backup_id} (v${backup.version})`,
       });
-      return reply.redirect('/updates?status=backup_created');
+      return reply.redirect('/super-admin/updates?status=backup_created');
     } catch (err) {
       return reply.redirect(
-        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
       );
     }
   });
@@ -338,15 +519,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(confirmPassword, adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
     }
 
     try {
       await ctx.updateEngine.rollbackToBackup(backupId, session.email);
-      return reply.redirect('/updates?status=rollback_done');
+      return reply.redirect('/super-admin/updates?status=rollback_done');
     } catch (err) {
       return reply.redirect(
-        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
       );
     }
   });
@@ -370,9 +551,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       return reply.send({ ok: state.lastCheckStatus !== 'error', state });
     }
     if (state.lastCheckStatus === 'error') {
-      return reply.redirect('/updates?error=' + encodeURIComponent(state.lastError || 'Update check failed.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(state.lastError || 'Update check failed.'));
     }
-    return reply.redirect('/updates?status=git_checked');
+    return reply.redirect('/super-admin/updates?status=git_checked');
   });
 
   app.post('/updates/git/download', async (req, reply) => {
@@ -381,18 +562,83 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
+    const body = (req.body || {}) as Record<string, string>;
+    const requestedSha = String(body.target_sha || '').trim();
+    const requestedVersion = String(body.target_version || '').replace(/^v/i, '').trim();
+
     try {
-      const entry = await ctx.gitReleaseService.downloadAndStageUpdate({ actor: session.email });
+      const installedVersion = semver.valid(CMS_VERSION) || '1.0.0';
+      const gitState = ctx.gitReleaseService.getState();
+      const releaseRegistry = ctx.releaseManager.listRegistry();
+      const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
+      const installed = new Set([
+        gitBuild.commitSha,
+        ...releaseRegistry
+          .filter((item) => item.status === 'active' || item.status === 'previous' || item.activatedAt)
+          .map((item) => item.productionCommitSha),
+      ]);
+      const head = gitState.availableCommitSha;
+      const candidates =
+        head && gitState.lastCheckStatus === 'update_available' && !installed.has(head)
+          ? gitState.incoming?.[0]?.sha === head
+            ? gitState.incoming
+            : [{ sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha, date: gitState.availableBuildTimestamp, summary: '' }]
+          : [];
+      const seen = new Set<string>();
+      const eligibleDesc = candidates.filter((item) => {
+        if (installed.has(item.sha)) return false;
+        const v = semver.valid(item.version);
+        if (!v || semver.lte(v, installedVersion)) return false;
+        if (seen.has(v)) return false;
+        seen.add(v);
+        return true;
+      });
+      const eligible = eligibleDesc.slice().reverse();
+
+      let targetSha = requestedSha || undefined;
+      if (eligible.length > 0) {
+        const chosen = requestedSha
+          ? eligible.find((e) => e.sha === requestedSha)
+          : requestedVersion
+            ? eligible.find((e) => semver.valid(e.version) === semver.valid(requestedVersion))
+            : eligible[eligible.length - 1];
+        if (!chosen && (requestedSha || requestedVersion)) {
+          throw new Error('Selected update is no longer eligible for this installation.');
+        }
+        if (chosen) {
+          const chosenMeta = getStructuredReleaseMetadata(chosen.version, {
+            appRoot: ctx.paths.appRoot,
+            releasesRoot: ctx.paths.releaseDir,
+            date: chosen.date,
+          });
+          const compat = isReleaseCompatibleWithInstalled(chosenMeta, installedVersion);
+          if (!compat.compatible) {
+            throw new Error(compat.reason || 'Selected release is not compatible with the running CMS version.');
+          }
+          const canCumulative =
+            eligible.length === 1 ||
+            eligible.every((b) => {
+              const m = getStructuredReleaseMetadata(b.version, { appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
+              return isReleaseCompatibleWithInstalled(m, installedVersion).compatible && m.cumulativeUpgradeSupported && !m.requiresSequentialFrom?.length;
+            });
+          if (!canCumulative && eligible[0] && chosen.sha !== eligible[0].sha) {
+            throw new Error(`Sequential upgrade required: install v${eligible[0].version} before v${chosen.version}.`);
+          }
+          targetSha = chosen.sha;
+        }
+      }
+
+      const entry = await ctx.gitReleaseService.downloadAndStageUpdate({ actor: session.email, targetSha });
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, release: entry });
       }
-      return reply.redirect('/updates?status=git_downloaded');
+      return reply.redirect('/super-admin/updates?status=git_downloaded');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to download staged release.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -402,7 +648,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     ctx.gitReleaseService.clearFailedStaging();
-    return reply.redirect('/updates?status=git_cleared');
+    return reply.redirect('/super-admin/updates?status=git_cleared');
   });
 
   app.get('/updates/git/diagnostics', async (req, reply) => {
@@ -441,7 +687,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const body = (req.body || {}) as Record<string, string>;
     const confirmed = body.confirm_activate === 'yes' || body.confirm_activate === 'on' || body.confirm_activate === 'true';
     if (!confirmed) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Confirm release activation before proceeding.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Confirm release activation before proceeding.'));
     }
 
     const db = ctx.dbManager.get();
@@ -451,7 +697,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
     }
 
     try {
@@ -460,6 +706,26 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (body.action && !['now', 'schedule', 'cancel'].includes(body.action)) throw new Error('Invalid update action.');
       if (body.action === 'schedule' && !time) throw new Error('Choose a date and time.');
       const release = String(body.release_id || '').trim();
+      if (!cancel && release) {
+        const regEntry = ctx.releaseManager.listRegistry().find((r) => r.releaseId === release);
+        if (regEntry) {
+          const instVer = semver.valid(CMS_VERSION) || '1.0.0';
+          const targetVer = semver.valid(regEntry.version);
+          if (targetVer && semver.lt(targetVer, instVer)) {
+            throw new Error(`Cannot install older version v${targetVer} over running v${instVer}. Use Rollback instead.`);
+          }
+          const regMeta = getStructuredReleaseMetadata(regEntry.version, {
+            appRoot: ctx.paths.appRoot,
+            releasesRoot: ctx.paths.releaseDir,
+          });
+          if (targetVer && semver.gt(targetVer, instVer)) {
+            const compat = isReleaseCompatibleWithInstalled(regMeta, instVer);
+            if (!compat.compatible) {
+              throw new Error(compat.reason || 'Staged release failed compatibility verification.');
+            }
+          }
+        }
+      }
       const plan = queue.submit(release, session.adminId, session.email,
         body.action === 'schedule' ? time : '', body.approve_risky_migrations === 'yes', cancel);
       await ctx.audit.log({
@@ -469,13 +735,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(202).send({ok:true, plan});
       }
-      return reply.redirect('/updates');
+      return reply.redirect('/super-admin/updates');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Release activation failed.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -493,7 +759,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
     }
 
     try {
@@ -504,13 +770,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, pointer });
       }
-      return reply.redirect('/updates?status=rollback_done');
+      return reply.redirect('/super-admin/updates?status=rollback_done');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Release rollback failed.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -529,7 +795,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. GitHub authorization not modified.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. GitHub authorization not modified.'));
     }
 
     try {
@@ -551,13 +817,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, auth: saved });
       }
-      return reply.redirect('/updates?status=git_auth_saved');
+      return reply.redirect('/super-admin/updates?status=git_auth_saved');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save GitHub authorization.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -583,7 +849,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (String(req.headers.accept || '').includes('application/json')) {
       return reply.send({ ok: true, policy });
     }
-    return reply.redirect('/updates?status=auto_policy_saved');
+    return reply.redirect('/super-admin/updates?status=auto_policy_saved');
   });
 
   // Schedule or reschedule a staged update installation
@@ -610,13 +876,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, policy });
       }
-      return reply.redirect('/updates?status=git_scheduled');
+      return reply.redirect('/super-admin/updates?status=git_scheduled');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to schedule update.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -637,6 +903,6 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (String(req.headers.accept || '').includes('application/json')) {
       return reply.send({ ok: true, policy });
     }
-    return reply.redirect('/updates?status=git_schedule_cancelled');
+    return reply.redirect('/super-admin/updates?status=git_schedule_cancelled');
   });
 }

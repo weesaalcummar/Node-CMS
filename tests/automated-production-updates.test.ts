@@ -276,17 +276,18 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
       site:{siteName:'Test schedule',siteUrl:'http://localhost',timezone:'UTC',language:'en'},
       admin:{fullName:'Test Owner',email,password,confirmPassword:password}
     });
-    const release = '1.0.0-b20261122222222.abcdef12';
+    const curVer = ctx.configStore.getCurrentVersion();
+    const release = `${curVer}-b20261122222222.abcdef12`;
     const dest = path.join(ctx.paths.releasesRoot, release);
     fs.cpSync('dist', path.join(dest, 'dist'), {recursive:true});
     ctx.releaseManager.upsertRegistryEntry({
-      releaseId:release,version:'1.0.0',productionCommitSha:'a'.repeat(40),sourceCommitSha:null,
+      releaseId:release,version:curVer,productionCommitSha:'a'.repeat(40),sourceCommitSha:null,
       buildTimestamp:null,downloadedAt:new Date().toISOString(),validationStatus:'valid',status:'staged'
     });
     const session = await ctx.sessions.create({adminId:1,ipAddress:'127.0.0.1',userAgent:'test'});
     const headers = {cookie:'bh_cms_session=' + session.rawToken,accept:'application/json'};
     const request = (action:string, at='', id=release, pass=password) => instance.app.inject({
-      method:'POST',url:'/updates/git/activate',headers,
+      method:'POST',url:'/super-admin/updates/git/activate',headers,
       payload:{action,at,release_id:id,confirm_activate:'yes',confirm_password:pass,_csrf:session.csrfToken}
     });
     const later = new Date(Date.now()+3600000).toISOString();
@@ -300,9 +301,9 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
     assert.equal(ctx.maintenance.isActive(),false);
     await instance.app.close();
     instance = await open();
-    const page = await instance.app.inject({url:'/updates',headers});
+    const page = await instance.app.inject({url:'/super-admin/updates',headers});
     assert.equal(page.statusCode,200,page.body.slice(0,150));
-    assert.match(page.body,/Update now or reschedule/);
+    assert.match(page.body, /Install Update Now or Reschedule/);
     assert.equal((await request('now')).statusCode,202);
     for (let i=0;i<100 && !fs.existsSync(ctx.paths.restartMarkerFile);i++) {
       await new Promise(resolve => setTimeout(resolve,100));
@@ -324,7 +325,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
   }
 });
 
-test('GitReleaseService surfaces sanitized downloadError, cleans partial staging dirs, and supports v1.0.0 -> v1.1.0 upgrade & rollback', async () => {
+test('GitReleaseService surfaces sanitized downloadError, cleans partial staging dirs, and supports v1.0.0 -> v1.2.0 upgrade & rollback', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   const appRoot = createTempDir('bh-upgrade-v110-');
   const remoteBareDir = createTempDir('bh-upgrade-bare-');
@@ -370,8 +371,8 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     execFileSync('git', ['push', '-u', 'origin', 'production'], { cwd: workDir });
     const v100Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
 
-    // Broken v1.1.0 build missing dist/src/server.js -> must fail cleanly with sanitized downloadError
-    writeBuild('1.1.0', true);
+    // Broken v1.2.0 build missing dist/src/server.js -> must fail cleanly with sanitized downloadError
+    writeBuild('1.2.0', true);
     execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
 
     process.env.BH_GIT_REMOTE_URL = remoteBareDir;
@@ -397,8 +398,8 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.ok(failedState.downloadError && failedState.downloadError.includes('validating metadata failed'));
     assert.equal(fs.readdirSync(ctx.paths.releasesRoot).length, 1, 'Failed staging must not leave partial dirs');
 
-    // Fix v1.1.0 build and stage + activate
-    writeBuild('1.1.0', false);
+    // Fix v1.2.0 build and stage + activate
+    writeBuild('1.2.0', false);
     execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
     const v110Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
 
@@ -407,7 +408,7 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.equal(checkRes.availableCommitSha, v110Sha);
 
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' });
-    assert.equal(staged.version, '1.1.0');
+    assert.equal(staged.version, '1.2.0');
     assert.equal(ctx.gitReleaseService.getState().downloadError, null);
 
     await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });
@@ -418,7 +419,7 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     const afterCheck = await ctx.gitReleaseService.checkForUpdates();
     assert.equal(afterCheck.lastCheckStatus, 'up_to_date');
 
-    // Rollback to v1.0.0 and reinstall v1.1.0
+    // Rollback to v1.0.0 and reinstall v1.2.0
     await ctx.gitReleaseService.rollbackRelease({ targetReleaseId: path.basename(v100Dir), actor: 'owner@upgrade.test', skipRestart: true });
     assert.equal(ctx.releaseManager.getActiveVersion(), path.basename(v100Dir));
     await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });

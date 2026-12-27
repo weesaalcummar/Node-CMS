@@ -219,7 +219,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const mediaGet0 = await appInstance.app.inject({
       method: 'GET',
-      url: '/media',
+      url: '/super-admin/media',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(mediaGet0.statusCode, 200);
@@ -241,7 +241,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     );
     const upImgRes = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/media/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': imgMp.contentType },
       payload: imgMp.body,
     });
@@ -253,7 +253,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const mediaWithImg = await appInstance.app.inject({
       method: 'GET',
-      url: `/media?selected=${encodeURIComponent(imgFileId)}`,
+      url: `/super-admin/media?selected=${encodeURIComponent(imgFileId)}`,
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(mediaWithImg.statusCode, 200);
@@ -294,7 +294,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     );
     const upVidRes = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/media/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': vidMp.contentType },
       payload: vidMp.body,
     });
@@ -311,7 +311,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const mediaWithVid = await appInstance.app.inject({
       method: 'GET',
-      url: `/media?selected=${encodeURIComponent(vidFileId)}`,
+      url: `/super-admin/media?selected=${encodeURIComponent(vidFileId)}`,
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.match(mediaWithVid.body, /<video controls preload="metadata"/);
@@ -320,7 +320,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     const evilMp = buildMultipartWithFields({}, 'file', 'evil.svg', 'image/svg+xml', EVIL_SVG);
     const evilRes = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/media/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': evilMp.contentType },
       payload: evilMp.body,
     });
@@ -336,7 +336,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     );
     const safeSvgUp = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/media/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': safeSvgMp.contentType },
       payload: safeSvgMp.body,
     });
@@ -353,7 +353,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     // 5. Test 4: Metadata update switches image to public -> /media/public/:id works unauthenticated
     const metaUpRes = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/${imgFileId}/update`,
+      url: `/super-admin/media/${imgFileId}/update`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -374,7 +374,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     // 6. Test 5: Activate Cloud Storage (Mock Cloudflare R2) & route Branding, Avatar, and API uploads through Media Management -> Cloud
     const cfgR2 = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/configure',
+      url: '/super-admin/modules/storage/provider/configure',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -393,7 +393,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const testR2 = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/test',
+      url: '/super-admin/modules/storage/provider/test',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -401,7 +401,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const actR2 = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/activate',
+      url: '/super-admin/modules/storage/provider/activate',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -411,7 +411,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     const brandMp = buildMultipartWithFields({}, 'file', 'cloud-logo.png', 'image/png', PNG_1X1);
     const brandUp = await appInstance.app.inject({
       method: 'POST',
-      url: `/design/branding-asset?slot=header_logo&_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/design/branding-asset?slot=header_logo&_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': brandMp.contentType },
       payload: brandMp.body,
     });
@@ -422,7 +422,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     const avMp = buildMultipartWithFields({}, 'avatar', 'cloud-avatar.png', 'image/png', PNG_1X1);
     const avUp = await appInstance.app.inject({
       method: 'POST',
-      url: `/profile/avatar?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/profile/avatar?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': avMp.contentType },
       payload: avMp.body,
     });
@@ -458,7 +458,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const avFetch = await appInstance.app.inject({
       method: 'GET',
-      url: '/profile/avatar/1',
+      url: '/super-admin/profile/avatar/1',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(avFetch.statusCode, 200);
@@ -475,7 +475,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     // 7. Test 6: Branding Picker API + Assign existing library image to Branding slot
     const pickerRes = await appInstance.app.inject({
       method: 'GET',
-      url: '/media/picker',
+      url: '/super-admin/media/picker',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(pickerRes.statusCode, 200);
@@ -485,12 +485,12 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const assignBrand = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/${imgFileId}/use-branding`,
+      url: `/super-admin/media/${imgFileId}/use-branding`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
         slot: 'favicon',
-        redirect_to: '/design',
+        redirect_to: '/super-admin/design',
       }).toString(),
     });
     assert.equal(assignBrand.statusCode, 302);
@@ -506,7 +506,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     // 8. Test 7: Strict Tenant Isolation (Tenant B Admin cannot touch Tenant A media)
     const modeRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/operating-mode/transition',
+      url: '/super-admin/operating-mode/transition',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target_mode: 'multi_tenant' }).toString(),
     });
@@ -514,7 +514,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const createTenantB = await appInstance.app.inject({
       method: 'POST',
-      url: '/tenants/create',
+      url: '/super-admin/tenants/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, name: 'Beta Corp', slug: 'beta-corp' }).toString(),
     });
@@ -616,7 +616,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const delCloudMedia = await appInstance.app.inject({
       method: 'POST',
-      url: `/media/${apiBody.data.file_id}/delete`,
+      url: `/super-admin/media/${apiBody.data.file_id}/delete`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
