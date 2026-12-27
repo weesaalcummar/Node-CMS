@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
-import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from '../core/constants.js';
+import { CMS_VERSION, MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from '../core/constants.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { verifyPassword } from '../auth/password.js';
@@ -70,7 +70,6 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       ...enterprise,
       csrfToken: session.csrfToken,
       siteName: cfg.siteName,
-      cmsVersion: cfg.version,
       timezone: cfg.timezone,
       activePointer,
       availableReleases: ctx.releaseManager.listAvailableReleases(),
@@ -413,6 +412,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const state = ctx.gitReleaseService.getState();
     const report = [
       `BasketHunt Enterprise CMS Update Diagnostics`,
+      `Running CMS version: ${CMS_VERSION}`,
       `Generated: ${new Date().toISOString()}`,
       `Stage: ${state.downloadStage || 'idle'} (${state.downloadProgress}%)`,
       `Last Successful Stage: ${state.lastSuccessfulStage || 'none'}`,

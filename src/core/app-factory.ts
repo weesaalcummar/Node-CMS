@@ -46,6 +46,7 @@ import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
 import type { TrustedPublicKey } from '../updater/crypto.js';
@@ -236,10 +237,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   });
 
   app.decorateReply('view', function (this: FastifyReply, template: string, data: Record<string, unknown> = {}) {
-    const html = env.render(template, {
-      ...data,
-      productName: data.productName ?? PRODUCT_NAME,
-    });
+    const html = env.render(template, buildViewContext(data));
     return this.type('text/html; charset=utf-8').send(html);
   });
 
