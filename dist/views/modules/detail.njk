@@ -606,6 +606,52 @@
   <div><strong>Video Transcoding Policy:</strong> BasketHunt Enterprise CMS <strong>never performs local video transcoding</strong>. Uploaded videos are served as originals until a Central Media Processor is connected and produces verified <strong>360p, 480p, and 720p</strong> outputs.</div>
 </div>
 <section class="bh-panel" style="margin-bottom:14px;">
+  <div class="bh-panel-header">
+    <h2 class="bh-panel-title">Media Optimization, Upload &amp; Metadata Automation</h2>
+    <div class="bh-actions-row">
+      <a href="/modules/storage" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('hard-drive') }}<span>Storage Providers ({{ extra.storageState.activeProvider }})</span></a>
+      <a href="/media" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('image') }}<span>Open Media Library →</span></a>
+    </div>
+  </div>
+  <div class="bh-panel-body">
+    <form method="post" action="/modules/media/policy" class="bh-form-stack" style="gap:12px;">
+      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+      <div class="bh-form-grid">
+        <div class="bh-field">
+          <label class="bh-label">Compression Quality (50–95)</label>
+          <input type="number" name="compression_quality" min="50" max="95" class="bh-input" value="{{ extra.mediaPolicy.compressionQuality }}" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Max Upload Size (MB)</label>
+          <input type="number" name="max_upload_mb" min="1" max="150" class="bh-input" value="{{ extra.mediaPolicy.maxUploadMb }}" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Optional Vision AI Endpoint</label>
+          <input type="url" name="vision_endpoint" class="bh-input" value="{{ extra.mediaPolicy.visionEndpoint }}" placeholder="https://api.openai.com/v1/chat/completions" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Vision Model &amp; API Key ({{ 'Configured' if extra.mediaPolicy.visionApiKeyConfigured else 'Not configured' }})</label>
+          <div class="bh-actions-row" style="gap:6px;">
+            <input type="text" name="vision_model" class="bh-input" style="max-width:150px;" value="{{ extra.mediaPolicy.visionModel }}" placeholder="gpt-4o-mini" />
+            <input type="password" name="vision_api_key" class="bh-input" placeholder="Leave blank to keep existing key" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+      <div class="bh-actions-row" style="flex-wrap:wrap; gap:14px;">
+        <label><input type="checkbox" name="webp_enabled" {% if extra.mediaPolicy.webpEnabled %}checked{% endif %} /> WebP Conversion Ready</label>
+        <label><input type="checkbox" name="thumbnail_enabled" {% if extra.mediaPolicy.thumbnailEnabled %}checked{% endif %} /> Thumbnail Generation</label>
+        <label><input type="checkbox" name="auto_clean_filenames" {% if extra.mediaPolicy.autoCleanFilenames %}checked{% endif %} /> Clean Uploaded Filenames</label>
+        <label><input type="checkbox" name="auto_generate_title" {% if extra.mediaPolicy.autoGenerateTitle %}checked{% endif %} /> Auto-Generate Human Titles</label>
+        <label><input type="checkbox" name="auto_generate_alt_text" {% if extra.mediaPolicy.autoGenerateAltText %}checked{% endif %} /> Contextual Alt Text Automation</label>
+        <label><input type="checkbox" name="vision_provider_enabled" {% if extra.mediaPolicy.visionProviderEnabled %}checked{% endif %} /> Enable External Vision AI (Opt-in)</label>
+      </div>
+      <div class="bh-actions-row">
+        <button type="submit" class="bh-btn bh-btn-primary btn-sm">{{ icon('check') }}<span>Save Media &amp; Optimization Policy</span></button>
+      </div>
+    </form>
+  </div>
+</section>
+<section class="bh-panel" style="margin-bottom:14px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Register Media Asset Policy</h2></div>
   <div class="bh-panel-body">
     <form method="post" action="/modules/media/register" class="bh-actions-row">

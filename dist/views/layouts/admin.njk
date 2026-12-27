@@ -1,7 +1,23 @@
 {% extends "layouts/base.njk" %}
 {% from "components/icons.njk" import icon %}
 {% block body %}
-<div class="bh-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+{% set serverOpenGroup = 'core' %}
+{% if panelMode == 'tenant_admin' %}
+  {% set serverOpenGroup = 'tenant' %}
+{% elif activeNav == 'modules' or (activeNav and activeNav.startsWith('mod-')) %}
+  {% set serverOpenGroup = 'modules' %}
+{% elif activeNav == 'tenants' %}
+  {% set serverOpenGroup = 'tenants' %}
+{% elif activeNav == 'themes' or activeNav == 'design' %}
+  {% set serverOpenGroup = 'design' %}
+{% elif activeNav == 'security' or activeNav == 'profile' %}
+  {% set serverOpenGroup = 'identity' %}
+{% elif activeNav == 'audit' %}
+  {% set serverOpenGroup = 'telemetry' %}
+{% elif activeNav == 'media-library' %}
+  {% set serverOpenGroup = 'services' %}
+{% endif %}
+<div class="bh-shell" data-open-group="{{ serverOpenGroup }}" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
   <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
 
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
@@ -65,7 +81,7 @@
           <span class="bh-nav-group-label">Module Center</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'modules' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'modules' || sidebarCollapsed" {% if serverOpenGroup != 'modules' %}x-cloak{% endif %}>
           <a href="/modules" class="bh-nav-link {% if activeNav == 'modules' %}active{% endif %}">{{ icon('grid') }}<span>All Modules</span></a>
           {% for item in moduleLinks %}
           <a href="/modules/{{ item.module_key }}" class="bh-nav-link {% if activeNav == 'mod-' + item.module_key %}active{% endif %}">{{ icon('cpu') }}<span>{{ item.name }}</span></a>
@@ -79,7 +95,7 @@
           <span class="bh-nav-group-label">Organizations</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'tenants' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'tenants' || sidebarCollapsed" {% if serverOpenGroup != 'tenants' %}x-cloak{% endif %}>
           <a href="/tenants" class="bh-nav-link {% if activeNav == 'tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenants</span></a>
         </div>
       </div>
@@ -90,7 +106,7 @@
           <span class="bh-nav-group-label">Design &amp; Customization</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'design' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'design' || sidebarCollapsed" {% if serverOpenGroup != 'design' %}x-cloak{% endif %}>
           <a href="/themes" class="bh-nav-link {% if activeNav == 'themes' %}active{% endif %}">{{ icon('palette') }}<span>Theme Center</span></a>
           <a href="/design" class="bh-nav-link {% if activeNav == 'design' %}active{% endif %}">{{ icon('image') }}<span>Design &amp; Branding</span></a>
         </div>
@@ -102,7 +118,7 @@
           <span class="bh-nav-group-label">Identity &amp; Governance</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'identity' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'identity' || sidebarCollapsed" {% if serverOpenGroup != 'identity' %}x-cloak{% endif %}>
           <a href="/security" class="bh-nav-link {% if activeNav == 'security' %}active{% endif %}">{{ icon('shield') }}<span>Roles &amp; Security</span></a>
           <a href="/profile" class="bh-nav-link {% if activeNav == 'profile' %}active{% endif %}">{{ icon('user') }}<span>My Account</span></a>
         </div>
@@ -114,7 +130,7 @@
           <span class="bh-nav-group-label">Activity</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'telemetry' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'telemetry' || sidebarCollapsed" {% if serverOpenGroup != 'telemetry' %}x-cloak{% endif %}>
           <a href="/audit" class="bh-nav-link {% if activeNav == 'audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit &amp; Activity</span></a>
         </div>
       </div>
@@ -125,7 +141,7 @@
           <span class="bh-nav-group-label">Media</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items" x-show="openGroup === 'services' || sidebarCollapsed" x-cloak>
+        <div class="bh-nav-group-items" x-show="openGroup === 'services' || sidebarCollapsed" {% if serverOpenGroup != 'services' %}x-cloak{% endif %}>
           <a href="/media" class="bh-nav-link {% if activeNav == 'media-library' %}active{% endif %}">{{ icon('image') }}<span>Media Library</span></a>
         </div>
       </div>

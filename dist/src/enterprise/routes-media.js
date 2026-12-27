@@ -78,9 +78,10 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
     const selectedItem = (selectedId ? items.find((i) => i.file_id === selectedId) || (await ctx.media.getMediaItem(selectedId, tenantId)) : null) ||
         null;
     const statusMessages = {
-        uploaded: 'Media uploaded through central Media Management and synced with active storage.',
+        uploaded: 'Media uploaded and cataloged in Media Library.',
         updated: 'Media metadata and visibility updated.',
-        deleted: 'Media item permanently deleted from storage and Media Library.',
+        regenerated: 'Media metadata regenerated cleanly.',
+        deleted: 'Media item permanently deleted from Media Library.',
         branding_updated: 'Media asset assigned to tenant branding slot.',
     };
     const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
@@ -182,6 +183,8 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
         title: body.title,
         altText: body.alt_text,
         caption: body.caption,
+        description: body.description,
+        isDecorative: body.is_decorative === 'on' || body.is_decorative === 'true' || body.is_decorative === '1',
         visibility: body.visibility === 'public' ? 'public' : 'private',
     });
     if (!updated) {
@@ -195,6 +198,33 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
         summary: `Updated Media metadata for ${updated.original_name} (visibility: ${updated.visibility})`,
     });
     return reply.redirect(`${mediaBasePath}?status=updated&selected=${encodeURIComponent(updated.file_id)}`);
+}
+async function handleMediaMetadataRegenerate(req, reply, ctx, panelMode) {
+    if (!requireAuth(req, reply, ctx))
+        return;
+    if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply))
+        return;
+    const session = req.cmsSession;
+    requireValidCsrf(req, session.csrfToken);
+    const { fileId } = req.params;
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
+    const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+        return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+    }
+    const updated = await ctx.media.regenerateMediaMetadata(fileId, tenantId);
+    if (!updated) {
+        return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Media item not found in active tenant.'));
+    }
+    await ctx.audit.log({
+        eventType: 'media.metadata_regenerated',
+        tenantId,
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Regenerated Media metadata for ${updated.original_name}`,
+    });
+    return reply.redirect(`${mediaBasePath}?status=regenerated&selected=${encodeURIComponent(updated.file_id)}`);
 }
 async function handleMediaDelete(req, reply, ctx, panelMode) {
     if (!requireAuth(req, reply, ctx))
@@ -340,6 +370,7 @@ export function registerMediaRoutes(app, ctx) {
     app.get('/media', (req, reply) => renderMediaLibraryPage(req, reply, ctx, 'super_admin'));
     app.post('/media/upload', (req, reply) => handleMediaUpload(req, reply, ctx, 'super_admin'));
     app.post('/media/:fileId/update', (req, reply) => handleMediaMetadataUpdate(req, reply, ctx, 'super_admin'));
+    app.post('/media/:fileId/regenerate-metadata', (req, reply) => handleMediaMetadataRegenerate(req, reply, ctx, 'super_admin'));
     app.post('/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
     app.post('/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
     // Media Picker JSON endpoint (used by Super Admin Design picker modal)
