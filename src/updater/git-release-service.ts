@@ -337,7 +337,7 @@ export class GitReleaseService {
     return next;
   }
 
-  private appendDeployLog(level: 'info' | 'warn' | 'error', message: string, meta?: Record<string, unknown>): void {
+  public appendDeployLog(level: 'info' | 'warn' | 'error', message: string, meta?: Record<string, unknown>): void {
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       level,
@@ -427,34 +427,82 @@ export class GitReleaseService {
     };
   }
 
-  public getCurrentBuildInfo(): { version: string; commitSha: string | null; sourceCommitSha: string | null; buildTimestamp: string | null } {
+  public getCurrentBuildInfo(): {
+    version: string;
+    commitSha: string | null;
+    sourceCommitSha: string | null;
+    buildInfoSourceCommitSha: string | null;
+    pointerSourceCommitSha: string | null;
+    buildTimestamp: string | null;
+    buildInfoValid: boolean;
+    buildInfoStatus: 'valid' | 'missing' | 'corrupted';
+    provenance: 'build_info' | 'fallback_config';
+    buildInfoPath: string | null;
+  } {
     const pointer = this.opts.releaseManager.getPointer();
-    const candidateDirs = [this.opts.paths.releaseDir, this.opts.paths.appRoot];
+    const resolvedReleaseDir = this.opts.paths.releaseDir ? path.resolve(this.opts.paths.releaseDir) : '';
+    const resolvedAppRoot = path.resolve(this.opts.paths.appRoot);
+    const isVersionedRelease = Boolean(resolvedReleaseDir && resolvedReleaseDir !== resolvedAppRoot);
+    const candidateDirs = isVersionedRelease ? [resolvedReleaseDir] : [resolvedAppRoot];
+    let sawCorrupted = false;
+    let corruptedPath: string | null = null;
+
     for (const dir of candidateDirs) {
       const biPath = path.join(dir, 'BUILD-INFO.json');
-      if (fs.existsSync(biPath)) {
-        try {
-          const bi = JSON.parse(fs.readFileSync(biPath, 'utf8')) as {
-            version?: string;
-            commitSha?: string;
-            buildTimestampUtc?: string;
-          };
+      if (!fs.existsSync(biPath)) continue;
+      try {
+        const bi = JSON.parse(fs.readFileSync(biPath, 'utf8')) as {
+          version?: unknown;
+          commitSha?: unknown;
+          buildTimestampUtc?: unknown;
+        };
+        const versionStr = typeof bi?.version === 'string' ? bi.version.trim() : '';
+        const sourceShaStr = typeof bi?.commitSha === 'string' ? bi.commitSha.trim() : '';
+        const tsStr = typeof bi?.buildTimestampUtc === 'string' ? bi.buildTimestampUtc.trim() : null;
+        if (!versionStr || !sourceShaStr) {
+          sawCorrupted = true;
+          corruptedPath = biPath;
           return {
-            version: bi.version || this.opts.configStore.getCurrentVersion(),
+            version: versionStr || this.opts.configStore.getCurrentVersion(),
             commitSha: pointer?.productionCommitSha || null,
-            sourceCommitSha: pointer?.sourceCommitSha || bi.commitSha || null,
-            buildTimestamp: bi.buildTimestampUtc || null,
+            sourceCommitSha: sourceShaStr || pointer?.sourceCommitSha || null,
+            buildInfoSourceCommitSha: sourceShaStr || null,
+            pointerSourceCommitSha: pointer?.sourceCommitSha || null,
+            buildTimestamp: tsStr,
+            buildInfoValid: false,
+            buildInfoStatus: 'corrupted',
+            provenance: 'fallback_config',
+            buildInfoPath: biPath,
           };
-        } catch {
-          // Continue
         }
+        return {
+          version: versionStr,
+          commitSha: pointer?.productionCommitSha || null,
+          sourceCommitSha: sourceShaStr,
+          buildInfoSourceCommitSha: sourceShaStr,
+          pointerSourceCommitSha: pointer?.sourceCommitSha || null,
+          buildTimestamp: tsStr,
+          buildInfoValid: true,
+          buildInfoStatus: 'valid',
+          provenance: 'build_info',
+          buildInfoPath: biPath,
+        };
+      } catch {
+        sawCorrupted = true;
+        corruptedPath = biPath;
       }
     }
     return {
       version: this.opts.configStore.getCurrentVersion(),
       commitSha: pointer?.productionCommitSha || null,
       sourceCommitSha: pointer?.sourceCommitSha || null,
+      buildInfoSourceCommitSha: null,
+      pointerSourceCommitSha: pointer?.sourceCommitSha || null,
       buildTimestamp: null,
+      buildInfoValid: false,
+      buildInfoStatus: sawCorrupted ? 'corrupted' : 'missing',
+      provenance: 'fallback_config',
+      buildInfoPath: corruptedPath,
     };
   }
 
@@ -1084,6 +1132,18 @@ export class GitReleaseService {
           );
         }
         throw err;
+      }
+
+      // Sync standalone maintenance template to root dist/ so existing root supervisors serve the updated branded 503 page
+      try {
+        const relMaint = path.join(this.opts.paths.releasesRoot, targetId, 'dist', 'views', 'errors', 'maintenance.njk');
+        const rootMaint = path.join(this.opts.paths.appRoot, 'dist', 'views', 'errors', 'maintenance.njk');
+        if (fs.existsSync(relMaint) && path.resolve(relMaint) !== path.resolve(rootMaint)) {
+          fs.mkdirSync(path.dirname(rootMaint), { recursive: true });
+          fs.copyFileSync(relMaint, rootMaint);
+        }
+      } catch {
+        // Non-fatal: active release still serves its own maintenance.njk
       }
 
       this.saveState({

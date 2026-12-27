@@ -18,6 +18,7 @@ import {
   verifyPreAuthCsrf,
 } from '../middleware/security.js';
 import { enforcePostAuthIpPolicy, requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
+import { isValidVariantKey, readOrGenerateVariant, type ImageVariantKey } from '../enterprise/image-optimizer.js';
 import {
   buildEnterpriseViewData,
   getPublicPrimaryBranding,
@@ -897,6 +898,7 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.get('/profile/avatar/:adminId', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const { adminId } = req.params as { adminId: string };
+    const query = req.query as { variant?: string; original?: string; v?: string };
     const idNum = Number(adminId);
     if (!Number.isInteger(idNum) || idNum <= 0) {
       return reply.code(404).send();
@@ -927,10 +929,29 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (mediaId) {
       const item = await ctx.media.getMediaItem(mediaId);
       if (item) {
+        if (query.original !== '1' && query.variant && isValidVariantKey(query.variant)) {
+          const requestedVar: ImageVariantKey = query.variant;
+          const variantData = await readOrGenerateVariant(ctx, item.file_id, item.tenant_id, requestedVar, item.mime_type);
+          if (variantData) {
+            const etag = `"${variantData.etag}"`;
+            if (req.headers['if-none-match'] === etag) {
+              return reply.code(304).send();
+            }
+            reply.header('X-Content-Type-Options', 'nosniff');
+            reply.header('ETag', etag);
+            reply.header('Cache-Control', 'private, max-age=86400, must-revalidate');
+            return reply.type(variantData.mimeType).send(variantData.buffer);
+          }
+        }
         const content = await ctx.media.readMediaBytes(item);
         if (content) {
+          const etag = item.checksum_sha256 ? `"${item.checksum_sha256.slice(0, 16)}"` : undefined;
+          if (etag && req.headers['if-none-match'] === etag) {
+            return reply.code(304).send();
+          }
           reply.header('X-Content-Type-Options', 'nosniff');
-          reply.header('Cache-Control', 'private, max-age=300');
+          if (etag) reply.header('ETag', etag);
+          reply.header('Cache-Control', 'private, max-age=3600, must-revalidate');
           return reply.type(content.mimeType).send(content.buffer);
         }
       }

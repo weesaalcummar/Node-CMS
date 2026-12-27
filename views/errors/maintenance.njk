@@ -3,36 +3,189 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Server maintenance · BasketHunt</title>
+<meta name="robots" content="noindex,nofollow">
+<title>System Update in Progress · BasketHunt</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 10%,#fff0db,transparent 60%),#f8f7f4;color:#212633;display:grid;place-items:center;min-height:100svh;font:16px/1.6 system-ui,sans-serif}
-main{width:min(92vw,520px);padding:clamp(26px,6vw,56px);background:white;border-radius:26px;box-shadow:0 20px 65px #47240712;border:1px solid #ede5db;text-align:center}
-strong{font-size:18px;letter-spacing:-.6px}strong span{color:#c74d00}
-svg{display:block;margin:32px auto 24px;width:112px}
-h1{font-size:clamp(26px,5vw,34px);letter-spacing:-1.3px;line-height:1.13;margin:0}
-p{color:#545968;margin:18px auto 28px;max-width:335px}
-a{display:inline-block;background:#242838;color:white;padding:11px 24px;border-radius:10px;font-weight:600;text-decoration:none}
-small{display:block;color:#636979;margin-top:20px}
-circle{animation:pulse 1.8s ease-in-out infinite alternate}
-@keyframes pulse{to{opacity:.25}}@media(prefers-reduced-motion:reduce){circle{animation:none}}
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100svh;
+    background: #ffffff;
+    color: #111827;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .bh-maint-card {
+    width: 100%;
+    max-width: 460px;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 16px;
+    padding: 36px 32px 30px;
+    text-align: center;
+    box-shadow: 0 12px 36px rgba(15, 23, 42, 0.07);
+  }
+  .bh-maint-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 22px;
+  }
+  .bh-maint-illustration {
+    width: 88px;
+    height: 88px;
+    margin: 0 auto 20px;
+    display: block;
+  }
+  @keyframes bhPulseGear {
+    0%, 100% { transform: scale(1); opacity: 0.92; }
+    50% { transform: scale(1.04); opacity: 1; }
+  }
+  @keyframes bhIndeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(260%); }
+  }
+  .bh-maint-pulse {
+    transform-origin: center;
+    animation: bhPulseGear 2.4s ease-in-out infinite;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    color: #111827;
+  }
+  p {
+    margin: 0 auto 22px;
+    max-width: 340px;
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: #4b5563;
+  }
+  .bh-progress-track {
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 107, 0, 0.16);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 22px;
+  }
+  .bh-progress-bar {
+    width: 38%;
+    height: 100%;
+    background: #FF6B00;
+    border-radius: 999px;
+    animation: bhIndeterminate 1.4s ease-in-out infinite;
+  }
+  .bh-maint-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .bh-refresh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #FF6B00;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 22px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 0.15s ease;
+  }
+  .bh-refresh-btn:hover { background: #e55e00; }
+  .bh-refresh-btn:focus-visible { outline: 2px solid #FF6B00; outline-offset: 2px; }
+  .bh-countdown {
+    font-size: 12.5px;
+    color: #6b7280;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 480px) {
+    .bh-maint-card { padding: 28px 20px 24px; }
+    h1 { font-size: 21px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bh-maint-pulse, .bh-progress-bar { animation: none; }
+    .bh-progress-bar { width: 100%; opacity: 0.7; transform: none; }
+  }
 </style>
 </head>
-<body><main>
-<strong>Basket<span>Hunt</span></strong>
-<svg viewBox="0 0 120 104" fill="none" aria-hidden="true">
-<rect x="6" y="2" width="108" height="100" rx="35" fill="#fff2e5"/>
-<g stroke="#de610c" stroke-width="3.5"><rect x="30" y="26" width="60" height="22" rx="6"/><rect x="30" y="56" width="60" height="22" rx="6"/><path d="M40 37h17M40 67h17"/></g>
-<g fill="#db5900"><circle cx="78" cy="37" r="4"/><circle cx="78" cy="67" r="4"/></g>
-</svg>
-<h1>Server maintenance<br>in progress</h1>
-<p>We’re updating the site. Please give us a few minutes. This page will refresh when the site is ready.</p>
-<a href="">Try again</a><small>Checking availability every 10 seconds</small>
-</main>
-<script>
-setInterval(async () => {
-  try {
-    const response = await fetch(location.href, {method:'HEAD', cache:'no-store'});
-    if (response.status < 500) location.replace(location.href);
-  } catch {}
-}, 10000);
-</script></body></html>
+<body>
+  <main class="bh-maint-card" role="main" aria-live="polite">
+    <div class="bh-maint-logo">
+      <svg xmlns="http://www.w3.org/2000/svg" width="168" height="36" viewBox="0 0 168 36" fill="none" role="img" aria-label="BasketHunt">
+        <defs>
+          <linearGradient id="bhWordGrad" x1="88" y1="3" x2="165" y2="33" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#F59E0B"/>
+            <stop offset="52%" stop-color="#FF6B00"/>
+            <stop offset="100%" stop-color="#EA580C"/>
+          </linearGradient>
+        </defs>
+        <text x="3" y="25.8" fill="#0B0F17" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="24.5" font-weight="800" letter-spacing="-0.75">Basket</text>
+        <rect x="88" y="3" width="77" height="30" rx="5" fill="url(#bhWordGrad)"/>
+        <text x="126.5" y="25" text-anchor="middle" fill="#FFFFFF" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="-0.4">Hunt</text>
+      </svg>
+    </div>
+
+    <svg class="bh-maint-illustration" viewBox="0 0 96 96" fill="none" aria-hidden="true">
+      <rect x="8" y="8" width="80" height="80" rx="22" fill="#FFF4EB"/>
+      <g class="bh-maint-pulse" stroke="#FF6B00" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="26" y="28" width="44" height="16" rx="4" fill="#FFFFFF"/>
+        <rect x="26" y="52" width="44" height="16" rx="4" fill="#FFFFFF"/>
+        <path d="M34 36h14M34 60h14"/>
+        <circle cx="60" cy="36" r="2.5" fill="#FF6B00"/>
+        <circle cx="60" cy="60" r="2.5" fill="#FF6B00"/>
+      </g>
+    </svg>
+
+    <h1>We're making BasketHunt better.</h1>
+    <p>We're performing a system update. We'll be back shortly.</p>
+
+    <div class="bh-progress-track" aria-hidden="true">
+      <div class="bh-progress-bar"></div>
+    </div>
+
+    <div class="bh-maint-actions">
+      <button type="button" class="bh-refresh-btn" onclick="location.reload()">Refresh Now</button>
+      <div class="bh-countdown">Checking automatically in <span id="bh-cd">10</span>s…</div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var remaining = 10;
+      var el = document.getElementById('bh-cd');
+      async function probe() {
+        try {
+          var res = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+          if (res.status < 500) {
+            location.replace(location.href);
+            return;
+          }
+        } catch (e) {}
+      }
+      setInterval(function () {
+        remaining -= 1;
+        if (remaining <= 0) {
+          remaining = 10;
+          if (el) el.textContent = '10';
+          probe();
+        } else if (el) {
+          el.textContent = String(remaining);
+        }
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>

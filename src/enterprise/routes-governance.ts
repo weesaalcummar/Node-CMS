@@ -9,6 +9,7 @@ import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { formatBytes } from '../utilities/format.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
 import { cleanupTenantFavicons, convertAndStoreFaviconVariants, readFaviconVariant } from './favicon-service.js';
+import { readOrGenerateVariant } from './image-optimizer.js';
 import {
   assertTenantAccess,
   buildEnterpriseViewData,
@@ -569,7 +570,8 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     slot: string,
     isPublicPrimary: boolean,
     reply: import('fastify').FastifyReply,
-    requestedSize?: number
+    requestedSize?: number,
+    requestedVariant?: string
   ) => {
     const slotMeta = BRANDING_SLOT_MAP[slot as BrandingSlot];
     if (!slotMeta) return reply.code(404).send({ error: 'Branding slot not found.' });
@@ -608,10 +610,19 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     if (mediaFileId) {
       const item = await ctx.media.getMediaItem(mediaFileId, tenantId);
       if (item) {
+        if (requestedVariant && (slot === 'header_logo' || slot === 'collapse_logo')) {
+          const variantData = await readOrGenerateVariant(ctx, item.file_id, item.tenant_id, slot, item.mime_type);
+          if (variantData) {
+            reply.header('X-Content-Type-Options', 'nosniff');
+            reply.header('ETag', `"${variantData.etag}"`);
+            reply.header('Cache-Control', isPublicPrimary ? 'public, max-age=86400, must-revalidate' : 'private, max-age=86400, must-revalidate');
+            return reply.type(variantData.mimeType).send(variantData.buffer);
+          }
+        }
         const content = await ctx.media.readMediaBytes(item);
         if (content) {
           reply.header('X-Content-Type-Options', 'nosniff');
-          reply.header('Cache-Control', isPublicPrimary ? 'public, no-cache' : 'private, no-cache');
+          reply.header('Cache-Control', isPublicPrimary ? 'public, max-age=3600, must-revalidate' : 'private, max-age=3600, must-revalidate');
           if (content.mimeType === 'image/svg+xml') {
             reply.header('Content-Security-Policy', 'sandbox');
           }
@@ -644,8 +655,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.code(404).send({ error: 'Branding asset unavailable.' });
     }
     const { slot } = req.params as { slot: string };
-    const size = Number((req.query as { size?: string }).size || 0) || undefined;
-    return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply, size);
+    const q = req.query as { size?: string; variant?: string };
+    const size = Number(q.size || 0) || undefined;
+    return serveTenantBrandingAsset(PRIMARY_TENANT_ID, slot, true, reply, size, q.variant);
   });
 
   app.get('/branding/assets/:tenantId/:slot', async (req, reply) => {
@@ -660,8 +672,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.code(403).send({ error: 'Access denied for requested tenant branding asset.' });
     }
 
-    const size = Number((req.query as { size?: string }).size || 0) || undefined;
-    return serveTenantBrandingAsset(tenantId, slot, false, reply, size);
+    const q = req.query as { size?: string; variant?: string };
+    const size = Number(q.size || 0) || undefined;
+    return serveTenantBrandingAsset(tenantId, slot, false, reply, size, q.variant);
   });
 
   // ===== SECURITY & RBAC =====

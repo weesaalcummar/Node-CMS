@@ -225,7 +225,7 @@ test('End-to-End Automated Production Updates: download, stage, manual activatio
     instance.ctx.maintenance.enable('Scheduled Update Test', '1.0.0-test');
     const maintRes = await app.inject({ method: 'GET', url: '/login' });
     assert.equal(maintRes.statusCode, 503);
-    assert.match(maintRes.body, /Server maintenance|Scheduled Update in Progress/);
+    assert.match(maintRes.body, /We're making BasketHunt better\.|Scheduled Update in Progress/);
     instance.ctx.maintenance.disable();
 
     // Schedule, reschedule, cancel, and run scheduler tick
@@ -312,7 +312,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
     const maintenance = await instance.app.inject({url:'/'});
     assert.equal(maintenance.statusCode,503);
     assert.equal(maintenance.headers['retry-after'],'10');
-    assert.match(maintenance.body,/Server maintenance/);
+    assert.match(maintenance.body,/We're making BasketHunt better\./);
     await instance.app.close();
     instance = await createCmsApp({appRoot:root,releaseDir:dest,consoleLogging:false});
     await instance.app.ready();

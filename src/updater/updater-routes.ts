@@ -152,24 +152,34 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       { key: 'completed', label: '10. Update completed' },
     ];
     const stageAliases: Record<string, string> = {
+      fetching_remote_commit: 'checking',
       checking: 'checking',
+      downloading_archive: 'downloading',
+      extracting_archive: 'downloading',
       downloading: 'downloading',
       extracting: 'downloading',
+      validating_metadata: 'verifying',
       validating: 'verifying',
       verifying: 'verifying',
+      installing_prod_dependencies: 'compatibility',
+      running_startup_preflight: 'compatibility',
       installing_deps: 'compatibility',
       compatibility: 'compatibility',
       preparing_migrations: 'compatibility',
       creating_backup: 'backup',
       backup: 'backup',
-      ready_for_activation: 'backup',
+      ready_for_activation: 'ready_for_activation',
+      staged: 'ready_for_activation',
       activating: 'installing',
       installing: 'installing',
       database: 'database',
       restarting: 'restarting',
       verifying_health: 'health',
       health: 'health',
+      activated: 'completed',
       completed: 'completed',
+      failed: 'failed',
+      rolled_back: 'rolled_back',
     };
     const actState = queue.read();
     const rawCurrentStage =
@@ -179,27 +189,148 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           ? gitState.downloadStage
           : '';
     const mappedCurrent = stageAliases[rawCurrentStage] || '';
-    const mappedFailed = stageAliases[gitState.failedStage || ''] || '';
-    const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
-    const currentIdx = STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
-    const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
-    const showProgressTracker = Boolean(
-      (gitState.downloadStage && gitState.downloadStage !== 'idle') || actState?.status === 'running'
+    const isActiveNonTerminalStage = Boolean(
+      mappedCurrent &&
+        mappedCurrent !== 'completed' &&
+        mappedCurrent !== 'failed' &&
+        mappedCurrent !== 'rolled_back'
     );
+    const mappedFailed =
+      stageAliases[gitState.failedStage || ''] ||
+      (mappedCurrent === 'failed' || actState?.status === 'failed' ? 'downloading' : '');
+    const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
+    const isHealthyRunning =
+      !ctx.updateEngine.isUpdateLocked() &&
+      !ctx.maintenance.getState()?.active &&
+      pendingMigrations.pendingCount === 0;
+    const hasValidBuildMeta = Boolean(
+      gitBuild?.buildInfoValid &&
+        gitBuild.provenance === 'build_info' &&
+        gitBuild.version === CMS_VERSION &&
+        gitBuild.buildInfoSourceCommitSha
+    );
+    const hasValidActivePointer = Boolean(activePointer?.activeVersion && activePointer.productionCommitSha);
+    const activeRegEntry = activePointer?.activeVersion
+      ? releaseRegistry.find((r) => r.releaseId === activePointer.activeVersion) || null
+      : null;
+    const sourceCommitConsistent = Boolean(
+      hasValidBuildMeta &&
+        (!gitBuild.pointerSourceCommitSha ||
+          gitBuild.buildInfoSourceCommitSha === gitBuild.pointerSourceCommitSha) &&
+        (!activeRegEntry?.sourceCommitSha ||
+          gitBuild.buildInfoSourceCommitSha === activeRegEntry.sourceCommitSha)
+    );
+    const productionCommitConsistent = Boolean(
+      hasValidActivePointer &&
+        (!activeRegEntry?.productionCommitSha ||
+          activePointer!.productionCommitSha === activeRegEntry.productionCommitSha) &&
+        (actState?.status !== 'completed' ||
+          (activePointer!.activeVersion === actState.release &&
+            activePointer!.productionCommitSha === actState.commit))
+    );
+    const releaseVersionConsistent = Boolean(
+      hasValidActivePointer &&
+        (activePointer!.activeVersion === CMS_VERSION ||
+          activePointer!.activeVersion.startsWith(`${CMS_VERSION}-`))
+    );
+    const matchesIntendedRelease =
+      hasValidBuildMeta &&
+      hasValidActivePointer &&
+      sourceCommitConsistent &&
+      productionCommitConsistent &&
+      releaseVersionConsistent;
+    const isVerifiedComplete =
+      !mappedFailed &&
+      !isActiveNonTerminalStage &&
+      mappedCurrent !== 'rolled_back' &&
+      (mappedCurrent === 'completed' || actState?.status === 'completed') &&
+      isHealthyRunning &&
+      matchesIntendedRelease;
+
+    const verificationPending = Boolean(
+      !mappedFailed &&
+        !isActiveNonTerminalStage &&
+        mappedCurrent !== 'rolled_back' &&
+        (mappedCurrent === 'completed' || actState?.status === 'completed') &&
+        !isVerifiedComplete
+    );
+    const verificationDiagnostics: string[] = [];
+    if (verificationPending) {
+      if (!hasValidBuildMeta) {
+        verificationDiagnostics.push(
+          `Build metadata status=${gitBuild?.buildInfoStatus || 'missing'} provenance=${gitBuild?.provenance || 'fallback_config'} version=${gitBuild?.version || 'unknown'} (expected v${CMS_VERSION}).`
+        );
+      }
+      if (!hasValidActivePointer) {
+        verificationDiagnostics.push('Active release pointer is missing or lacks productionCommitSha.');
+      } else if (!releaseVersionConsistent) {
+        verificationDiagnostics.push(
+          `Active release (${activePointer!.activeVersion}) does not match running v${CMS_VERSION}.`
+        );
+      }
+      if (!productionCommitConsistent) {
+        verificationDiagnostics.push(
+          `Production commit mismatch (pointer=${String(activePointer?.productionCommitSha || 'none').slice(0, 8)}, activated=${String(actState?.commit || 'none').slice(0, 8)}).`
+        );
+      }
+      if (!sourceCommitConsistent) {
+        verificationDiagnostics.push(
+          `Source commit mismatch (buildInfo=${String(gitBuild?.buildInfoSourceCommitSha || 'none').slice(0, 8)}, pointer=${String(gitBuild?.pointerSourceCommitSha || 'none').slice(0, 8)}).`
+        );
+      }
+      if (pendingMigrations.pendingCount > 0) {
+        verificationDiagnostics.push(`${pendingMigrations.pendingCount} database migration(s) still pending.`);
+      }
+      if (ctx.updateEngine.isUpdateLocked() || ctx.maintenance.getState()?.active) {
+        verificationDiagnostics.push('Update lock or maintenance mode is still active.');
+      }
+      ctx.gitReleaseService.appendDeployLog('warn', 'Update verification pending', {
+        diagnostics: verificationDiagnostics,
+      });
+    }
+    const verificationFailureReason = verificationDiagnostics.join(' ');
+
+    const currentIdx = isVerifiedComplete
+      ? STAGE_DEFS.length - 1
+      : STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
+    const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
+
+    // Auto-hide the progress panel once installation is verified complete or rolled back;
+    // keep visible for active, staged, or failed states (and never let an older completed activation hide a newly running update)
+    const showProgressTracker = Boolean(
+      !isVerifiedComplete &&
+        mappedCurrent !== 'rolled_back' &&
+        (isActiveNonTerminalStage ||
+          Boolean(mappedFailed) ||
+          actState?.status === 'running')
+    );
+
     const progressStages = STAGE_DEFS.map((s, idx) => {
-      let status: 'completed' | 'current' | 'failed' | 'pending' = 'pending';
+      let status: 'completed' | 'current' | 'failed' | 'skipped' | 'pending' = 'pending';
       if (mappedFailed && s.key === mappedFailed) {
         status = 'failed';
-      } else if (mappedCurrent === 'ready_for_activation' && idx <= 4) {
-        status = 'completed';
+      } else if (isVerifiedComplete) {
+        status = s.key === 'database' && pendingMigrations.pendingCount === 0 ? 'skipped' : 'completed';
+      } else if (mappedCurrent === 'ready_for_activation') {
+        status = idx <= 4 ? 'completed' : 'pending';
       } else if (currentIdx >= 0) {
-        if (idx < currentIdx) status = 'completed';
-        else if (idx === currentIdx) status = mappedFailed ? 'failed' : 'current';
+        if (idx < currentIdx) {
+          status = s.key === 'database' && pendingMigrations.pendingCount === 0 ? 'skipped' : 'completed';
+        } else if (idx === currentIdx) {
+          status = mappedFailed ? 'failed' : 'current';
+        }
       } else if (lastOkIdx >= 0 && idx <= lastOkIdx) {
         status = 'completed';
       }
       return { ...s, status };
     });
+
+    const displayProgressPercent =
+      mappedCurrent === 'ready_for_activation'
+        ? Math.min(50, gitState.downloadProgress || 50)
+        : isVerifiedComplete
+          ? 100
+          : gitState.downloadProgress;
 
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
     const enrichedRegistry = releaseRegistry
@@ -223,16 +354,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       }),
     }));
 
-    const verifiedRunningAfterActivate =
-      actState?.status === 'completed' &&
-      !ctx.updateEngine.isUpdateLocked() &&
-      !ctx.maintenance.getState()?.active &&
-      pendingMigrations.pendingCount === 0 &&
-      gitBuild?.version === CMS_VERSION &&
-      Boolean(
-        activePointer?.activeVersion &&
-          activePointer.activeVersion === actState.release && gitBuild.commitSha === actState.commit
-      );
+    const verifiedRunningAfterActivate = isVerifiedComplete;
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
@@ -263,8 +385,12 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       canDirectCumulativeUpgrade,
       latestAvailableVersion,
       updateStatusText,
-      showProgressTracker,
       progressStages,
+      showProgressTracker,
+      displayProgressPercent,
+      isVerifiedComplete,
+      verificationPending,
+      verificationFailureReason,
       releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
@@ -295,7 +421,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
                       : actState?.status === 'failed' ? 'Update failed. Check diagnostic logs.'
                       : actState && ['queued','running','restarting'].includes(actState.status)
                         ? 'Update activation is in progress. Restarting BasketHunt CMS…'
-                        : 'Update completion could not be verified.'
+                        : null
                     : query.status === 'git_auth_saved'
                       ? 'Update connection settings saved securely.'
                       : query.status === 'auto_policy_saved'

@@ -59,34 +59,95 @@
     }
   });
 
-  // Skeleton-Based Preloader Controller
-  var skelTimer = null;
+  // Combined Skeleton + 150ms Delayed Circular Preloader Controller
+  var activeForegroundLoads = 0;
+  var pendingHtmxRequests = new Set();
+  function setContentBusy(busy) {
+    var stage = document.querySelector('.bh-content-stage');
+    if (stage) {
+      if (busy) stage.setAttribute('aria-busy', 'true');
+      else stage.removeAttribute('aria-busy');
+    }
+    var statusEl = document.getElementById('bh-loading-status');
+    if (statusEl) {
+      statusEl.textContent = busy ? 'Loading content…' : '';
+    }
+  }
   function showSkeleton() {
     if (!document.getElementById('bh-page-skeleton')) return;
-    document.documentElement.classList.add('bh-skel-active');
-    if (skelTimer) clearTimeout(skelTimer);
-    skelTimer = setTimeout(hideSkeleton, 1800);
-  }
-  function hideSkeleton() {
-    if (skelTimer) {
-      clearTimeout(skelTimer);
-      skelTimer = null;
+    activeForegroundLoads += 1;
+    setContentBusy(true);
+    if (typeof window.__bhPreloaderStart === 'function') {
+      window.__bhPreloaderStart();
+    } else {
+      document.documentElement.classList.add('bh-skel-active');
     }
-    document.documentElement.classList.remove('bh-skel-active');
+  }
+  function hideSkeleton(forceReset) {
+    if (forceReset) {
+      activeForegroundLoads = 0;
+      pendingHtmxRequests.clear();
+    } else {
+      activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
+    }
+    if (activeForegroundLoads > 0) return;
+    if (typeof window.__bhPreloaderStop === 'function') {
+      window.__bhPreloaderStop();
+    } else {
+      document.documentElement.classList.remove('bh-skel-active');
+      document.documentElement.classList.remove('bh-spinner-active');
+    }
+    setContentBusy(false);
+  }
+  function isSilentHtmxRequest(evt) {
+    var elt = evt && evt.detail && evt.detail.elt ? evt.detail.elt : null;
+    var path = evt && evt.detail && evt.detail.requestConfig ? String(evt.detail.requestConfig.path || '') : '';
+    if (path.indexOf('/jobs/') !== -1 || path.indexOf('/health') !== -1 || path.indexOf('/livez') !== -1 || path.indexOf('/check') !== -1) {
+      return true;
+    }
+    if (elt) {
+      if (elt.hasAttribute('data-no-preloader')) return true;
+      var trigger = elt.getAttribute('hx-trigger') || '';
+      if (trigger.indexOf('every ') !== -1) return true;
+      if (elt.hasAttribute('hx-indicator')) return true;
+    }
+    return false;
+  }
+  function getHtmxRequestKey(evt) {
+    if (evt && evt.detail && evt.detail.xhr) return evt.detail.xhr;
+    return evt ? evt.target : null;
+  }
+  function finalizeHtmxRequest(evt) {
+    if (isSilentHtmxRequest(evt)) return;
+    var reqKey = getHtmxRequestKey(evt);
+    if (reqKey && pendingHtmxRequests.delete(reqKey)) {
+      hideSkeleton(false);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    setTimeout(hideSkeleton, 140);
+    if (activeForegroundLoads === 0) hideSkeleton(true);
   });
-  window.addEventListener('pageshow', hideSkeleton);
-  document.addEventListener('htmx:beforeRequest', showSkeleton);
-  document.addEventListener('htmx:afterRequest', hideSkeleton);
-  document.addEventListener('htmx:afterSettle', hideSkeleton);
-  document.addEventListener('htmx:responseError', hideSkeleton);
+  window.addEventListener('pageshow', function () { hideSkeleton(true); });
+  window.addEventListener('popstate', function () { hideSkeleton(true); });
+  document.addEventListener('htmx:beforeRequest', function (evt) {
+    if (isSilentHtmxRequest(evt)) return;
+    var reqKey = getHtmxRequestKey(evt);
+    if (reqKey && !pendingHtmxRequests.has(reqKey)) {
+      pendingHtmxRequests.add(reqKey);
+      showSkeleton();
+    }
+  });
+  document.addEventListener('htmx:afterRequest', finalizeHtmxRequest);
+  document.addEventListener('htmx:afterSettle', finalizeHtmxRequest);
+  document.addEventListener('htmx:responseError', finalizeHtmxRequest);
+  document.addEventListener('htmx:sendError', finalizeHtmxRequest);
+  document.addEventListener('htmx:abort', finalizeHtmxRequest);
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (a.hasAttribute('data-no-preloader')) return;
     var href = a.getAttribute('href') || '';
     var target = a.getAttribute('target') || '';
     if (!href || href.charAt(0) === '#' || target === '_blank' || a.hasAttribute('download')) return;
