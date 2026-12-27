@@ -61,20 +61,22 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
 
   // 3. Boot v1.1.6 under supervisor on an ephemeral port
   const port = 43500 + Math.floor(Math.random() * 1000);
-  const child = spawn(process.execPath, ['app.cjs'], {
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      HOST: '127.0.0.1',
-      NODE_ENV: 'production',
-      BH_ALLOW_SQLITE_TEST: 'true',
-      BH_DISABLE_AUTO_UPDATER: 'true',
-      BH_DISABLE_IMAGE_BACKFILL: 'true',
-      BH_SKIP_NPM_CI_IN_TEST: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const spawnSupervisor = () =>
+    spawn(process.execPath, ['app.cjs'], {
+      cwd: appRoot,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        NODE_ENV: 'production',
+        BH_ALLOW_SQLITE_TEST: 'true',
+        BH_DISABLE_AUTO_UPDATER: 'true',
+        BH_DISABLE_IMAGE_BACKFILL: 'true',
+        BH_SKIP_NPM_CI_IN_TEST: 'true',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  let child = spawnSupervisor();
   let stdout = '';
   let stderr = '';
   child.stdout?.on('data', (d) => (stdout += d.toString()));
@@ -250,11 +252,50 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
     const syncedMaint = fs.readFileSync(path.join(appRoot, 'dist', 'views', 'errors', 'maintenance.njk'), 'utf8');
     assert.match(syncedMaint, /We're making BasketHunt better\./);
 
-    // Verify rollback to v1.1.6 and capture HTTP 503 maintenance page during restart if observed
+    // Perform the documented one-time supervisor process restart (retaining existing v1.1.6 root supervisor.mjs)
+    // so the root supervisor picks up the synced redesigned maintenance.njk from disk, then verify deterministic HTTP 503 during rollback restart
+    child.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 400));
+    child = spawnSupervisor();
+    let restartedReady = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch(`${baseUrl}/livez`);
+        if (res.status === 200) {
+          restartedReady = true;
+          break;
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.equal(restartedReady, true, 'Supervisor failed to come back after one-time restart');
+
+    // Trigger rollback to v1.1.6 and deterministically capture HTTP 503 maintenance page during restart
     const csrfV117 = updV117.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const backupId = updV117.match(/openRollback\('([^']+)'/)?.[1] || '';
     assert.ok(backupId, 'Expected backup snapshot ID after v1.1.6 -> v1.1.7 upgrade');
-    await fetch(`${baseUrl}/super-admin/updates/rollback`, {
+
+    let observed503 = false;
+    let stopProbing = false;
+    const probeStatuses = new Set<number>();
+    const probeLoop = (async () => {
+      while (!stopProbing) {
+        try {
+          const maintProbe = await fetch(`${baseUrl}/`, { redirect: 'manual', headers: { connection: 'close' } });
+          probeStatuses.add(maintProbe.status);
+          if (maintProbe.status === 503) {
+            const maintBody = await maintProbe.text();
+            assert.match(maintBody, /We're making BasketHunt better\./);
+            assert.doesNotMatch(maintBody, /Server maintenance/);
+            observed503 = true;
+            break;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    })();
+
+    const rbkRes = await fetch(`${baseUrl}/super-admin/updates/rollback`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
@@ -265,15 +306,11 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
         confirm_password: 'OwnerPassword123!',
       }),
     });
+    assert.ok(rbkRes.status === 302 || rbkRes.status === 200, `Unexpected rollback status: ${rbkRes.status}`);
 
     let rolledBack = false;
     for (let i = 0; i < 60; i++) {
       try {
-        const maintProbe = await fetch(`${baseUrl}/`, { redirect: 'manual' });
-        if (maintProbe.status === 503) {
-          const maintBody = await maintProbe.text();
-          assert.match(maintBody, /We're making BasketHunt better\.|Server maintenance/);
-        }
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200 && (await sa.text()).includes('v1.1.6')) {
           rolledBack = true;
@@ -282,6 +319,9 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
       } catch {}
       await new Promise((r) => setTimeout(r, 250));
     }
+    stopProbing = true;
+    await probeLoop;
+    assert.equal(observed503, true, `Expected HTTP 503 maintenance response during restart; observed statuses: ${[...probeStatuses].join(',')}`);
     assert.equal(rolledBack, true, 'Failed to roll back from v1.1.7 to v1.1.6');
     await new Promise((r) => setTimeout(r, 500));
 

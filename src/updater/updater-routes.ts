@@ -203,20 +203,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       !ctx.updateEngine.isUpdateLocked() &&
       !ctx.maintenance.getState()?.active &&
       pendingMigrations.pendingCount === 0;
+    const hasValidBuildMeta = Boolean(gitBuild && gitBuild.version === CMS_VERSION && gitBuild.commitSha);
+    const hasValidActivePointer = Boolean(activePointer?.activeVersion);
     const matchesIntendedRelease =
+      hasValidBuildMeta &&
+      hasValidActivePointer &&
       (!gitState.availableVersion || gitState.availableVersion === CMS_VERSION) &&
-      (!gitBuild || gitBuild.version === CMS_VERSION) &&
       (actState?.status === 'completed'
-        ? Boolean(
-            activePointer?.activeVersion &&
-              activePointer.activeVersion === actState.release &&
-              (!gitBuild || gitBuild.commitSha === actState.commit)
-          )
-        : Boolean(
-            !activePointer?.activeVersion ||
-              activePointer.activeVersion === CMS_VERSION ||
-              activePointer.activeVersion.startsWith(`${CMS_VERSION}-`)
-          ));
+        ? activePointer!.activeVersion === actState.release && gitBuild!.commitSha === actState.commit
+        : activePointer!.activeVersion === CMS_VERSION || activePointer!.activeVersion.startsWith(`${CMS_VERSION}-`));
     const isVerifiedComplete =
       !mappedFailed &&
       !isActiveNonTerminalStage &&
@@ -224,6 +219,41 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       (mappedCurrent === 'completed' || actState?.status === 'completed') &&
       isHealthyRunning &&
       matchesIntendedRelease;
+
+    const verificationPending = Boolean(
+      !mappedFailed &&
+        !isActiveNonTerminalStage &&
+        mappedCurrent !== 'rolled_back' &&
+        (mappedCurrent === 'completed' || actState?.status === 'completed') &&
+        !isVerifiedComplete
+    );
+    const verificationDiagnostics: string[] = [];
+    if (verificationPending) {
+      if (!hasValidBuildMeta) {
+        verificationDiagnostics.push(
+          `Build metadata (BUILD-INFO.json) is missing or does not match running v${CMS_VERSION}.`
+        );
+      }
+      if (!hasValidActivePointer) {
+        verificationDiagnostics.push('Active release pointer (current-release.json) is missing.');
+      } else if (actState?.status === 'completed' && activePointer!.activeVersion !== actState.release) {
+        verificationDiagnostics.push(
+          `Active release (${activePointer!.activeVersion}) does not match activated release (${actState.release}).`
+        );
+      }
+      if (gitBuild && actState?.status === 'completed' && gitBuild.commitSha !== actState.commit) {
+        verificationDiagnostics.push(
+          `Running commit (${String(gitBuild.commitSha || '').slice(0, 8)}) does not match activated commit (${String(actState.commit || '').slice(0, 8)}).`
+        );
+      }
+      if (pendingMigrations.pendingCount > 0) {
+        verificationDiagnostics.push(`${pendingMigrations.pendingCount} database migration(s) still pending.`);
+      }
+      if (ctx.updateEngine.isUpdateLocked() || ctx.maintenance.getState()?.active) {
+        verificationDiagnostics.push('Update lock or maintenance mode is still active.');
+      }
+    }
+    const verificationFailureReason = verificationDiagnostics.join(' ');
 
     const currentIdx = isVerifiedComplete
       ? STAGE_DEFS.length - 1
@@ -324,6 +354,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       showProgressTracker,
       displayProgressPercent,
       isVerifiedComplete,
+      verificationPending,
+      verificationFailureReason,
       releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
@@ -354,7 +386,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
                       : actState?.status === 'failed' ? 'Update failed. Check diagnostic logs.'
                       : actState && ['queued','running','restarting'].includes(actState.status)
                         ? 'Update activation is in progress. Restarting BasketHunt CMS…'
-                        : 'Update completion could not be verified.'
+                        : null
                     : query.status === 'git_auth_saved'
                       ? 'Update connection settings saved securely.'
                       : query.status === 'auto_policy_saved'

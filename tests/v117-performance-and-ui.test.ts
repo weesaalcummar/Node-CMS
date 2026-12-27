@@ -198,7 +198,7 @@ test('v1.1.7: JPEG to WebP optimization, avatar/thumbnail delivery, 304 ETag, te
   }
 });
 
-test('v1.1.7: Update Center reconciles activated/100% state cleanly and hides completed progress tracker', async () => {
+test('v1.1.7: Update Center reconciles activated/100% state cleanly and requires strict build/release verification', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   process.env.BH_DISABLE_IMAGE_BACKFILL = 'true';
   const root = createTempDir('bh-v117-upd-');
@@ -215,30 +215,66 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and hides co
     const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
 
     const stateFile = path.join(ctx.paths.updateStateDir, 'git-update-state.json');
+    const actFile = path.join(ctx.paths.updateStateDir, 'activation.json');
+    const buildInfoFile = path.join(root, 'BUILD-INFO.json');
+    const pointerFile = ctx.paths.pointerFile;
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.mkdirSync(path.dirname(pointerFile), { recursive: true });
+
+    const commitSha = 'a'.repeat(40);
+    const releaseId = `${CMS_VERSION}-b20261227000000.aaaaaaaa`;
+
+    // 1. Missing BUILD-INFO.json and missing current-release.json -> must NOT report verified completion
     fs.writeFileSync(
       stateFile,
+      JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'activated', downloadProgress: 100, availableVersion: CMS_VERSION, lastCheckStatus: 'up_to_date' }, null, 2)
+    );
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: commitSha }));
+    const rMissingMeta = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.equal(rMissingMeta.statusCode, 200);
+    assert.match(rMissingMeta.body, /Update verification pending/);
+    assert.doesNotMatch(rMissingMeta.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 2. Valid BUILD-INFO.json + matching current-release.json -> verified complete & progress panel hidden
+    fs.writeFileSync(
+      buildInfoFile,
+      JSON.stringify({ product: 'baskethunt-cms', version: CMS_VERSION, commitSha, buildTimestampUtc: new Date().toISOString() }, null, 2)
+    );
+    fs.writeFileSync(
+      pointerFile,
       JSON.stringify(
         {
-          ...ctx.gitReleaseService.getState(),
-          downloadStage: 'activated',
-          downloadProgress: 100,
-          availableVersion: CMS_VERSION,
-          lastCheckStatus: 'up_to_date',
+          activeVersion: releaseId,
+          previousVersion: '1.1.6',
+          productionCommitSha: commitSha,
+          sourceCommitSha: commitSha,
+          updatedAt: new Date().toISOString(),
+          updatedBy: 'test',
         },
         null,
         2
       )
     );
-
-    const res = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    const res = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
     assert.equal(res.statusCode, 200);
-    // Progress panel should auto-hide once verified complete; never show 100% with pending stages
     assert.doesNotMatch(res.body, /<strong>Update Progress<\/strong>/);
+    assert.doesNotMatch(res.body, /Update verification pending/);
+    assert.match(res.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}\\.`));
 
-    // Verify all actual git-release-service.ts stages are mapped and previously completed activation.json never hides a newly running update
-    const actFile = path.join(ctx.paths.updateStateDir, 'activation.json');
-    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: '1.1.7', commit: 'a'.repeat(40) }));
+    // 3. Mismatched commit -> Update verification pending with diagnostics
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: 'b'.repeat(40) }));
+    const rMismatch = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rMismatch.body, /Update verification pending/);
+    assert.doesNotMatch(rMismatch.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 4. Incomplete activation (running) -> shows Update Progress, not verified complete
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'running', release: releaseId, commit: commitSha }));
+    const rRunning = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rRunning.body, /<strong>Update Progress<\/strong>/);
+    assert.doesNotMatch(rRunning.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 5. All actual git-release-service.ts stages are mapped and previously completed activation.json never hides a newly running update
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: commitSha }));
 
     const activeStages = [
       'fetching_remote_commit',
@@ -275,15 +311,6 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and hides co
     );
     const rRoll = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.doesNotMatch(rRoll.body, /<strong>Update Progress<\/strong>/);
-
-    // Mismatched activation release/commit must NOT declare completion on ?status=git_activated even when CMS_VERSION matches
-    fs.writeFileSync(
-      stateFile,
-      JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'activated', downloadProgress: 100 }, null, 2)
-    );
-    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: '1.1.6-b999', commit: 'b'.repeat(40) }));
-    const rMismatch = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
-    assert.doesNotMatch(rMismatch.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

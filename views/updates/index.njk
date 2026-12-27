@@ -46,6 +46,18 @@
   </div>
   {% endif %}
 
+  {% if verificationPending %}
+  <div class="bh-alert bh-alert-warn" role="status">
+    {{ icon('warn') }}
+    <div>
+      <strong>Update verification pending</strong>
+      {% if verificationFailureReason %}
+      <span style="display:block; margin-top:2px; font-size:12.5px;">{{ verificationFailureReason }}</span>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   {% if trustedKeys.length == 0 %}
   <section class="bh-panel" style="margin-bottom:20px; border-color:var(--orange-500, #f97316);">
     <div class="bh-panel-body" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;">
