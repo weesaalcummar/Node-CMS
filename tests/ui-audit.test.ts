@@ -327,18 +327,18 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     const resolve = updater.resolveRemoteConfig;
     try {
       updater.resolveRemoteConfig = () => ({ ...originalRemote, useGitHubHttpsApi: true, patToken: 'test' });
-      const commit = (sha:string, from:string) => ({sha,commit:{
-        message: 'chore(production): publish v1.2.3 from ' + from + ' [skip ci]',
+      const commit = (sha:string, from:string, ver = '1.2.3') => ({sha,commit:{
+        message: 'chore(production): publish v' + ver + ' from ' + from + ' [skip ci]',
         committer:{date:'2026-12-27T10:00:00Z'}
       }});
-      const installed = commit('a'.repeat(40), 'abcdef12'.repeat(5));
-      let list = [commit(head,source), commit('e'.repeat(40),'f'.repeat(40)), installed];
+      const installed = commit('a'.repeat(40), 'abcdef12'.repeat(5), '1.2.1');
+      let list = [commit(head,source,'1.2.3'), commit('e'.repeat(40),'f'.repeat(40),'1.2.2'), installed];
       globalThis.fetch = async url => Response.json(String(url).includes('/branches/') ? {commit:{sha:list[0]!.sha}} : list);
       assert.equal((await updater.checkForUpdates()).incoming?.length, 2);
       const updates = await app.inject({url:'/super-admin/updates',headers});
-      assert.match(updates.body, /Available updates \(2\)/);
-      assert.match(updates.body, /v1.2.3/);
-      assert.match(updates.body, /Included in latest/);
+      assert.match(updates.body, /Available Updates \(2\)/);
+      assert.match(updates.body, /v1\.2\.3/);
+      assert.match(updates.body, /Included in v1\.2\.3/);
       list = [installed];
       assert.equal((await updater.checkForUpdates()).lastCheckStatus, 'up_to_date');
       assert.doesNotMatch((await app.inject({url:'/super-admin/updates',headers})).body, /action="\/updates\/git\/download"/);

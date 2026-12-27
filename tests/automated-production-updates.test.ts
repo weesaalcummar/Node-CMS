@@ -302,7 +302,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
     instance = await open();
     const page = await instance.app.inject({url:'/super-admin/updates',headers});
     assert.equal(page.statusCode,200,page.body.slice(0,150));
-    assert.match(page.body,/Update now or reschedule/);
+    assert.match(page.body, /Install Update Now or Reschedule/);
     assert.equal((await request('now')).statusCode,202);
     for (let i=0;i<100 && !fs.existsSync(ctx.paths.restartMarkerFile);i++) {
       await new Promise(resolve => setTimeout(resolve,100));

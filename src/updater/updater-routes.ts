@@ -15,6 +15,7 @@ import { registerUpdateSecurityRoutes } from './update-security-routes.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 import { requirePermission } from '../enterprise/rbac-service.js';
+import { getStructuredReleaseMetadata } from './release-catalog.js';
 
 export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
   registerUpdateSecurityRoutes(app, ctx);
@@ -57,10 +58,65 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha,
           date: gitState.availableBuildTimestamp, summary: 'Production build',
         }]) : [];
-    const incomingBuilds = candidates.filter(item => !installed.has(item.sha)).map(item => ({
-      ...item, staged: releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged'),
-    }));
+    const rawIncoming = candidates.filter(item => !installed.has(item.sha));
+    // Deduplicate by distinct eligible CMS version (keep newest build per version) and order chronologically
+    const seenVersions = new Set<string>();
+    const distinctDesc: typeof rawIncoming = [];
+    for (const item of rawIncoming) {
+      const verKey = item.version ? item.version.replace(/^v/i, '') : item.sha;
+      if (seenVersions.has(verKey)) continue;
+      seenVersions.add(verKey);
+      distinctDesc.push(item);
+    }
+    const incomingBuilds = distinctDesc
+      .slice()
+      .reverse()
+      .map((item, idx, arr) => {
+        const staged = releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged');
+        const meta = getStructuredReleaseMetadata(item.version, {
+          date: item.date,
+          fallbackNotes: staged?.releaseNotes || item.summary,
+          migrationRequired: pendingMigrations.pendingCount > 0,
+        });
+        return {
+          ...item,
+          staged,
+          meta,
+          isLatest: idx === arr.length - 1,
+        };
+      });
+
+    const canDirectCumulativeUpgrade =
+      incomingBuilds.length <= 1 ||
+      incomingBuilds.every((b) => b.meta.cumulativeUpgradeSupported && !b.meta.requiresSequentialFrom?.length);
+
+    const latestAvailableVersion =
+      incomingBuilds.length > 0
+        ? incomingBuilds[incomingBuilds.length - 1]!.version || gitState.availableVersion
+        : gitState.availableVersion;
+
+    const updateStatusText =
+      gitState.lastCheckStatus === 'error'
+        ? 'Unable to check for updates. Please try again.'
+        : incomingBuilds.length === 1
+          ? '1 update is available.'
+          : incomingBuilds.length > 1
+            ? `${incomingBuilds.length} updates are available.`
+            : gitState.lastCheckStatus === 'up_to_date'
+              ? 'Your BasketHunt CMS is up to date.'
+              : 'Ready to check for updates.';
+
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
+    const enrichedRegistry = releaseRegistry
+      .filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha))
+      .map(r => ({
+        ...r,
+        meta: getStructuredReleaseMetadata(r.version, { date: r.activatedAt || r.downloadedAt, fallbackNotes: r.releaseNotes }),
+      }));
+    const enrichedHistory = history.map((h) => ({
+      ...h,
+      meta: getStructuredReleaseMetadata(h.to_version, { date: h.completed_at, fallbackNotes: h.summary }),
+    }));
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
@@ -85,10 +141,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       gitAuth,
       autoPolicy,
       incomingBuilds,
-      releaseRegistry: releaseRegistry.filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha)),
+      canDirectCumulativeUpgrade,
+      latestAvailableVersion,
+      updateStatusText,
+      releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
-      history,
+      history: enrichedHistory,
       backups: backups.map((b) => ({
         ...b,
         sizeFormatted: formatBytes(Number(b.size_bytes)),
@@ -104,15 +163,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           : query.status === 'staged_removed'
             ? 'Staged update package removed.'
             : query.status === 'rollback_done'
-              ? 'Rollback completed and health checks passed.'
+              ? 'BasketHunt CMS rollback completed and health checks passed.'
               : query.status === 'git_checked'
-                ? 'Checked GitHub production branch for new releases.'
+                ? updateStatusText
                 : query.status === 'git_downloaded'
-                  ? 'Downloaded and validated staged production release.'
+                  ? 'Update downloaded and verified.'
                   : query.status === 'git_activated'
-                    ? 'Activated staged release and requested graceful application reload.'
+                    ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
                     : query.status === 'git_auth_saved'
-                      ? 'GitHub update authorization saved securely.'
+                      ? 'Update connection settings saved securely.'
                       : query.status === 'auto_policy_saved'
                         ? 'Automatic update policy updated.'
                         : query.status === 'git_scheduled'
