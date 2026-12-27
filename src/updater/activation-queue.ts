@@ -30,6 +30,7 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
         !fs.existsSync(path.join(ctx.paths.releasesRoot, release, 'dist/src/server.js'))) {
       throw new Error('Select a validated staged release.');
     }
+    ctx.gitReleaseService.validateReleaseCompatibilityOrThrow(release, entry.version);
     return entry.productionCommitSha;
   }
 

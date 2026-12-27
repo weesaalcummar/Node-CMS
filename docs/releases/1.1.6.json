@@ -1,0 +1,20 @@
+{
+  "version": "1.1.6",
+  "releaseDate": "2026-12-27",
+  "releaseTitle": "CMS Update Compatibility Fix",
+  "releaseType": "Hotfix",
+  "summary": "Checks the selected release before installation and verifies the running build after restart. Includes the v1.1.5 enterprise improvements.",
+  "newFeatures": [],
+  "improvements": [
+    "Show release notes from the published version before installation."
+  ],
+  "bugFixes": [
+    "Recheck staged compatibility for scheduled and immediate updates.",
+    "Allow reinstallation after rollback."
+  ],
+  "securityImprovements": [],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": true
+}

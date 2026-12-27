@@ -22,9 +22,9 @@ function updateJar(jar: Map<string, string>, setCookie: string | string[] | unde
   }
 }
 
-test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, converts JPEG favicon, rolls back to v1.1.4, and reinstalls v1.1.5', async () => {
-  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', 'BasketHunt-CMS-v1.1.5-update.zip');
-  assert.equal(fs.existsSync(updateZipSrc), true, 'Expected BasketHunt-CMS-v1.1.5-update.zip to exist');
+test('Real v1.1.4 (6142f6e) upgrades to v1.1.6, preserves data/sessions, converts JPEG favicon, rolls back to v1.1.4, and reinstalls v1.1.6', async () => {
+  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', 'BasketHunt-CMS-v1.1.6-update.zip');
+  assert.equal(fs.existsSync(updateZipSrc), true, 'Expected BasketHunt-CMS-v1.1.6-update.zip to exist');
 
   const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-v114-to-v115-'));
   const v114Root = path.join(workRoot, 'app');
@@ -39,9 +39,9 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
   });
   execFileSync(process.execPath, [path.join(v114Root, 'tools', 'copy-assets.mjs')], { cwd: v114Root });
 
-  // 2. Sign v1.1.5 update ZIP with temporary Ed25519 keypair
+  // 2. Sign v1.1.6 update ZIP with temporary Ed25519 keypair
   const keys = generateEd25519KeyPair();
-  const signedZip = path.join(workRoot, 'BasketHunt-CMS-v1.1.5-update.signed.zip');
+  const signedZip = path.join(workRoot, 'BasketHunt-CMS-v1.1.6-update.signed.zip');
   await signExistingUpdateZip(updateZipSrc, keys.privateKeyPem, signedZip);
 
   // 3. Boot v1.1.4 via app.cjs + supervisor.mjs
@@ -120,7 +120,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
         admin_email: 'owner@v114.test',
         admin_password: 'OwnerPassword123!',
         admin_password_confirm: 'OwnerPassword123!',
-        trusted_key_name: 'v1.1.5 Release Key',
+        trusted_key_name: 'v1.1.6 Release Key',
         trusted_public_key: keys.publicKeyPem,
       }),
     });
@@ -159,8 +159,8 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader(jar) },
       body: new URLSearchParams({
         _csrf: secCsrf,
-        key_name: 'v1.1.5 Release Key',
-        description: 'v1.1.4->v1.1.5 upgrade test key',
+        key_name: 'v1.1.6 Release Key',
+        description: 'v1.1.4->v1.1.6 upgrade test key',
         public_key: keys.publicKeyPem,
         confirm_trust: 'yes',
         confirm_password: 'OwnerPassword123!',
@@ -168,14 +168,14 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     });
     assert.equal(addKeyRes.status, 302);
 
-    // 6. Upload & activate v1.1.5 update ZIP
+    // 6. Upload & activate v1.1.6 update ZIP
     const updGet = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } });
     const updHtml = await updGet.text();
     const updCsrf = updHtml.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
 
     const form = new FormData();
     form.append('_csrf', updCsrf);
-    form.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.5-update.zip');
+    form.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.6-update.zip');
     const upRes = await fetch(`${baseUrl}/updates/upload`, {
       method: 'POST',
       headers: { accept: 'application/json', cookie: cookieHeader(jar), 'x-csrf-token': updCsrf },
@@ -198,14 +198,14 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     });
     assert.ok([200, 202, 302, 503].includes(applyRes.status));
 
-    // Wait for supervisor reload into v1.1.5
+    // Wait for supervisor reload into v1.1.6
     let upgraded = false;
     for (let i = 0; i < 60; i++) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const html = await sa.text();
-          if (html.includes('CMS v1.1.5')) {
+          if (html.includes('CMS v1.1.6')) {
             upgraded = true;
             break;
           }
@@ -215,12 +215,12 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    assert.equal(upgraded, true, `Supervisor did not reload into v1.1.5.\nSTDOUT:${stdout}\nSTDERR:${stderr}`);
+    assert.equal(upgraded, true, `Supervisor did not reload into v1.1.6.\nSTDOUT:${stdout}\nSTDERR:${stderr}`);
 
     // 7. Verify preserved session & data, plus /super-admin/* route & JPEG favicon upload after upgrade
     const saAfter = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) } });
     const saHtml = await saAfter.text();
-    assert.match(saHtml, /v1\.1\.5/);
+    assert.match(saHtml, /v1\.1\.6/);
     assert.match(saHtml, /v1\.1\.4 Preserved Org/);
     assert.match(saHtml, /owner@v114\.test/);
 
@@ -249,7 +249,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     const updV115 = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     const csrfV115 = updV115.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const backupId = updV115.match(/openRollback\('([^']+)'/)?.[1];
-    assert.ok(backupId, 'Expected backup ID in v1.1.5 Update Center');
+    assert.ok(backupId, 'Expected backup ID in v1.1.6 Update Center');
 
     const rbkRes = await fetch(`${baseUrl}/super-admin/updates/rollback`, {
       method: 'POST',
@@ -279,7 +279,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     }
     assert.equal(rolledBack, true, 'Failed to roll back to v1.1.4');
 
-    // 9. Reinstall v1.1.5 from v1.1.4
+    // 9. Reinstall v1.1.6 from v1.1.4
     let updReHtml = '';
     for (let i = 0; i < 40; i++) {
       const r = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } });
@@ -292,7 +292,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     const csrfRe = updReHtml.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const form2 = new FormData();
     form2.append('_csrf', csrfRe);
-    form2.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.5-update.zip');
+    form2.append('package', new Blob([fs.readFileSync(signedZip)], { type: 'application/zip' }), 'BasketHunt-CMS-v1.1.6-update.zip');
     const up2 = await fetch(`${baseUrl}/updates/upload`, {
       method: 'POST',
       headers: { accept: 'application/json', cookie: cookieHeader(jar), 'x-csrf-token': csrfRe },
@@ -318,7 +318,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
     for (let i = 0; i < 60; i++) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('CMS v1.1.5')) {
+        if (sa.status === 200 && (await sa.text()).includes('CMS v1.1.6')) {
           reinstalled = true;
           break;
         }
@@ -327,7 +327,7 @@ test('Real v1.1.4 (6142f6e) upgrades to v1.1.5, preserves data/sessions, convert
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    assert.equal(reinstalled, true, 'Failed to reinstall v1.1.5 after rollback');
+    assert.equal(reinstalled, true, 'Failed to reinstall v1.1.6 after rollback');
   } finally {
     child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
