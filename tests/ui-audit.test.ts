@@ -122,7 +122,8 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     const loginGet = await appInstance.app.inject({ method: 'GET', url: '/login' });
     assert.equal(loginGet.statusCode, 200);
     assertCleanRenderedHtml('/login', loginGet.body);
-    assert.ok(loginGet.body.includes('bh-auth-brand-box'), '/login missing .bh-auth-brand-box');
+    assert.ok(loginGet.body.includes('bh-auth-card-logo'), '/login missing .bh-auth-card-logo');
+    assert.ok(!loginGet.body.includes('bh-auth-brand-box'), '/login should not contain floating .bh-auth-brand-box');
     assert.ok(!loginGet.body.includes('bhToggleTheme'), '/login must not contain dark mode toggle');
     updateJar(jar, loginGet.headers['set-cookie']);
     const loginCsrf = extractCsrfFromHtml(loginGet.body);

@@ -1,0 +1,18 @@
+{
+  "version": "1.1.8",
+  "releaseDate": "2026-12-27",
+  "releaseTitle": "Login Page and Sidebar UI Refinements",
+  "releaseType": "Patch",
+  "summary": "Refines the login and authentication card branding by placing the organization logo cleanly inside the card, and adjusts desktop sidebar menu heights, typography, and natural text wrapping.",
+  "newFeatures": [],
+  "improvements": [
+    "Moved the organization/BasketHunt logo inside the white authentication card above the sign-in and MFA headings with 24px spacing and no floating box.",
+    "Adjusted desktop sidebar parent headers to 32px (11px font) and submenu items to 30px (13px font) while preserving 3px group spacing and allowing longer labels to wrap naturally."
+  ],
+  "bugFixes": [],
+  "securityImprovements": [],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}
