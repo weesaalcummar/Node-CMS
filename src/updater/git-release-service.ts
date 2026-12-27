@@ -440,7 +440,10 @@ export class GitReleaseService {
     buildInfoPath: string | null;
   } {
     const pointer = this.opts.releaseManager.getPointer();
-    const candidateDirs = Array.from(new Set([this.opts.paths.releaseDir, this.opts.paths.appRoot].filter(Boolean)));
+    const resolvedReleaseDir = this.opts.paths.releaseDir ? path.resolve(this.opts.paths.releaseDir) : '';
+    const resolvedAppRoot = path.resolve(this.opts.paths.appRoot);
+    const isVersionedRelease = Boolean(resolvedReleaseDir && resolvedReleaseDir !== resolvedAppRoot);
+    const candidateDirs = isVersionedRelease ? [resolvedReleaseDir] : [resolvedAppRoot];
     let sawCorrupted = false;
     let corruptedPath: string | null = null;
 

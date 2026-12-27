@@ -388,6 +388,68 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and requires
   }
 });
 
+test('v1.1.7: getCurrentBuildInfo never falls back to root BUILD-INFO.json when running from a versioned releaseDir', async () => {
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_IMAGE_BACKFILL = 'true';
+  const root = createTempDir('bh-v117-relbi-');
+  copyTemplateDirs(root);
+  const releaseId = `${CMS_VERSION}-b20261227000001.cccccccc`;
+  const releaseDir = path.join(root, 'shared', 'releases', releaseId);
+  fs.mkdirSync(releaseDir, { recursive: true });
+  copyTemplateDirs(releaseDir);
+
+  const commitSha = 'c'.repeat(40);
+  // Valid matching BUILD-INFO.json exists in root appRoot
+  fs.writeFileSync(
+    path.join(root, 'BUILD-INFO.json'),
+    JSON.stringify({ product: 'baskethunt-cms', version: CMS_VERSION, commitSha, buildTimestampUtc: new Date().toISOString() }, null, 2)
+  );
+
+  const { app, ctx } = await createCmsApp({ appRoot: root, releaseDir, consoleLogging: false });
+  try {
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'RelBI CMS', siteUrl: 'https://relbi.local', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin', email: 'admin@relbi.local', password: 'StrongPassword123!', confirmPassword: 'StrongPassword123!' },
+    });
+    const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test' });
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+
+    const stateFile = path.join(ctx.paths.updateStateDir, 'git-update-state.json');
+    const actFile = path.join(ctx.paths.updateStateDir, 'activation.json');
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.mkdirSync(path.dirname(ctx.paths.pointerFile), { recursive: true });
+    fs.writeFileSync(
+      ctx.paths.pointerFile,
+      JSON.stringify({ activeVersion: releaseId, productionCommitSha: commitSha, sourceCommitSha: commitSha, updatedAt: new Date().toISOString(), updatedBy: 'test' })
+    );
+    fs.writeFileSync(stateFile, JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'activated', downloadProgress: 100 }));
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: commitSha }));
+
+    // 1. Active releaseDir BUILD-INFO.json missing while valid root BUILD-INFO.json exists -> must NOT substitute root metadata
+    const biMissing = ctx.gitReleaseService.getCurrentBuildInfo();
+    assert.equal(biMissing.buildInfoValid, false);
+    assert.equal(biMissing.buildInfoStatus, 'missing');
+    assert.equal(biMissing.provenance, 'fallback_config');
+    const rMissing = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rMissing.body, /<strong>Update verification pending<\/strong>/);
+    assert.doesNotMatch(rMissing.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 2. Active releaseDir BUILD-INFO.json corrupted while valid root BUILD-INFO.json exists -> must NOT substitute root metadata
+    fs.writeFileSync(path.join(releaseDir, 'BUILD-INFO.json'), '{bad-json');
+    const biCorrupt = ctx.gitReleaseService.getCurrentBuildInfo();
+    assert.equal(biCorrupt.buildInfoValid, false);
+    assert.equal(biCorrupt.buildInfoStatus, 'corrupted');
+    assert.equal(biCorrupt.provenance, 'fallback_config');
+    const rCorrupt = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rCorrupt.body, /<strong>Update verification pending<\/strong>/);
+    assert.doesNotMatch(rCorrupt.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+  } finally {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('v1.1.7: Maintenance page renders official BasketHunt branding with 503 and Retry-After', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   process.env.BH_DISABLE_IMAGE_BACKFILL = 'true';
