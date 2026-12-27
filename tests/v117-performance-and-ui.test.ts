@@ -224,22 +224,12 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and requires
     const commitSha = 'a'.repeat(40);
     const releaseId = `${CMS_VERSION}-b20261227000000.aaaaaaaa`;
 
-    // 1. Missing BUILD-INFO.json and missing current-release.json -> must NOT report verified completion
+    // 1. Missing BUILD-INFO.json even when current-release.json pointer is valid -> provenance=fallback_config & Update verification pending
     fs.writeFileSync(
       stateFile,
       JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'activated', downloadProgress: 100, availableVersion: CMS_VERSION, lastCheckStatus: 'up_to_date' }, null, 2)
     );
     fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: commitSha }));
-    const rMissingMeta = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
-    assert.equal(rMissingMeta.statusCode, 200);
-    assert.match(rMissingMeta.body, /Update verification pending/);
-    assert.doesNotMatch(rMissingMeta.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
-
-    // 2. Valid BUILD-INFO.json + matching current-release.json -> verified complete & progress panel hidden
-    fs.writeFileSync(
-      buildInfoFile,
-      JSON.stringify({ product: 'baskethunt-cms', version: CMS_VERSION, commitSha, buildTimestampUtc: new Date().toISOString() }, null, 2)
-    );
     fs.writeFileSync(
       pointerFile,
       JSON.stringify(
@@ -255,11 +245,92 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and requires
         2
       )
     );
+    const missingBi = ctx.gitReleaseService.getCurrentBuildInfo();
+    assert.equal(missingBi.buildInfoValid, false);
+    assert.equal(missingBi.buildInfoStatus, 'missing');
+    assert.equal(missingBi.provenance, 'fallback_config');
+    const rMissingMeta = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.equal(rMissingMeta.statusCode, 200);
+    assert.match(rMissingMeta.body, /Update verification pending/);
+    assert.doesNotMatch(rMissingMeta.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 1b. Corrupted BUILD-INFO.json -> buildInfoStatus='corrupted' & Update verification pending
+    fs.writeFileSync(buildInfoFile, '{corrupted-json');
+    const corruptBi = ctx.gitReleaseService.getCurrentBuildInfo();
+    assert.equal(corruptBi.buildInfoValid, false);
+    assert.equal(corruptBi.buildInfoStatus, 'corrupted');
+    assert.equal(corruptBi.provenance, 'fallback_config');
+    const rCorruptMeta = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rCorruptMeta.body, /Update verification pending/);
+    assert.doesNotMatch(rCorruptMeta.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // 2. Valid BUILD-INFO.json + matching current-release.json -> verified complete & progress panel hidden
+    fs.writeFileSync(
+      buildInfoFile,
+      JSON.stringify({ product: 'baskethunt-cms', version: CMS_VERSION, commitSha, buildTimestampUtc: new Date().toISOString() }, null, 2)
+    );
+    const validBi = ctx.gitReleaseService.getCurrentBuildInfo();
+    assert.equal(validBi.buildInfoValid, true);
+    assert.equal(validBi.buildInfoStatus, 'valid');
+    assert.equal(validBi.provenance, 'build_info');
     const res = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
     assert.equal(res.statusCode, 200);
     assert.doesNotMatch(res.body, /<strong>Update Progress<\/strong>/);
-    assert.doesNotMatch(res.body, /Update verification pending/);
+    assert.doesNotMatch(res.body, /<strong>Update verification pending<\/strong>/);
     assert.match(res.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}\\.`));
+
+    // 2b. Newer available release (1.1.8) discovered AFTER successful v1.1.7 activation -> v1.1.7 remains verified complete
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({
+        ...ctx.gitReleaseService.getState(),
+        downloadStage: 'activated',
+        downloadProgress: 100,
+        availableVersion: '1.1.8',
+        lastCheckStatus: 'update_available',
+        incoming: [{ sha: 'c'.repeat(40), version: '1.1.8', source: 'd'.repeat(40), date: '2026-12-28T00:00:00Z', summary: 'v1.1.8' }],
+      }, null, 2)
+    );
+    const rNewerAvail = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.doesNotMatch(rNewerAvail.body, /<strong>Update verification pending<\/strong>/);
+    assert.match(rNewerAvail.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}\\.`));
+
+    // 2c. Mismatched source commit -> Update verification pending (technical SHAs kept in logs, not standard banner)
+    fs.writeFileSync(
+      pointerFile,
+      JSON.stringify(
+        {
+          activeVersion: releaseId,
+          previousVersion: '1.1.6',
+          productionCommitSha: commitSha,
+          sourceCommitSha: 'e'.repeat(40),
+          updatedAt: new Date().toISOString(),
+          updatedBy: 'test',
+        },
+        null,
+        2
+      )
+    );
+    const rSrcMismatch = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.match(rSrcMismatch.body, /Update verification pending/);
+    assert.doesNotMatch(rSrcMismatch.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
+
+    // Restore matching pointer sourceCommitSha for remaining checks
+    fs.writeFileSync(
+      pointerFile,
+      JSON.stringify(
+        {
+          activeVersion: releaseId,
+          previousVersion: '1.1.6',
+          productionCommitSha: commitSha,
+          sourceCommitSha: commitSha,
+          updatedAt: new Date().toISOString(),
+          updatedBy: 'test',
+        },
+        null,
+        2
+      )
+    );
 
     // 3. Mismatched commit -> Update verification pending with diagnostics
     fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: releaseId, commit: 'b'.repeat(40) }));

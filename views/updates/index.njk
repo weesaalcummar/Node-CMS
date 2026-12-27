@@ -51,9 +51,7 @@
     {{ icon('warn') }}
     <div>
       <strong>Update verification pending</strong>
-      {% if verificationFailureReason %}
-      <span style="display:block; margin-top:2px; font-size:12.5px;">{{ verificationFailureReason }}</span>
-      {% endif %}
+      <span style="display:block; margin-top:2px; font-size:12.5px;">The update finished activating, but runtime verification could not be confirmed. Review Diagnostic Logs for details.</span>
     </div>
   </div>
   {% endif %}

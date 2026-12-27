@@ -203,15 +203,42 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       !ctx.updateEngine.isUpdateLocked() &&
       !ctx.maintenance.getState()?.active &&
       pendingMigrations.pendingCount === 0;
-    const hasValidBuildMeta = Boolean(gitBuild && gitBuild.version === CMS_VERSION && gitBuild.commitSha);
-    const hasValidActivePointer = Boolean(activePointer?.activeVersion);
+    const hasValidBuildMeta = Boolean(
+      gitBuild?.buildInfoValid &&
+        gitBuild.provenance === 'build_info' &&
+        gitBuild.version === CMS_VERSION &&
+        gitBuild.buildInfoSourceCommitSha
+    );
+    const hasValidActivePointer = Boolean(activePointer?.activeVersion && activePointer.productionCommitSha);
+    const activeRegEntry = activePointer?.activeVersion
+      ? releaseRegistry.find((r) => r.releaseId === activePointer.activeVersion) || null
+      : null;
+    const sourceCommitConsistent = Boolean(
+      hasValidBuildMeta &&
+        (!gitBuild.pointerSourceCommitSha ||
+          gitBuild.buildInfoSourceCommitSha === gitBuild.pointerSourceCommitSha) &&
+        (!activeRegEntry?.sourceCommitSha ||
+          gitBuild.buildInfoSourceCommitSha === activeRegEntry.sourceCommitSha)
+    );
+    const productionCommitConsistent = Boolean(
+      hasValidActivePointer &&
+        (!activeRegEntry?.productionCommitSha ||
+          activePointer!.productionCommitSha === activeRegEntry.productionCommitSha) &&
+        (actState?.status !== 'completed' ||
+          (activePointer!.activeVersion === actState.release &&
+            activePointer!.productionCommitSha === actState.commit))
+    );
+    const releaseVersionConsistent = Boolean(
+      hasValidActivePointer &&
+        (activePointer!.activeVersion === CMS_VERSION ||
+          activePointer!.activeVersion.startsWith(`${CMS_VERSION}-`))
+    );
     const matchesIntendedRelease =
       hasValidBuildMeta &&
       hasValidActivePointer &&
-      (!gitState.availableVersion || gitState.availableVersion === CMS_VERSION) &&
-      (actState?.status === 'completed'
-        ? activePointer!.activeVersion === actState.release && gitBuild!.commitSha === actState.commit
-        : activePointer!.activeVersion === CMS_VERSION || activePointer!.activeVersion.startsWith(`${CMS_VERSION}-`));
+      sourceCommitConsistent &&
+      productionCommitConsistent &&
+      releaseVersionConsistent;
     const isVerifiedComplete =
       !mappedFailed &&
       !isActiveNonTerminalStage &&
@@ -231,19 +258,24 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (verificationPending) {
       if (!hasValidBuildMeta) {
         verificationDiagnostics.push(
-          `Build metadata (BUILD-INFO.json) is missing or does not match running v${CMS_VERSION}.`
+          `Build metadata status=${gitBuild?.buildInfoStatus || 'missing'} provenance=${gitBuild?.provenance || 'fallback_config'} version=${gitBuild?.version || 'unknown'} (expected v${CMS_VERSION}).`
         );
       }
       if (!hasValidActivePointer) {
-        verificationDiagnostics.push('Active release pointer (current-release.json) is missing.');
-      } else if (actState?.status === 'completed' && activePointer!.activeVersion !== actState.release) {
+        verificationDiagnostics.push('Active release pointer is missing or lacks productionCommitSha.');
+      } else if (!releaseVersionConsistent) {
         verificationDiagnostics.push(
-          `Active release (${activePointer!.activeVersion}) does not match activated release (${actState.release}).`
+          `Active release (${activePointer!.activeVersion}) does not match running v${CMS_VERSION}.`
         );
       }
-      if (gitBuild && actState?.status === 'completed' && gitBuild.commitSha !== actState.commit) {
+      if (!productionCommitConsistent) {
         verificationDiagnostics.push(
-          `Running commit (${String(gitBuild.commitSha || '').slice(0, 8)}) does not match activated commit (${String(actState.commit || '').slice(0, 8)}).`
+          `Production commit mismatch (pointer=${String(activePointer?.productionCommitSha || 'none').slice(0, 8)}, activated=${String(actState?.commit || 'none').slice(0, 8)}).`
+        );
+      }
+      if (!sourceCommitConsistent) {
+        verificationDiagnostics.push(
+          `Source commit mismatch (buildInfo=${String(gitBuild?.buildInfoSourceCommitSha || 'none').slice(0, 8)}, pointer=${String(gitBuild?.pointerSourceCommitSha || 'none').slice(0, 8)}).`
         );
       }
       if (pendingMigrations.pendingCount > 0) {
@@ -252,6 +284,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (ctx.updateEngine.isUpdateLocked() || ctx.maintenance.getState()?.active) {
         verificationDiagnostics.push('Update lock or maintenance mode is still active.');
       }
+      ctx.gitReleaseService.appendDeployLog('warn', 'Update verification pending', {
+        diagnostics: verificationDiagnostics,
+      });
     }
     const verificationFailureReason = verificationDiagnostics.join(' ');
 
