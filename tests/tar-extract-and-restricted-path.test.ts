@@ -101,8 +101,10 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
   const commitSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
   const prefix = `weesaalcummar-Node-CMS-${commitSha.slice(0, 7)}`;
 
+  const manifest = JSON.stringify({ version: '1.2.0', minCompatibleVersion: '1.1.4', cumulativeUpgradeSupported: true, releaseTitle: 'Preview notes' });
   const validTarGz = await buildTarGzBuffer([
     { name: `${prefix}/`, type: 'directory' },
+    { name: `${prefix}/release-metadata.json`, content: manifest },
     { name: `${prefix}/package.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', engines: { node: '>=20.0.0' } }) },
     { name: `${prefix}/package-lock.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', lockfileVersion: 3 }) },
     { name: `${prefix}/app.cjs`, content: 'module.exports = { startupPreflight: () => ({ ok: true }) };\n' },
@@ -126,6 +128,11 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     if (url.includes('/branches/production')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ commit: { sha: commitSha } }));
+      return;
+    }
+    if (url.endsWith('/contents/release-metadata.json?ref=' + commitSha)) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(manifest);
       return;
     }
     if (url.includes('/commits')) {
@@ -183,6 +190,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     assert.equal(check.lastCheckStatus, 'update_available');
     assert.equal(check.availableCommitSha, commitSha);
     assert.equal(check.availableVersion, '1.2.0');
+    assert.equal(check.incoming?.[0]?.metadata?.releaseTitle, 'Preview notes');
 
     // 1. Failing tarball (symlink) cleans up temp .tar.gz and surfaces actionable downloadError
     serveBadTarball = true;
