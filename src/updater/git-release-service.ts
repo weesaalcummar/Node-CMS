@@ -459,7 +459,18 @@ export class GitReleaseService {
         if (!versionStr || !sourceShaStr) {
           sawCorrupted = true;
           corruptedPath = biPath;
-          continue;
+          return {
+            version: versionStr || this.opts.configStore.getCurrentVersion(),
+            commitSha: pointer?.productionCommitSha || null,
+            sourceCommitSha: sourceShaStr || pointer?.sourceCommitSha || null,
+            buildInfoSourceCommitSha: sourceShaStr || null,
+            pointerSourceCommitSha: pointer?.sourceCommitSha || null,
+            buildTimestamp: tsStr,
+            buildInfoValid: false,
+            buildInfoStatus: 'corrupted',
+            provenance: 'fallback_config',
+            buildInfoPath: biPath,
+          };
         }
         return {
           version: versionStr,
