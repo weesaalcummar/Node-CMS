@@ -82,11 +82,20 @@ export function isReleaseCompatibleWithInstalled(meta, installedVersion) {
             reason: `Requires at least v${meta.minCompatibleVersion} before installing v${target}.`,
         };
     }
+    if (meta.requiresSequentialFrom?.length && !meta.requiresSequentialFrom.includes(inst)) {
+        return { compatible: false, reason: 'Install the prerequisite release first.' };
+    }
+    if (meta.metadataSource === 'release-metadata.json' && !meta.cumulativeUpgradeSupported &&
+        !meta.requiresSequentialFrom?.length && meta.minCompatibleVersion !== inst) {
+        return { compatible: false, reason: 'Install the prerequisite release first.' };
+    }
     return { compatible: true };
 }
 export function getStructuredReleaseMetadata(version, opts) {
     const cleanVer = String(version || '').replace(/^v/i, '').trim();
-    const disk = opts?.appRoot && cleanVer ? loadReleaseMetadataFromDisk(opts.appRoot, cleanVer, opts.releasesRoot) : null;
+    const disk = opts?.published && opts.published.version === cleanVer
+        ? { ...opts.published, metadataSource: 'release-metadata.json' }
+        : opts?.appRoot && cleanVer ? loadReleaseMetadataFromDisk(opts.appRoot, cleanVer, opts.releasesRoot) : null;
     const safeNotes = (opts?.fallbackNotes || '').replace(/chore\(production\):[^\n]*/gi, '').trim();
     const sizeLabel = opts?.sizeLabel ||
         disk?.downloadSizeLabel ||

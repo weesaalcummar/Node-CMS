@@ -48,7 +48,7 @@ export function registerUpdaterRoutes(app, ctx) {
         const autoPolicy = ctx.gitReleaseService.getPolicy();
         const releaseRegistry = ctx.releaseManager.listRegistry();
         const installed = new Set([gitBuild.commitSha, ...releaseRegistry
-                .filter(item => item.status === 'active' || item.status === 'previous' || item.activatedAt)
+                .filter(item => item.status === 'active')
                 .map(item => item.productionCommitSha)]);
         const head = gitState.availableCommitSha;
         const candidates = head && gitState.lastCheckStatus === 'update_available' && !installed.has(head)
@@ -87,10 +87,11 @@ export function registerUpdaterRoutes(app, ctx) {
             const staged = releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged');
             const meta = getStructuredReleaseMetadata(item.version, {
                 appRoot: ctx.paths.appRoot,
-                releasesRoot: ctx.paths.releaseDir,
+                releasesRoot: ctx.paths.releasesRoot,
+                published: gitState.incoming?.find(entry => entry.sha === item.sha)?.metadata,
                 date: item.date,
                 fallbackNotes: staged?.releaseNotes || item.summary,
-                migrationRequired: pendingMigrations.pendingCount > 0,
+                migrationRequired: pendingMigrations.pendingCount > 0 ? true : undefined,
             });
             const compat = isReleaseCompatibleWithInstalled(meta, installedVersion);
             return {
@@ -195,7 +196,7 @@ export function registerUpdaterRoutes(app, ctx) {
             ...r,
             meta: getStructuredReleaseMetadata(r.version, {
                 appRoot: ctx.paths.appRoot,
-                releasesRoot: ctx.paths.releaseDir,
+                releasesRoot: ctx.paths.releasesRoot,
                 date: r.activatedAt || r.downloadedAt,
                 fallbackNotes: r.releaseNotes,
             }),
@@ -204,7 +205,7 @@ export function registerUpdaterRoutes(app, ctx) {
             ...h,
             meta: getStructuredReleaseMetadata(h.to_version, {
                 appRoot: ctx.paths.appRoot,
-                releasesRoot: ctx.paths.releaseDir,
+                releasesRoot: ctx.paths.releasesRoot,
                 date: h.completed_at,
                 fallbackNotes: h.summary,
             }),
@@ -215,7 +216,7 @@ export function registerUpdaterRoutes(app, ctx) {
             pendingMigrations.pendingCount === 0 &&
             gitBuild?.version === CMS_VERSION &&
             Boolean(activePointer?.activeVersion &&
-                (!actState?.release || activePointer.activeVersion === actState.release || activePointer.activeVersion.startsWith(CMS_VERSION)));
+                activePointer.activeVersion === actState.release && gitBuild.commitSha === actState.commit);
         const query = req.query;
         return reply.view('updates/index.njk', {
             title: `Update Center · ${PRODUCT_NAME}`,
@@ -273,7 +274,10 @@ export function registerUpdaterRoutes(app, ctx) {
                                 : query.status === 'git_activated'
                                     ? verifiedRunningAfterActivate
                                         ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
-                                        : 'Update activation is in progress. Restarting BasketHunt CMS…'
+                                        : actState?.status === 'failed' ? 'Update failed. Check diagnostic logs.'
+                                            : actState && ['queued', 'running', 'restarting'].includes(actState.status)
+                                                ? 'Update activation is in progress. Restarting BasketHunt CMS…'
+                                                : 'Update completion could not be verified.'
                                     : query.status === 'git_auth_saved'
                                         ? 'Update connection settings saved securely.'
                                         : query.status === 'auto_policy_saved'
@@ -539,7 +543,7 @@ export function registerUpdaterRoutes(app, ctx) {
             const installed = new Set([
                 gitBuild.commitSha,
                 ...releaseRegistry
-                    .filter((item) => item.status === 'active' || item.status === 'previous' || item.activatedAt)
+                    .filter((item) => item.status === 'active')
                     .map((item) => item.productionCommitSha),
             ]);
             const head = gitState.availableCommitSha;
@@ -561,7 +565,10 @@ export function registerUpdaterRoutes(app, ctx) {
                 return true;
             });
             const eligible = eligibleDesc.slice().reverse();
-            let targetSha = requestedSha || undefined;
+            if (!eligible.length && (requestedSha || requestedVersion)) {
+                throw new Error('Selected update is no longer eligible for this installation.');
+            }
+            let targetSha;
             if (eligible.length > 0) {
                 const chosen = requestedSha
                     ? eligible.find((e) => e.sha === requestedSha)
@@ -571,10 +578,14 @@ export function registerUpdaterRoutes(app, ctx) {
                 if (!chosen && (requestedSha || requestedVersion)) {
                     throw new Error('Selected update is no longer eligible for this installation.');
                 }
+                if (chosen && requestedVersion && semver.valid(requestedVersion) !== semver.valid(chosen.version)) {
+                    throw new Error('Selected version does not match the requested release.');
+                }
                 if (chosen) {
                     const chosenMeta = getStructuredReleaseMetadata(chosen.version, {
                         appRoot: ctx.paths.appRoot,
-                        releasesRoot: ctx.paths.releaseDir,
+                        releasesRoot: ctx.paths.releasesRoot,
+                        published: gitState.incoming?.find(entry => entry.sha === chosen.sha)?.metadata,
                         date: chosen.date,
                     });
                     const compat = isReleaseCompatibleWithInstalled(chosenMeta, installedVersion);
@@ -583,7 +594,7 @@ export function registerUpdaterRoutes(app, ctx) {
                     }
                     const canCumulative = eligible.length === 1 ||
                         eligible.every((b) => {
-                            const m = getStructuredReleaseMetadata(b.version, { appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
+                            const m = getStructuredReleaseMetadata(b.version, { published: gitState.incoming?.find(entry => entry.sha === b.sha)?.metadata, appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
                             return isReleaseCompatibleWithInstalled(m, installedVersion).compatible && m.cumulativeUpgradeSupported && !m.requiresSequentialFrom?.length;
                         });
                     if (!canCumulative && eligible[0] && chosen.sha !== eligible[0].sha) {
@@ -681,7 +692,7 @@ export function registerUpdaterRoutes(app, ctx) {
                     }
                     const regMeta = getStructuredReleaseMetadata(regEntry.version, {
                         appRoot: ctx.paths.appRoot,
-                        releasesRoot: ctx.paths.releaseDir,
+                        releasesRoot: ctx.paths.releasesRoot,
                     });
                     if (targetVer && semver.gt(targetVer, instVer)) {
                         const compat = isReleaseCompatibleWithInstalled(regMeta, instVer);
@@ -699,7 +710,7 @@ export function registerUpdaterRoutes(app, ctx) {
             if (String(req.headers.accept || '').includes('application/json')) {
                 return reply.code(202).send({ ok: true, plan });
             }
-            return reply.redirect('/super-admin/updates');
+            return reply.redirect('/super-admin/updates' + (!cancel && body.action !== 'schedule' ? '?status=git_activated' : ''));
         }
         catch (err) {
             const msg = err instanceof Error ? err.message : 'Release activation failed.';

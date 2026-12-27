@@ -1,28 +1,20 @@
 {
-  "version": "1.1.5",
+  "version": "1.1.6",
   "releaseDate": "2026-12-27",
-  "releaseTitle": "Enterprise Foundation Update",
-  "releaseType": "Feature Release",
-  "summary": "Automatic favicon conversion, compact administration sidebar, Super Admin route isolation, and hardened Identity, Communication, and Storage modules.",
-  "newFeatures": [
-    "Automatic favicon conversion from JPG, JPEG, PNG, WEBP, ICO, and SVG into multi-size PNG icons (16–512 px).",
-    "Communication Center transactional outbox, templates, consent suppression, quotas, and delivery webhooks.",
-    "Checkpointed cloud storage migration with pause, resume, rollback, orphan detection, and reconciliation."
-  ],
+  "releaseTitle": "CMS Update Compatibility Fix",
+  "releaseType": "Hotfix",
+  "summary": "Checks the selected release before installation and verifies the running build after restart. Includes the v1.1.5 enterprise improvements.",
+  "newFeatures": [],
   "improvements": [
-    "Compact administration sidebar spacing with 32 px parent rows, 30 px submenu rows, and 40 px mobile touch targets.",
-    "Product-oriented Update Center with structured release notes and live progress tracking."
+    "Show release notes from the published version before installation."
   ],
   "bugFixes": [
-    "Fixed Super Admin form actions and HTMX endpoints to use canonical /super-admin routes.",
-    "Fixed communication outbox schema column mapping and signed media delivery route access."
+    "Recheck staged compatibility for scheduled and immediate updates.",
+    "Allow reinstallation after rollback."
   ],
-  "securityImprovements": [
-    "Strict /super-admin route isolation blocking Tenant Admin direct access and Super Admin actions while in Tenant Admin panel.",
-    "Hardened OIDC identity linking by (issuer, sub) with least-privileged role fallback."
-  ],
-  "minCompatibleVersion": "1.0.0",
+  "securityImprovements": [],
+  "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
   "restartRequired": true,
-  "migrationRequired": false
+  "migrationRequired": true
 }

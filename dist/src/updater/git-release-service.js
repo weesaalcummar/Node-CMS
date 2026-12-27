@@ -11,7 +11,6 @@ import { loadTrustedPublicKeys, verifyManifestSignature } from './crypto.js';
 import { extractTarGzSecure } from './tar-extract.js';
 import { ConflictError, UpdateError, ValidationError } from '../core/errors.js';
 import { CMS_VERSION } from '../core/constants.js';
-import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from './release-catalog.js';
 function getGitHubApiBase() {
     return (process.env.BH_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
 }
@@ -453,6 +452,36 @@ export class GitReleaseService {
                     this.appendDeployLog('warn', 'Release history unavailable. Showing branch head only.');
                 }
             }
+            // Read release notes from the exact published commit, before downloading the archive.
+            if (useGitHubHttpsApi && patToken && incoming.length) {
+                const signal = AbortSignal.timeout(8000);
+                const pending = incoming.slice();
+                await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
+                    while (pending.length && !signal.aborted) {
+                        const item = pending.shift();
+                        const cached = currentState.incoming?.find(r => r.sha === item.sha)?.metadata;
+                        if (cached) {
+                            item.metadata = cached;
+                            continue;
+                        }
+                        try {
+                            const response = await fetch(`${getGitHubApiBase()}/repos/${repository}/contents/release-metadata.json?ref=${item.sha}`, {
+                                headers: { Authorization: `Bearer ${patToken}`, Accept: 'application/vnd.github.raw+json' }, signal,
+                            });
+                            if (!response.ok)
+                                continue;
+                            const raw = await response.text();
+                            if (raw.length > 65536)
+                                continue;
+                            const meta = JSON.parse(raw);
+                            if (meta?.version === item.version && semver.valid(meta.minCompatibleVersion)
+                                && typeof meta.cumulativeUpgradeSupported === 'boolean')
+                                item.metadata = meta;
+                        }
+                        catch { /* Notes are optional here. Staging enforces the on-disk manifest. */ }
+                    }
+                }));
+            }
             const changed = remoteSha !== currentState.availableCommitSha;
             const latest = incoming[0];
             this.appendDeployLog('info', 'Checked remote production branch', {
@@ -506,36 +535,34 @@ export class GitReleaseService {
         };
     }
     validateReleaseCompatibilityOrThrow(releaseIdOrDir, explicitVersion) {
-        const installedVer = semver.valid(CMS_VERSION) || '1.0.0';
-        const isDir = fs.existsSync(releaseIdOrDir) && fs.statSync(releaseIdOrDir).isDirectory();
-        const metaPath = isDir
-            ? path.join(releaseIdOrDir, 'release-metadata.json')
-            : path.join(this.opts.paths.releaseDir, releaseIdOrDir, 'release-metadata.json');
-        const regEntry = !isDir ? this.opts.releaseManager.getRegistryEntry(releaseIdOrDir) : null;
-        const targetVer = semver.valid(explicitVersion || regEntry?.version || '');
-        if (targetVer && semver.lt(targetVer, installedVer)) {
-            throw new UpdateError(`Cannot install older version v${targetVer} over running v${installedVer}. Use Rollback instead.`, 'compatibility');
+        const staging = path.isAbsolute(releaseIdOrDir);
+        const entry = staging ? null : this.opts.releaseManager.getRegistryEntry(releaseIdOrDir);
+        const target = semver.valid(explicitVersion || entry?.version || '');
+        if (!target || semver.lt(target, CMS_VERSION)) {
+            throw new UpdateError('Invalid or older target version. Use Rollback for an older release.', 'compatibility');
         }
-        if (targetVer && semver.eq(targetVer, installedVer)) {
-            return; // Same-version maintenance/repair build
+        // Preserve the existing same-version repair path for legacy packages.
+        if (semver.eq(target, CMS_VERSION))
+            return;
+        const dir = staging ? releaseIdOrDir : resolveConfinedPath(this.opts.paths.releasesRoot, releaseIdOrDir);
+        let meta;
+        try {
+            meta = JSON.parse(fs.readFileSync(path.join(dir, 'release-metadata.json'), 'utf8'));
         }
-        if (fs.existsSync(metaPath)) {
-            try {
-                const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-                const meta = getStructuredReleaseMetadata(targetVer || raw.version, {
-                    appRoot: isDir ? releaseIdOrDir : path.join(this.opts.paths.releaseDir, releaseIdOrDir),
-                    date: raw.releaseDate,
-                });
-                const compat = isReleaseCompatibleWithInstalled(meta, installedVer);
-                if (!compat.compatible) {
-                    throw new UpdateError(compat.reason || 'Release failed compatibility check.', 'compatibility');
-                }
-                return;
-            }
-            catch (err) {
-                if (err instanceof UpdateError)
-                    throw err;
-            }
+        catch {
+            throw new UpdateError('Missing or unreadable release compatibility metadata.', 'compatibility');
+        }
+        const minimum = semver.valid(meta?.minCompatibleVersion);
+        if (!minimum || semver.valid(meta?.version) !== target || typeof meta.cumulativeUpgradeSupported !== 'boolean'
+            || semver.lt(CMS_VERSION, minimum)) {
+            throw new UpdateError('Release metadata does not confirm compatibility with this installation.', 'compatibility');
+        }
+        const sources = meta.requiresSequentialFrom;
+        if (sources !== undefined && (!Array.isArray(sources) || sources.some(v => !semver.valid(v)))) {
+            throw new UpdateError('Invalid sequential release metadata.', 'compatibility');
+        }
+        if (sources?.length ? !sources.includes(CMS_VERSION) : !meta.cumulativeUpgradeSupported && !semver.eq(CMS_VERSION, minimum)) {
+            throw new UpdateError('Sequential upgrade required. Install the prerequisite release first.', 'compatibility');
         }
     }
     async downloadAndStageUpdate(options) {
@@ -626,6 +653,7 @@ export class GitReleaseService {
             const staged = this.opts.releaseManager.listRegistry().find(r => r.productionCommitSha === commitSha && r.status === 'staged' && r.validationStatus === 'valid' &&
                 this.opts.releaseManager.releaseExists(r.releaseId));
             if (staged) {
+                this.validateReleaseCompatibilityOrThrow(staged.releaseId, staged.version);
                 this.saveState({ pendingReleaseId: staged.releaseId, downloadProgress: 100, downloadStage: 'staged' });
                 return staged;
             }
@@ -636,7 +664,11 @@ export class GitReleaseService {
                 throw new UpdateError('Remote production build is missing package.json or package-lock.json.', 'git-stage');
             }
             const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            const appVersion = semver.valid(pkg.version || '1.0.0') || '1.0.0';
+            const appVersion = semver.valid(pkg.version);
+            const expected = this.getState().incoming?.find(r => r.sha === commitSha)?.version;
+            if (!appVersion || (expected && semver.valid(expected) !== appVersion)) {
+                throw new UpdateError('Downloaded package does not match the selected version.', 'compatibility');
+            }
             if (pkg.engines?.node && !semver.satisfies(process.version, pkg.engines.node)) {
                 throw new UpdateError(`Node.js ${process.version} does not satisfy required engine range "${pkg.engines.node}".`, 'node-compatibility');
             }
