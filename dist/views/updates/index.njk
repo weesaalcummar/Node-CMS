@@ -178,7 +178,39 @@
       </div>
 
       <h3 class="bh-panel-title">Available updates ({{ incomingBuilds.length }})</h3>
-      {% if gitState.downloadError %}<p class="bh-alert bh-alert-error" role="alert">{{ gitState.downloadError }}</p>{% endif %}
+      {% if gitState.downloadStage or gitState.downloadProgress > 0 %}
+      <div class="bh-summary-bar" style="margin-bottom:10px;">
+        <span class="bh-summary-item">Stage: <strong>{{ (gitState.downloadStage or 'idle') | replace('_', ' ') }}</strong> ({{ gitState.downloadProgress }}%)</span>
+        {% if gitState.lastSuccessfulStage %}
+        <span class="bh-meta-sep" aria-hidden="true">·</span>
+        <span class="bh-summary-item">Last completed: <strong>{{ gitState.lastSuccessfulStage | replace('_', ' ') }}</strong></span>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if gitState.downloadError %}
+      <div class="bh-alert bh-alert-error" role="alert" style="display:block; margin-bottom:12px;">
+        <div style="font-weight:700; margin-bottom:4px;">Update preparation failed</div>
+        <div style="margin-bottom:6px;">{{ gitState.downloadError }}</div>
+        <div class="mono" style="font-size:12px; margin-bottom:8px;">
+          Error code: <strong>{{ gitState.downloadErrorCode or 'UPDATE_STAGING_FAILED' }}</strong>
+          {% if gitState.failedStage %} · Failed stage: {{ gitState.failedStage | replace('_', ' ') }}{% endif %}
+        </div>
+        {% if session.role == 'super_admin' %}
+        <div class="bh-actions-row" style="flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <form method="post" action="/updates/git/download" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Retry</button></form>
+          <form method="post" action="/updates/git/check" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Check for a newer release</button></form>
+          <form method="post" action="/updates/git/clear-failed" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Clear failed staging files</button></form>
+          <a href="/updates/git/diagnostics" class="bh-btn bh-btn-soft bh-btn-sm">Download sanitized diagnostic logs</a>
+        </div>
+        {% endif %}
+        {% if gitState.downloadErrorDetail %}
+        <details>
+          <summary style="cursor:pointer; font-weight:600; font-size:12.5px;">View technical details</summary>
+          <pre class="mono" style="margin-top:8px; padding:10px; max-height:220px; overflow:auto; background:rgba(15,23,42,0.08); border-radius:6px; font-size:11.5px; white-space:pre-wrap;">{{ gitState.downloadErrorDetail }}</pre>
+        </details>
+        {% endif %}
+      </div>
+      {% endif %}
       {% if incomingBuilds.length %}
       <p class="bh-hint">The latest build includes the earlier changes listed below. Only one installation is needed.</p>
       <div class="bh-table-wrap"><table class="bh-table">

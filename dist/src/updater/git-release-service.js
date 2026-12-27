@@ -255,6 +255,18 @@ export class GitReleaseService {
         const lines = fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean);
         return lines.slice(-limit);
     }
+    clearFailedStaging() {
+        this.saveState({
+            downloadStage: null,
+            downloadProgress: 0,
+            downloadError: null,
+            downloadErrorCode: null,
+            downloadErrorDetail: null,
+            failedStage: null,
+            lastSuccessfulStage: null,
+            lastError: null,
+        });
+    }
     resolveRemoteConfig() {
         const authSaved = readJsonIfExists(this.getAuthConfigPath());
         const repository = authSaved?.repository || 'weesaalcummar/Node-CMS';
@@ -338,6 +350,11 @@ export class GitReleaseService {
             lastCheckStatus: saved?.lastCheckStatus || 'never',
             lastError: saved?.lastError || null,
             downloadError: saved?.downloadError || null,
+            downloadErrorCode: saved?.downloadErrorCode || null,
+            downloadErrorDetail: saved?.downloadErrorDetail || null,
+            lastSuccessfulStage: saved?.lastSuccessfulStage || null,
+            failedStage: saved?.failedStage || null,
+            lastFailedCommitSha: saved?.lastFailedCommitSha || null,
             incoming: saved?.incoming || [],
             currentCommitSha: current.commitSha || saved?.currentCommitSha || null,
             availableCommitSha: saved?.availableCommitSha || null,
@@ -665,6 +682,12 @@ export class GitReleaseService {
                 lastCheckAt: new Date().toISOString(),
                 lastCheckStatus: 'update_available',
                 lastError: null,
+                downloadError: null,
+                downloadErrorCode: null,
+                downloadErrorDetail: null,
+                failedStage: null,
+                lastSuccessfulStage: 'ready_for_activation',
+                lastFailedCommitSha: null,
                 availableCommitSha: commitSha,
                 availableVersion: appVersion,
                 availableSourceCommitSha: sourceCommitSha,
@@ -693,18 +716,52 @@ export class GitReleaseService {
                 removeDirectorySafe(createdTargetReleaseDir, this.opts.paths.releasesRoot);
             }
             const msg = err instanceof Error ? err.message : String(err);
-            const phase = this.getState().downloadStage || 'download';
-            const code = /HTTP \d{3}|ENOENT|EACCES|EPERM|ENOSPC|ETIMEDOUT|ENOTFOUND|ECONNRESET|ECONNREFUSED|ERESOLVE|EINTEGRITY|EAI_AGAIN|ERR_[A-Z0-9_]+/.exec(msg)?.[0];
-            const failure = err instanceof UpdateError && err.stage === 'archive-extraction'
-                ? `${phase.replaceAll('_', ' ')} failed: ${msg}`
-                : phase.replaceAll('_', ' ') + (code ? ' (' + code + ')' : '') + ' failed. Review deployment logs before retrying.';
+            const prevState = this.getState();
+            const phase = prevState.downloadStage || 'download';
+            const retainedProgress = typeof prevState.downloadProgress === 'number' && prevState.downloadProgress > 0 ? prevState.downloadProgress : 10;
+            const stageOrder = [
+                'fetching_remote_commit',
+                'downloading_archive',
+                'extracting_archive',
+                'validating_metadata',
+                'installing_prod_dependencies',
+                'running_startup_preflight',
+            ];
+            const idx = stageOrder.indexOf(phase);
+            const lastSuccessfulStage = idx > 0 ? stageOrder[idx - 1] : null;
+            let errorCode = 'UPDATE_STAGING_FAILED';
+            let summary = phase.replaceAll('_', ' ') + ' failed. Your current installation remains active.';
+            if (/EUSAGE|lock file|package-lock\.json.*in sync/i.test(msg)) {
+                errorCode = 'UPDATE_DEPENDENCY_LOCK_MISMATCH';
+                summary = 'The release contains an inconsistent dependency lockfile. Your current installation remains active.';
+            }
+            else if (err instanceof UpdateError && err.stage === 'archive-extraction') {
+                errorCode = 'UPDATE_ARCHIVE_EXTRACTION_FAILED';
+                summary = `Archive extraction failed: ${msg}`;
+            }
+            else if (/HTTP 401|HTTP 403|Authentication|Bad credentials/i.test(msg)) {
+                errorCode = 'UPDATE_GITHUB_AUTH_FAILED';
+                summary = 'GitHub authentication failed. Verify your repository authorization in Update Center.';
+            }
+            else if (phase === 'installing_prod_dependencies') {
+                errorCode = 'UPDATE_DEPENDENCY_INSTALL_FAILED';
+                summary = 'Production dependency installation failed. Your current installation remains active.';
+            }
+            const sanitizedDetail = msg
+                .replace(/(ghp|github_pat|gho|Bearer)\s*[A-Za-z0-9_=-]{8,}/gi, '[REDACTED_TOKEN]')
+                .replace(/https:\/\/[^@\s]+@/gi, 'https://[REDACTED]@')
+                .slice(0, 4000);
             this.saveState({
-                downloadProgress: 0,
+                downloadProgress: retainedProgress,
                 downloadStage: 'failed',
-                downloadError: failure,
-                lastError: failure,
+                failedStage: phase,
+                lastSuccessfulStage,
+                downloadError: summary,
+                downloadErrorCode: errorCode,
+                downloadErrorDetail: sanitizedDetail,
+                lastError: summary,
             });
-            this.appendDeployLog('error', 'Failed to download/stage release', { error: msg });
+            this.appendDeployLog('error', `Failed to download/stage release (${errorCode})`, { error: sanitizedDetail });
             throw err;
         }
         finally {

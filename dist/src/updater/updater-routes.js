@@ -376,6 +376,42 @@ export function registerUpdaterRoutes(app, ctx) {
             return reply.redirect('/updates?error=' + encodeURIComponent(msg));
         }
     });
+    app.post('/updates/git/clear-failed', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!(await requirePermission(req, reply, ctx, 'platform:update:execute')))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        ctx.gitReleaseService.clearFailedStaging();
+        return reply.redirect('/updates?status=git_cleared');
+    });
+    app.get('/updates/git/diagnostics', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (!(await requirePermission(req, reply, ctx, 'platform:update:execute')))
+            return;
+        const logs = ctx.gitReleaseService.readDeployLogs(150);
+        const state = ctx.gitReleaseService.getState();
+        const report = [
+            `BasketHunt Enterprise CMS Update Diagnostics`,
+            `Generated: ${new Date().toISOString()}`,
+            `Stage: ${state.downloadStage || 'idle'} (${state.downloadProgress}%)`,
+            `Last Successful Stage: ${state.lastSuccessfulStage || 'none'}`,
+            `Failed Stage: ${state.failedStage || 'none'}`,
+            `Error Code: ${state.downloadErrorCode || 'none'}`,
+            `Summary: ${state.downloadError || 'none'}`,
+            ``,
+            `--- Technical Detail ---`,
+            state.downloadErrorDetail || 'none',
+            ``,
+            `--- Recent Deployment Logs ---`,
+            ...logs,
+        ].join('\n');
+        reply.header('Content-Type', 'text/plain; charset=utf-8');
+        reply.header('Content-Disposition', 'attachment; filename="baskethunt-update-diagnostics.log"');
+        return reply.send(report);
+    });
     app.post('/updates/git/activate', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
