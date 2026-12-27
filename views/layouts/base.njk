@@ -19,11 +19,34 @@
   <script>
     (function () {
       var d = document.documentElement;
-      d.classList.add('bh-skel-active');
       window.__bhSkelStartedAt = Date.now();
-      window.setTimeout(function () {
+      window.__bhPreloaderStart = function () {
+        d.classList.add('bh-skel-active');
+        if (window.__bhSpinnerTimer) window.clearTimeout(window.__bhSpinnerTimer);
+        window.__bhSpinnerTimer = window.setTimeout(function () {
+          if (d.classList.contains('bh-skel-active')) {
+            d.classList.add('bh-spinner-active');
+          }
+        }, 150);
+        if (window.__bhSkelSafetyTimer) window.clearTimeout(window.__bhSkelSafetyTimer);
+        window.__bhSkelSafetyTimer = window.setTimeout(function () {
+          d.classList.remove('bh-skel-active');
+          d.classList.remove('bh-spinner-active');
+        }, 15000);
+      };
+      window.__bhPreloaderStop = function () {
+        if (window.__bhSpinnerTimer) {
+          window.clearTimeout(window.__bhSpinnerTimer);
+          window.__bhSpinnerTimer = null;
+        }
+        if (window.__bhSkelSafetyTimer) {
+          window.clearTimeout(window.__bhSkelSafetyTimer);
+          window.__bhSkelSafetyTimer = null;
+        }
         d.classList.remove('bh-skel-active');
-      }, 1800);
+        d.classList.remove('bh-spinner-active');
+      };
+      window.__bhPreloaderStart();
     })();
   </script>
   {% endif %}

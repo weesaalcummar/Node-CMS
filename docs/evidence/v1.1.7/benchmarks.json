@@ -1,0 +1,118 @@
+{
+  "originalPhotoBytes": 106174,
+  "memoryRssMb": 215,
+  "pages": {
+    "super-admin": {
+      "cold": {
+        "loadMs": 582,
+        "ttfbMs": 13,
+        "requests": 9,
+        "totalBytes": 309329,
+        "imageBytes": 29531
+      },
+      "warm": {
+        "loadMs": 556,
+        "ttfbMs": 26,
+        "requests": 9,
+        "totalBytes": 308929,
+        "imageBytes": 29131
+      }
+    },
+    "media": {
+      "cold": {
+        "loadMs": 594,
+        "ttfbMs": 16,
+        "requests": 11,
+        "totalBytes": 314567,
+        "imageBytes": 34123
+      },
+      "warm": {
+        "loadMs": 561,
+        "ttfbMs": 32,
+        "requests": 11,
+        "totalBytes": 309575,
+        "imageBytes": 29131
+      }
+    },
+    "updates": {
+      "cold": {
+        "loadMs": 596,
+        "ttfbMs": 24,
+        "requests": 9,
+        "totalBytes": 321367,
+        "imageBytes": 29531
+      },
+      "warm": {
+        "loadMs": 571,
+        "ttfbMs": 42,
+        "requests": 9,
+        "totalBytes": 320967,
+        "imageBytes": 29131
+      }
+    },
+    "design": {
+      "cold": {
+        "loadMs": 609,
+        "ttfbMs": 21,
+        "requests": 9,
+        "totalBytes": 314109,
+        "imageBytes": 29531
+      },
+      "warm": {
+        "loadMs": 559,
+        "ttfbMs": 27,
+        "requests": 9,
+        "totalBytes": 313709,
+        "imageBytes": 29131
+      }
+    },
+    "modules": {
+      "cold": {
+        "loadMs": 719,
+        "ttfbMs": 11,
+        "requests": 9,
+        "totalBytes": 304840,
+        "imageBytes": 29531
+      },
+      "warm": {
+        "loadMs": 552,
+        "ttfbMs": 22,
+        "requests": 9,
+        "totalBytes": 304440,
+        "imageBytes": 29131
+      }
+    },
+    "login": {
+      "cold": {
+        "loadMs": 584,
+        "ttfbMs": 6,
+        "requests": 7,
+        "totalBytes": 241359,
+        "imageBytes": 27461
+      },
+      "warm": {
+        "loadMs": 537,
+        "ttfbMs": 14,
+        "requests": 7,
+        "totalBytes": 241359,
+        "imageBytes": 27461
+      }
+    },
+    "public": {
+      "cold": {
+        "loadMs": 649,
+        "ttfbMs": 5,
+        "requests": 3,
+        "totalBytes": 29023,
+        "imageBytes": 27461
+      },
+      "warm": {
+        "loadMs": 523,
+        "ttfbMs": 3,
+        "requests": 3,
+        "totalBytes": 29023,
+        "imageBytes": 27461
+      }
+    }
+  }
+}

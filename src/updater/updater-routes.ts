@@ -152,17 +152,24 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       { key: 'completed', label: '10. Update completed' },
     ];
     const stageAliases: Record<string, string> = {
+      fetching_remote_commit: 'checking',
       checking: 'checking',
+      downloading_archive: 'downloading',
+      extracting_archive: 'downloading',
       downloading: 'downloading',
       extracting: 'downloading',
+      validating_metadata: 'verifying',
       validating: 'verifying',
       verifying: 'verifying',
+      installing_prod_dependencies: 'compatibility',
+      running_startup_preflight: 'compatibility',
       installing_deps: 'compatibility',
       compatibility: 'compatibility',
       preparing_migrations: 'compatibility',
       creating_backup: 'backup',
       backup: 'backup',
       ready_for_activation: 'ready_for_activation',
+      staged: 'ready_for_activation',
       activating: 'installing',
       installing: 'installing',
       database: 'database',
@@ -171,6 +178,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       health: 'health',
       activated: 'completed',
       completed: 'completed',
+      failed: 'failed',
+      rolled_back: 'rolled_back',
     };
     const actState = queue.read();
     const rawCurrentStage =
@@ -180,16 +189,30 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           ? gitState.downloadStage
           : '';
     const mappedCurrent = stageAliases[rawCurrentStage] || '';
-    const mappedFailed = stageAliases[gitState.failedStage || ''] || '';
+    const isActiveNonTerminalStage = Boolean(
+      mappedCurrent &&
+        mappedCurrent !== 'completed' &&
+        mappedCurrent !== 'failed' &&
+        mappedCurrent !== 'rolled_back'
+    );
+    const mappedFailed =
+      stageAliases[gitState.failedStage || ''] ||
+      (mappedCurrent === 'failed' || actState?.status === 'failed' ? 'downloading' : '');
     const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
     const isHealthyRunning =
       !ctx.updateEngine.isUpdateLocked() &&
       !ctx.maintenance.getState()?.active &&
       pendingMigrations.pendingCount === 0;
     const matchesIntendedRelease =
-      !gitState.availableVersion || gitState.availableVersion === CMS_VERSION || gitBuild?.version === CMS_VERSION;
+      (!gitState.availableVersion || gitState.availableVersion === CMS_VERSION || gitBuild?.version === CMS_VERSION) &&
+      (!activePointer?.activeVersion ||
+        !actState?.release ||
+        activePointer.activeVersion === actState.release ||
+        gitBuild?.version === CMS_VERSION);
     const isVerifiedComplete =
       !mappedFailed &&
+      !isActiveNonTerminalStage &&
+      mappedCurrent !== 'rolled_back' &&
       (mappedCurrent === 'completed' || actState?.status === 'completed') &&
       isHealthyRunning &&
       matchesIntendedRelease;
@@ -199,12 +222,14 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       : STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
     const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
 
-    // Auto-hide the progress panel once installation is verified complete; keep visible for active, staged, or failed states
+    // Auto-hide the progress panel once installation is verified complete or rolled back;
+    // keep visible for active, staged, or failed states (and never let an older completed activation hide a newly running update)
     const showProgressTracker = Boolean(
       !isVerifiedComplete &&
-        ((gitState.downloadStage && gitState.downloadStage !== 'idle') ||
-          actState?.status === 'running' ||
-          Boolean(gitState.failedStage))
+        mappedCurrent !== 'rolled_back' &&
+        (isActiveNonTerminalStage ||
+          Boolean(mappedFailed) ||
+          actState?.status === 'running')
     );
 
     const progressStages = STAGE_DEFS.map((s, idx) => {

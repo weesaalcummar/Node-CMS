@@ -65,6 +65,7 @@ export interface MediaDerivativesMetadata {
   variants: Partial<Record<ImageVariantKey, StoredVariantInfo>>;
   updatedAt: string;
   error?: string;
+  failedChecksum?: string;
 }
 
 const NON_RASTER_OPTIMIZABLE_MIMES = new Set([
@@ -161,6 +162,7 @@ export function parseDerivativesJson(raw: string | null | undefined): MediaDeriv
         : {}) as Partial<Record<ImageVariantKey, StoredVariantInfo>>,
       updatedAt: String(parsed.updatedAt || ''),
       error: parsed.error,
+      failedChecksum: parsed.failedChecksum,
     };
   } catch {
     return null;
@@ -250,9 +252,17 @@ export async function optimizeMediaItem(
   tenantId: string,
   options: { onlyVariant?: ImageVariantKey; force?: boolean } = {}
 ): Promise<MediaDerivativesMetadata | null> {
-  const dedupeKey = `${tenantId}:${fileId}:${options.onlyVariant || 'all'}`;
+  const dedupeKey = `${tenantId}:${fileId}`;
   const existingJob = inFlightByFile.get(dedupeKey);
-  if (existingJob) return existingJob;
+  if (existingJob) {
+    const awaited = await existingJob;
+    if (!options.onlyVariant || awaited?.variants?.[options.onlyVariant]) {
+      return awaited;
+    }
+    // Waiters needing a missing variant or full set will re-enter cleanly once active job finishes
+    const afterWait = inFlightByFile.get(dedupeKey);
+    if (afterWait) return afterWait;
+  }
 
   const job = (async (): Promise<MediaDerivativesMetadata | null> => {
     await acquireWorkerSlot();
@@ -299,7 +309,7 @@ export async function optimizeMediaItem(
       if (options.force) {
         removeMediaVariantsFromDisk(ctx, tenantId, fileId);
       }
-      fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+      await fs.promises.mkdir(dir, { recursive: true, mode: 0o750 });
 
       const db = ctx.dbManager.get();
       const maRes = await db.query<{ derivatives_json: string | null }>(
@@ -316,8 +326,13 @@ export async function optimizeMediaItem(
       for (const key of keysToBuild) {
         const spec = VARIANT_SPECS[key];
         const existingInfo = variants[key];
-        if (!options.force && existingInfo && fs.existsSync(path.join(dir, existingInfo.filename))) {
-          continue;
+        if (!options.force && existingInfo) {
+          try {
+            await fs.promises.access(path.join(dir, existingInfo.filename));
+            continue;
+          } catch {
+            // variant missing on disk, regenerate it
+          }
         }
         const rendered = await generateSingleVariantBuffer(original.buffer, spec, policy, item.mime_type);
         const filename = `${key}${rendered.ext}`;
@@ -325,7 +340,7 @@ export async function optimizeMediaItem(
         if (!outPath.startsWith(dir + path.sep)) {
           throw new Error('Unsafe variant output path rejected.');
         }
-        fs.writeFileSync(outPath, rendered.buffer, { mode: 0o640 });
+        await fs.promises.writeFile(outPath, rendered.buffer, { mode: 0o640 });
         const etag = crypto.createHash('sha256').update(rendered.buffer).digest('hex').slice(0, 16);
         variants[key] = {
           key,
@@ -378,6 +393,7 @@ export async function optimizeMediaItem(
             variants: {},
             updatedAt: new Date().toISOString(),
             error: msg,
+            failedChecksum: item.checksum_sha256,
           };
           await persistDerivativesMeta(ctx, fileId, tenantId, item.app_id, item.original_name, failMeta);
           return failMeta;
@@ -395,7 +411,9 @@ export async function optimizeMediaItem(
   try {
     return await job;
   } finally {
-    inFlightByFile.delete(dedupeKey);
+    if (inFlightByFile.get(dedupeKey) === job) {
+      inFlightByFile.delete(dedupeKey);
+    }
   }
 }
 
@@ -464,28 +482,34 @@ export async function readOrGenerateVariant(
   const candidates = [`${variantKey}.webp`, `${variantKey}.jpg`, `${variantKey}.png`];
   for (const fname of candidates) {
     const full = path.resolve(dir, fname);
-    if (full.startsWith(dir + path.sep) && fs.existsSync(full)) {
-      const buf = fs.readFileSync(full);
+    if (!full.startsWith(dir + path.sep)) continue;
+    try {
+      const buf = await fs.promises.readFile(full);
       const mime = fname.endsWith('.webp') ? 'image/webp' : fname.endsWith('.png') ? 'image/png' : 'image/jpeg';
       const etag = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
       return { buffer: buf, mimeType: mime, etag };
+    } catch {
+      // not on disk yet
     }
   }
 
-  // Generate requested variant on-demand (deduplicated) and schedule remaining variants in background
+  // Generate requested variant on-demand (deduplicated per file) and schedule remaining variants in background
   const meta = await optimizeMediaItem(ctx, fileId, tenantId, { onlyVariant: variantKey });
   scheduleMediaOptimization(ctx, fileId, tenantId);
   const info = meta?.variants?.[variantKey];
   if (!info) return null;
   const full = path.resolve(dir, info.filename);
-  if (full.startsWith(dir + path.sep) && fs.existsSync(full)) {
+  if (!full.startsWith(dir + path.sep)) return null;
+  try {
+    const buf = await fs.promises.readFile(full);
     return {
-      buffer: fs.readFileSync(full),
+      buffer: buf,
       mimeType: info.mime,
       etag: info.etag,
     };
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function requestRegenerationCancel(): void {
@@ -494,66 +518,102 @@ export function requestRegenerationCancel(): void {
 
 export async function regenerateMissingVariants(
   ctx: AppContext,
-  options: { tenantId?: string; batchSize?: number; force?: boolean } = {}
-): Promise<{ processed: number; optimized: number; failed: number; skipped: number; interrupted: boolean }> {
+  options: { tenantId?: string; batchSize?: number; force?: boolean; afterId?: number } = {}
+): Promise<{ processed: number; optimized: number; failed: number; skipped: number; interrupted: boolean; nextCursorId: number }> {
   regenCancelRequested = false;
   const db = ctx.dbManager.get();
   const batchSize = Math.max(1, Math.min(50, options.batchSize ?? 10));
 
-  const params: unknown[] = [];
-  let sql = `
-    SELECT sf.file_id, sf.tenant_id, sf.mime_type, ma.derivatives_json
-      FROM ${db.table('storage_files')} sf
-      LEFT JOIN ${db.table('media_assets')} ma ON ma.file_id = sf.file_id AND ma.tenant_id = sf.tenant_id
-     WHERE sf.category = 'image'`;
-  if (options.tenantId) {
-    sql += ` AND sf.tenant_id = ?`;
-    params.push(options.tenantId);
-  }
-  sql += ` ORDER BY sf.id DESC`;
-
-  const res = await db.query<{
-    file_id: string;
-    tenant_id: string;
-    mime_type: string;
-    derivatives_json: string | null;
-  }>(sql, params);
-
+  let cursorId = Math.max(0, Math.trunc(Number(options.afterId || 0)));
   let processed = 0;
   let optimized = 0;
   let failed = 0;
   let skipped = 0;
   let interrupted = false;
 
-  for (const row of res.rows) {
+  while (true) {
     if (regenCancelRequested) {
       interrupted = true;
       break;
     }
-    if (!isOptimizableRasterMime(row.mime_type)) {
-      skipped++;
-      continue;
+
+    const params: unknown[] = [cursorId];
+    let sql = `
+      SELECT sf.id, sf.file_id, sf.tenant_id, sf.mime_type, sf.source_context, sf.checksum_sha256, ma.derivatives_json
+        FROM ${db.table('storage_files')} sf
+        LEFT JOIN ${db.table('media_assets')} ma ON ma.file_id = sf.file_id AND ma.tenant_id = sf.tenant_id
+       WHERE sf.category = 'image' AND sf.id > ?`;
+    if (options.tenantId) {
+      sql += ` AND sf.tenant_id = ?`;
+      params.push(options.tenantId);
     }
-    const existing = parseDerivativesJson(row.derivatives_json);
-    if (!options.force && existing?.status === 'optimized') {
-      // Verify at least one variant file still exists on disk
-      const dir = variantDirForFile(ctx, row.tenant_id, row.file_id);
-      const firstVar = Object.values(existing.variants)[0];
-      if (firstVar && fs.existsSync(path.join(dir, firstVar.filename))) {
+    sql += ` ORDER BY sf.id ASC LIMIT ${batchSize}`;
+
+    const res = await db.query<{
+      id: number;
+      file_id: string;
+      tenant_id: string;
+      mime_type: string;
+      source_context: string;
+      checksum_sha256: string;
+      derivatives_json: string | null;
+    }>(sql, params);
+
+    if (res.rows.length === 0) break;
+
+    for (const row of res.rows) {
+      if (regenCancelRequested) {
+        interrupted = true;
+        break;
+      }
+      cursorId = Number(row.id);
+
+      if (!isOptimizableRasterMime(row.mime_type)) {
         skipped++;
         continue;
       }
+
+      const existing = parseDerivativesJson(row.derivatives_json);
+
+      // Protect against repeated processing of permanently invalid images
+      if (!options.force && existing?.status === 'failed' && existing.failedChecksum === row.checksum_sha256) {
+        skipped++;
+        continue;
+      }
+
+      // Check that ALL expected variants for this source_context exist in metadata & on disk
+      if (!options.force && existing?.status === 'optimized') {
+        const dir = variantDirForFile(ctx, row.tenant_id, row.file_id);
+        const expectedKeys = getVariantKeysForContext(row.source_context || 'library');
+        let allPresent = true;
+        for (const k of expectedKeys) {
+          const info = existing.variants[k];
+          if (!info) {
+            allPresent = false;
+            break;
+          }
+          try {
+            await fs.promises.access(path.join(dir, info.filename));
+          } catch {
+            allPresent = false;
+            break;
+          }
+        }
+        if (allPresent) {
+          skipped++;
+          continue;
+        }
+      }
+
+      const result = await optimizeMediaItem(ctx, row.file_id, row.tenant_id, { force: options.force });
+      processed++;
+      if (result?.status === 'optimized') optimized++;
+      else failed++;
     }
 
-    const result = await optimizeMediaItem(ctx, row.file_id, row.tenant_id, { force: options.force });
-    processed++;
-    if (result?.status === 'optimized') optimized++;
-    else failed++;
-
-    if (processed % batchSize === 0) {
-      await new Promise((r) => setTimeout(r, 15));
-    }
+    if (interrupted) break;
+    await new Promise((r) => setTimeout(r, 15));
   }
 
-  return { processed, optimized, failed, skipped, interrupted };
+  return { processed, optimized, failed, skipped, interrupted, nextCursorId: cursorId };
 }

@@ -60,39 +60,41 @@
   });
 
   // Combined Skeleton + 150ms Delayed Circular Preloader Controller
-  var skelTimer = null;
-  var spinnerDelayTimer = null;
+  var activeForegroundLoads = 0;
   function setContentBusy(busy) {
     var stage = document.querySelector('.bh-content-stage');
     if (stage) {
       if (busy) stage.setAttribute('aria-busy', 'true');
       else stage.removeAttribute('aria-busy');
     }
+    var statusEl = document.getElementById('bh-loading-status');
+    if (statusEl) {
+      statusEl.textContent = busy ? 'Loading content…' : '';
+    }
   }
   function showSkeleton() {
     if (!document.getElementById('bh-page-skeleton')) return;
-    document.documentElement.classList.add('bh-skel-active');
+    activeForegroundLoads += 1;
     setContentBusy(true);
-    if (spinnerDelayTimer) clearTimeout(spinnerDelayTimer);
-    spinnerDelayTimer = setTimeout(function () {
-      if (document.documentElement.classList.contains('bh-skel-active')) {
-        document.documentElement.classList.add('bh-spinner-active');
-      }
-    }, 150);
-    if (skelTimer) clearTimeout(skelTimer);
-    skelTimer = setTimeout(hideSkeleton, 6000);
+    if (typeof window.__bhPreloaderStart === 'function') {
+      window.__bhPreloaderStart();
+    } else {
+      document.documentElement.classList.add('bh-skel-active');
+    }
   }
-  function hideSkeleton() {
-    if (skelTimer) {
-      clearTimeout(skelTimer);
-      skelTimer = null;
+  function hideSkeleton(forceReset) {
+    if (forceReset) {
+      activeForegroundLoads = 0;
+    } else {
+      activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
     }
-    if (spinnerDelayTimer) {
-      clearTimeout(spinnerDelayTimer);
-      spinnerDelayTimer = null;
+    if (activeForegroundLoads > 0) return;
+    if (typeof window.__bhPreloaderStop === 'function') {
+      window.__bhPreloaderStop();
+    } else {
+      document.documentElement.classList.remove('bh-skel-active');
+      document.documentElement.classList.remove('bh-spinner-active');
     }
-    document.documentElement.classList.remove('bh-skel-active');
-    document.documentElement.classList.remove('bh-spinner-active');
     setContentBusy(false);
   }
   function isSilentHtmxRequest(evt) {
@@ -110,17 +112,29 @@
     return false;
   }
 
-  document.addEventListener('DOMContentLoaded', hideSkeleton);
-  window.addEventListener('pageshow', hideSkeleton);
-  window.addEventListener('popstate', hideSkeleton);
+  document.addEventListener('DOMContentLoaded', function () {
+    if (activeForegroundLoads === 0) hideSkeleton(true);
+  });
+  window.addEventListener('pageshow', function () { hideSkeleton(true); });
+  window.addEventListener('popstate', function () { hideSkeleton(true); });
   document.addEventListener('htmx:beforeRequest', function (evt) {
     if (!isSilentHtmxRequest(evt)) showSkeleton();
   });
-  document.addEventListener('htmx:afterRequest', hideSkeleton);
-  document.addEventListener('htmx:afterSettle', hideSkeleton);
-  document.addEventListener('htmx:responseError', hideSkeleton);
-  document.addEventListener('htmx:sendError', hideSkeleton);
-  document.addEventListener('htmx:abort', hideSkeleton);
+  document.addEventListener('htmx:afterRequest', function (evt) {
+    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
+  });
+  document.addEventListener('htmx:afterSettle', function (evt) {
+    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
+  });
+  document.addEventListener('htmx:responseError', function (evt) {
+    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
+  });
+  document.addEventListener('htmx:sendError', function (evt) {
+    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
+  });
+  document.addEventListener('htmx:abort', function (evt) {
+    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
+  });
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;

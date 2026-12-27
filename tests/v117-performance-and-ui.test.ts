@@ -135,12 +135,21 @@ test('v1.1.7: JPEG to WebP optimization, avatar/thumbnail delivery, 304 ETag, te
     });
     assert.equal(crossRes.statusCode, 404);
 
-    // 4. Existing image regeneration (batch)
+    // 4. Existing image regeneration (DB-cursor paginated batching + missing individual variant regeneration)
     await db.query(`DELETE FROM ${db.table('media_assets')} WHERE file_id = ?`, [mediaItem.file_id]);
-    const regen = await regenerateMissingVariants(ctx, { tenantId: 'tn_primary_001', batchSize: 5 });
+    const regen = await regenerateMissingVariants(ctx, { tenantId: 'tn_primary_001', batchSize: 1 });
     assert.ok(regen.optimized >= 1);
+    assert.ok(regen.nextCursorId > 0);
 
-    // 5. Failed conversion fallback (corrupted JPEG bytes)
+    // Delete one individual variant on disk and verify regenerateMissingVariants restores it
+    const thumb150Path = path.join(ctx.paths.storageDir, 'media-variants', 'tn_primary_001', mediaItem.file_id, 'thumb_150.webp');
+    assert.equal(fs.existsSync(thumb150Path), true);
+    fs.unlinkSync(thumb150Path);
+    const regenMissingVar = await regenerateMissingVariants(ctx, { tenantId: 'tn_primary_001', batchSize: 5 });
+    assert.ok(regenMissingVar.optimized >= 1);
+    assert.equal(fs.existsSync(thumb150Path), true);
+
+    // 5. Failed conversion fallback (corrupted JPEG bytes) & protection against repeated reprocessing
     const corrupt = await ctx.media.uploadMedia({
       tenantId: 'tn_primary_001',
       ownerEmail: 'admin@perf.local',
@@ -151,6 +160,10 @@ test('v1.1.7: JPEG to WebP optimization, avatar/thumbnail delivery, 304 ETag, te
     });
     const failMeta = await optimizeMediaItem(ctx, corrupt.file_id, 'tn_primary_001');
     assert.equal(failMeta?.status, 'failed');
+    assert.ok(failMeta?.failedChecksum);
+    // Subsequent regeneration skips permanently invalid image with same checksum
+    const regenAfterFail = await regenerateMissingVariants(ctx, { tenantId: 'tn_primary_001', batchSize: 5 });
+    assert.equal(regenAfterFail.failed, 0);
     const fallbackRes = await app.inject({
       method: 'GET',
       url: `/media/preview/${corrupt.file_id}?variant=grid_320`,
@@ -201,6 +214,46 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and hides co
     assert.equal(res.statusCode, 200);
     // Progress panel should auto-hide once verified complete; never show 100% with pending stages
     assert.doesNotMatch(res.body, /<strong>Update Progress<\/strong>/);
+
+    // Verify all actual git-release-service.ts stages are mapped and previously completed activation.json never hides a newly running update
+    const actFile = path.join(ctx.paths.updateStateDir, 'activation.json');
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: '1.1.7', commit: 'a'.repeat(40) }));
+
+    const activeStages = [
+      'fetching_remote_commit',
+      'downloading_archive',
+      'extracting_archive',
+      'validating_metadata',
+      'installing_prod_dependencies',
+      'running_startup_preflight',
+      'ready_for_activation',
+    ];
+    for (const stage of activeStages) {
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: stage, downloadProgress: 40 }, null, 2)
+      );
+      const rStage = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+      assert.equal(rStage.statusCode, 200);
+      assert.match(rStage.body, /<strong>Update Progress<\/strong>/, `Stage ${stage} should show progress tracker`);
+    }
+
+    // Failed stage must stay visible and highlight failed
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'failed', failedStage: 'validating_metadata', downloadError: 'Invalid checksum' }, null, 2)
+    );
+    const rFail = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.match(rFail.body, /<strong>Update Progress<\/strong>/);
+    assert.match(rFail.body, /failed/i);
+
+    // Rolled back stage hides active progress tracker
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'rolled_back', downloadProgress: 0 }, null, 2)
+    );
+    const rRoll = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.doesNotMatch(rRoll.body, /<strong>Update Progress<\/strong>/);
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

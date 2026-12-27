@@ -152,13 +152,49 @@ function resolveDefaultEntry() {
 }
 
 // Retain the public listener across Fastify instance changes, including Unix sockets.
-const page = fs.readFileSync(path.join(ROOT_DIR, 'dist/views/errors/maintenance.njk'));
+let cachedMaintPath = '';
+let cachedMaintMtime = 0;
+let cachedMaintBuf = Buffer.from(
+  '<!doctype html><html><head><meta charset="utf-8"><title>System Update · BasketHunt</title></head><body><h1>We\'re making BasketHunt better.</h1><p>We\'re performing a system update. We\'ll be back shortly.</p></body></html>'
+);
+
+function getMaintenancePageBuffer() {
+  const candidates = [];
+  const pointer = readPointer();
+  if (pointer && isSafeVersionDir(pointer.activeVersion)) {
+    const releaseDir = path.resolve(RELEASES_ROOT, pointer.activeVersion);
+    if (releaseDir.startsWith(RELEASES_ROOT + path.sep)) {
+      candidates.push(path.join(releaseDir, 'dist', 'views', 'errors', 'maintenance.njk'));
+      candidates.push(path.join(releaseDir, 'views', 'errors', 'maintenance.njk'));
+    }
+  }
+  candidates.push(path.join(ROOT_DIR, 'dist', 'views', 'errors', 'maintenance.njk'));
+  candidates.push(path.join(ROOT_DIR, 'views', 'errors', 'maintenance.njk'));
+
+  for (const filePath of candidates) {
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile()) {
+        if (filePath !== cachedMaintPath || stat.mtimeMs !== cachedMaintMtime) {
+          cachedMaintBuf = fs.readFileSync(filePath);
+          cachedMaintPath = filePath;
+          cachedMaintMtime = stat.mtimeMs;
+        }
+        return cachedMaintBuf;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return cachedMaintBuf;
+}
+
 let activeServer = null;
 let inflight = 0;
 const listener = http.createServer((req, res) => {
   if (restartInProgress || !activeServer) {
     res.writeHead(503, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store', 'Retry-After':'10'});
-    res.end(page);
+    res.end(getMaintenancePageBuffer());
     return;
   }
   inflight++;
