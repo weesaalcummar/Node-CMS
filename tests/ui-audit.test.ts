@@ -72,7 +72,9 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
   };
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
 
+  fs.writeFileSync(path.join(tmpDir, 'BUILD-INFO.json'), JSON.stringify({commitSha:'abcdef12'.repeat(5)}));
   const appInstance = await createCmsApp({
+    releaseDir: tmpDir,
     appRoot: process.cwd(),
     sharedRoot,
     releasesRoot,
@@ -215,6 +217,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       });
       assert.equal(res.statusCode, 200, `Expected 200 on ${route}, got ${res.statusCode}`);
       assertCleanRenderedHtml(route, res.body, { expectAdminChrome: true });
+      if (route === '/') assert.match(res.body, /Running build abcdef12/);
       activeCsrf = extractCsrfFromHtml(res.body);
     }
 

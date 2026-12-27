@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import type { AppContext } from '../core/app-context.js';
 import {
@@ -51,7 +52,19 @@ const settingsSchema = z.object({
   backup_retention_count: z.coerce.number().int().min(2).max(50),
 });
 
+// Read the loaded release once, independently of any pending release or pointer switch.
+function runningBuild(releaseDir: string): string | null {
+  try {
+    const info = JSON.parse(fs.readFileSync(path.join(releaseDir, 'BUILD-INFO.json'), 'utf8'));
+    return typeof info?.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(info.commitSha)
+      ? info.commitSha.slice(0, 8) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): void {
+  const buildId = runningBuild(ctx.paths.releaseDir);
   // Separated Application Liveness Probe (HTTP 200 whenever HTTP process is responsive)
   const handleLiveness = async (_req: unknown, reply: import('fastify').FastifyReply) => {
     return reply.code(200).send(probeLiveness(ctx));
@@ -124,6 +137,7 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       siteName: cfg.siteName,
       siteUrl: cfg.siteUrl,
       cmsVersion: cfg.version || CMS_VERSION,
+      buildId,
       installedAt: cfg.installedAt,
       timezone: cfg.timezone,
       language: cfg.language,
