@@ -326,148 +326,151 @@ export function registerGovernanceRoutes(app, ctx) {
             error: query.error || null,
         });
     });
-    app.post('/design/save', async (req, reply) => {
-        if (!requireAuth(req, reply, ctx))
-            return;
-        const session = req.cmsSession;
-        requireValidCsrf(req, session.csrfToken);
-        const enterprise = await buildEnterpriseViewData(req, ctx);
-        const tenantId = enterprise.activeTenant.tenant_id;
-        const rawRedirect = (req.body || {}).redirect_to;
-        const backTo = session.role === 'super_admin' && rawRedirect !== '/tenant/branding' ? '/design' : '/tenant/branding';
-        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
-            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
-        }
-        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
-            return;
-        }
-        const body = (req.body || {});
-        const primary = /^#[0-9a-fA-F]{6}$/.test(String(body.primary_color || '')) ? String(body.primary_color) : '#FF6B00';
-        const accent = /^#[0-9a-fA-F]{6}$/.test(String(body.accent_color || '')) ? String(body.accent_color) : '#111318';
-        const themeSlug = String(body.theme_slug || 'baskethunt-enterprise').trim();
-        const db = ctx.dbManager.get();
-        const now = new Date().toISOString();
-        const exists = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
-        if (exists.rows[0]) {
-            await db.query(`UPDATE ${db.table('tenant_branding')} SET theme_slug = ?, primary_color = ?, accent_color = ?, updated_by = ?, updated_at = ? WHERE id = ?`, [themeSlug, primary, accent, session.email, now, exists.rows[0].id]);
-        }
-        else {
-            await db.query(`INSERT INTO ${db.table('tenant_branding')} (tenant_id, app_id, theme_slug, primary_color, accent_color, updated_by, updated_at)
+    for (const prefix of ['/design', '/admin/branding'])
+        app.post(prefix + '/save', async (req, reply) => {
+            if (!requireAuth(req, reply, ctx))
+                return;
+            const session = req.cmsSession;
+            requireValidCsrf(req, session.csrfToken);
+            const enterprise = await buildEnterpriseViewData(req, ctx);
+            const tenantId = enterprise.activeTenant.tenant_id;
+            const rawRedirect = (req.body || {}).redirect_to;
+            const backTo = session.role === 'super_admin' && rawRedirect !== '/admin/branding' ? '/design' : '/admin/branding';
+            if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+                return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+            }
+            if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+                return;
+            }
+            const body = (req.body || {});
+            const primary = /^#[0-9a-fA-F]{6}$/.test(String(body.primary_color || '')) ? String(body.primary_color) : '#FF6B00';
+            const accent = /^#[0-9a-fA-F]{6}$/.test(String(body.accent_color || '')) ? String(body.accent_color) : '#111318';
+            const themeSlug = String(body.theme_slug || 'baskethunt-enterprise').trim();
+            const db = ctx.dbManager.get();
+            const now = new Date().toISOString();
+            const exists = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
+            if (exists.rows[0]) {
+                await db.query(`UPDATE ${db.table('tenant_branding')} SET theme_slug = ?, primary_color = ?, accent_color = ?, updated_by = ?, updated_at = ? WHERE id = ?`, [themeSlug, primary, accent, session.email, now, exists.rows[0].id]);
+            }
+            else {
+                await db.query(`INSERT INTO ${db.table('tenant_branding')} (tenant_id, app_id, theme_slug, primary_color, accent_color, updated_by, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`, [tenantId, DEFAULT_APP_ID, themeSlug, primary, accent, session.email, now]);
-        }
-        invalidateBrandingCache(tenantId);
-        await ctx.audit.log({
-            eventType: 'branding.updated',
-            tenantId,
-            actorEmail: session.email,
-            ipAddress: getClientIp(req),
-            summary: `Updated permitted theme colors for ${enterprise.activeTenant.name}`,
-        });
-        return reply.redirect(`${backTo}?status=saved`);
-    });
-    // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
-    app.post('/design/branding-asset', async (req, reply) => {
-        if (!requireAuth(req, reply, ctx))
-            return;
-        const session = req.cmsSession;
-        const query = req.query;
-        const headerCsrf = req.headers['x-csrf-token'];
-        const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
-        const backTo = session.role === 'super_admin' && query.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
-        if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
-            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
-        }
-        const slot = String(query.slot || '').trim();
-        const slotMeta = BRANDING_SLOT_MAP[slot];
-        if (!slotMeta) {
-            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding asset slot.'));
-        }
-        const enterprise = await buildEnterpriseViewData(req, ctx);
-        const tenantId = enterprise.activeTenant.tenant_id;
-        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
-            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
-        }
-        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
-            return;
-        }
-        const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
-        if (!part) {
-            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Select an image file to upload.'));
-        }
-        const buf = await part.toBuffer();
-        let mediaItem;
-        try {
-            mediaItem = await ctx.media.uploadMedia({
+            }
+            invalidateBrandingCache(tenantId);
+            await ctx.audit.log({
+                eventType: 'branding.updated',
                 tenantId,
-                appId: DEFAULT_APP_ID,
-                ownerEmail: session.email,
-                originalName: part.filename || `${slot}.png`,
-                mimeType: part.mimetype || 'application/octet-stream',
-                buffer: buf,
-                visibility: 'private',
-                sourceContext: 'branding',
-                title: `${enterprise.activeTenant.name} ${slotMeta.label}`,
+                actorEmail: session.email,
+                ipAddress: getClientIp(req),
+                summary: `Updated permitted theme colors for ${enterprise.activeTenant.name}`,
             });
-        }
-        catch (err) {
-            return reply.redirect(`${backTo}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload branding asset.'));
-        }
-        const db = ctx.dbManager.get();
-        const now = new Date().toISOString();
-        const existing = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
-        if (existing.rows[0]) {
-            await db.query(`UPDATE ${db.table('tenant_branding')}
+            return reply.redirect(`${backTo}?status=saved`);
+        });
+    // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
+    for (const prefix of ['/design', '/admin/branding'])
+        app.post(prefix + '/branding-asset', async (req, reply) => {
+            if (!requireAuth(req, reply, ctx))
+                return;
+            const session = req.cmsSession;
+            const query = req.query;
+            const headerCsrf = req.headers['x-csrf-token'];
+            const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
+            const backTo = session.role === 'super_admin' && query.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
+            if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
+                return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
+            }
+            const slot = String(query.slot || '').trim();
+            const slotMeta = BRANDING_SLOT_MAP[slot];
+            if (!slotMeta) {
+                return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding asset slot.'));
+            }
+            const enterprise = await buildEnterpriseViewData(req, ctx);
+            const tenantId = enterprise.activeTenant.tenant_id;
+            if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+                return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+            }
+            if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+                return;
+            }
+            const part = await req.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+            if (!part) {
+                return reply.redirect(`${backTo}?error=` + encodeURIComponent('Select an image file to upload.'));
+            }
+            const buf = await part.toBuffer();
+            let mediaItem;
+            try {
+                mediaItem = await ctx.media.uploadMedia({
+                    tenantId,
+                    appId: DEFAULT_APP_ID,
+                    ownerEmail: session.email,
+                    originalName: part.filename || `${slot}.png`,
+                    mimeType: part.mimetype || 'application/octet-stream',
+                    buffer: buf,
+                    visibility: 'private',
+                    sourceContext: 'branding',
+                    title: `${enterprise.activeTenant.name} ${slotMeta.label}`,
+                });
+            }
+            catch (err) {
+                return reply.redirect(`${backTo}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to upload branding asset.'));
+            }
+            const db = ctx.dbManager.get();
+            const now = new Date().toISOString();
+            const existing = await db.query(`SELECT id FROM ${db.table('tenant_branding')} WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`, [tenantId]);
+            if (existing.rows[0]) {
+                await db.query(`UPDATE ${db.table('tenant_branding')}
             SET ${slotMeta.refCol} = ?, ${slotMeta.fileIdCol} = ?, updated_by = ?, updated_at = ?
           WHERE id = ?`, [mediaItem.file_id, mediaItem.file_id, session.email, now, existing.rows[0].id]);
-        }
-        else {
-            await db.query(`INSERT INTO ${db.table('tenant_branding')}
+            }
+            else {
+                await db.query(`INSERT INTO ${db.table('tenant_branding')}
           (tenant_id, app_id, theme_slug, primary_color, accent_color, ${slotMeta.refCol}, ${slotMeta.fileIdCol}, updated_by, updated_at)
          VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', ?, ?, ?, ?)`, [tenantId, DEFAULT_APP_ID, mediaItem.file_id, mediaItem.file_id, session.email, now]);
-        }
-        invalidateBrandingCache(tenantId);
-        await ctx.audit.log({
-            eventType: 'branding.asset_uploaded',
-            tenantId,
-            actorEmail: session.email,
-            ipAddress: getClientIp(req),
-            summary: `Uploaded custom ${slot} for ${enterprise.activeTenant.name} via Media Library (${mediaItem.file_id})`,
+            }
+            invalidateBrandingCache(tenantId);
+            await ctx.audit.log({
+                eventType: 'branding.asset_uploaded',
+                tenantId,
+                actorEmail: session.email,
+                ipAddress: getClientIp(req),
+                summary: `Uploaded custom ${slot} for ${enterprise.activeTenant.name} via Media Library (${mediaItem.file_id})`,
+            });
+            return reply.redirect(`${backTo}?status=asset_uploaded`);
         });
-        return reply.redirect(`${backTo}?status=asset_uploaded`);
-    });
-    app.post('/design/branding-asset/reset', async (req, reply) => {
-        if (!requireAuth(req, reply, ctx))
-            return;
-        const session = req.cmsSession;
-        requireValidCsrf(req, session.csrfToken);
-        const body = (req.body || {});
-        const backTo = session.role === 'super_admin' && body.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
-        const slot = String(body.slot || '').trim();
-        const slotMeta = BRANDING_SLOT_MAP[slot];
-        if (!slotMeta)
-            return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
-        const enterprise = await buildEnterpriseViewData(req, ctx);
-        const tenantId = enterprise.activeTenant.tenant_id;
-        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
-            return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
-        }
-        if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
-            return;
-        }
-        const db = ctx.dbManager.get();
-        await db.query(`UPDATE ${db.table('tenant_branding')}
+    for (const prefix of ['/design', '/admin/branding'])
+        app.post(prefix + '/branding-asset/reset', async (req, reply) => {
+            if (!requireAuth(req, reply, ctx))
+                return;
+            const session = req.cmsSession;
+            requireValidCsrf(req, session.csrfToken);
+            const body = (req.body || {});
+            const backTo = session.role === 'super_admin' && body.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
+            const slot = String(body.slot || '').trim();
+            const slotMeta = BRANDING_SLOT_MAP[slot];
+            if (!slotMeta)
+                return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));
+            const enterprise = await buildEnterpriseViewData(req, ctx);
+            const tenantId = enterprise.activeTenant.tenant_id;
+            if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+                return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
+            }
+            if (session.role !== 'super_admin' && !(await requirePermission(req, reply, ctx, 'tenant:branding:edit', tenantId))) {
+                return;
+            }
+            const db = ctx.dbManager.get();
+            await db.query(`UPDATE ${db.table('tenant_branding')}
           SET ${slotMeta.refCol} = NULL, ${slotMeta.fileIdCol} = NULL, updated_by = ?, updated_at = ?
         WHERE tenant_id = ?`, [session.email, new Date().toISOString(), tenantId]);
-        invalidateBrandingCache(tenantId);
-        await ctx.audit.log({
-            eventType: 'branding.asset_reset',
-            tenantId,
-            actorEmail: session.email,
-            ipAddress: getClientIp(req),
-            summary: `Reset ${slot} to default platform icon for ${enterprise.activeTenant.name}`,
+            invalidateBrandingCache(tenantId);
+            await ctx.audit.log({
+                eventType: 'branding.asset_reset',
+                tenantId,
+                actorEmail: session.email,
+                ipAddress: getClientIp(req),
+                summary: `Reset ${slot} to default platform icon for ${enterprise.activeTenant.name}`,
+            });
+            return reply.redirect(`${backTo}?status=asset_reset`);
         });
-        return reply.redirect(`${backTo}?status=asset_reset`);
-    });
     const serveTenantBrandingAsset = async (tenantId, slot, isPublicPrimary, reply) => {
         const slotMeta = BRANDING_SLOT_MAP[slot];
         if (!slotMeta)

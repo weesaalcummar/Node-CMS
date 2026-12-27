@@ -113,7 +113,7 @@ export function resolvePanelMode(req) {
         return 'tenant_admin';
     }
     const raw = String(req.cookies?.[ACTIVE_PANEL_COOKIE] || '').trim();
-    if (raw === 'tenant_admin' || req.url.startsWith('/tenant'))
+    if (raw === 'tenant_admin' || /^\/(admin|app)(?:[/?]|$)/.test(req.url))
         return 'tenant_admin';
     return 'super_admin';
 }
@@ -187,7 +187,7 @@ export async function getPublicPrimaryBranding(ctx) {
         favicon_ref: null,
         headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
         collapseLogoUrl: '/assets/images/logo-mark.svg',
-        faviconUrl: '/assets/images/logo-mark.svg',
+        faviconUrl: '/assets/images/site-icon.svg',
         hasCustomHeaderLogo: false,
         hasCustomCollapseLogo: false,
         hasCustomFavicon: false,
@@ -216,7 +216,7 @@ export async function getPublicPrimaryBranding(ctx) {
         favicon_ref: faviconRef,
         headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : 'https://images.baskethunt.com/web-logo.png',
         collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
-        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/logo-mark.svg',
+        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,
@@ -241,7 +241,7 @@ export async function buildEnterpriseViewData(req, ctx, overridePanel) {
         slug: 'central-cms',
         name: cfg.siteName || 'BasketHunt Application',
         description: 'Standalone single-application CMS installation.',
-        launch_url: '/tenant',
+        launch_url: '/admin',
         theme_slug: 'baskethunt-enterprise',
         status: 'active',
     };
@@ -365,6 +365,8 @@ export async function buildEnterpriseViewData(req, ctx, overridePanel) {
         authorizedTenants: tenantInfo.authorizedTenants,
         authorizedApps: [singleApp],
         directoryApps,
+        moduleLinks: effectivePanelMode === 'super_admin' && session.role === 'super_admin'
+            ? (await db.query(`SELECT module_key, name FROM ${db.table('detachable_modules')} ORDER BY module_number`)).rows : [],
         tenantAppMenus,
         activeApp: singleApp,
         activeBranding,

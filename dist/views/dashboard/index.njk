@@ -10,6 +10,7 @@
     <div class="bh-kpi-body">
       <div class="bh-kpi-label">CMS Core Version</div>
       <div class="bh-kpi-value mono">v{{ cmsVersion }}</div>
+      {% if buildId %}<div class="bh-hint mono">Running build {{ buildId }}</div>{% endif %}
     </div>
   </div>
   <div class="bh-kpi-card">

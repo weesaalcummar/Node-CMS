@@ -20,7 +20,7 @@ function extractFieldValue(fields, key) {
 }
 function safeMediaRedirect(candidate, fallback) {
     if (candidate &&
-        ['/media', '/design', '/tenant/branding', '/modules/media', '/modules/storage'].includes(candidate)) {
+        ['/media', '/design', '/admin/branding', '/modules/media', '/modules/storage'].includes(candidate)) {
         return candidate;
     }
     return fallback;
@@ -83,7 +83,7 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
         deleted: 'Media item permanently deleted from storage and Media Library.',
         branding_updated: 'Media asset assigned to tenant branding slot.',
     };
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
     return reply.view('media/index.njk', {
         title: `Media Library · ${panelMode === 'tenant_admin' ? 'Application Admin' : PRODUCT_NAME}`,
         activeNav: panelMode === 'tenant_admin' ? 'tenant-media' : 'media-library',
@@ -101,7 +101,7 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
             q: searchQuery,
         },
         mediaBasePath,
-        brandingRedirect: panelMode === 'tenant_admin' ? '/tenant/branding' : '/design',
+        brandingRedirect: panelMode === 'tenant_admin' ? '/admin/branding' : '/design',
         notice: query.msg || (query.status ? statusMessages[query.status] || 'Media operation completed.' : null),
         error: query.error || null,
     });
@@ -112,7 +112,7 @@ async function handleMediaUpload(req, reply, ctx, panelMode) {
     if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply))
         return;
     const session = req.cmsSession;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
     const query = req.query;
     const headerCsrf = req.headers['x-csrf-token'];
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
@@ -169,7 +169,7 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
     const session = req.cmsSession;
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
     const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
@@ -204,7 +204,7 @@ async function handleMediaDelete(req, reply, ctx, panelMode) {
     const session = req.cmsSession;
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
     const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
     const tenantId = enterprise.activeTenant.tenant_id;
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
@@ -233,7 +233,7 @@ async function handleUseMediaForBranding(req, reply, ctx, panelMode) {
     requireValidCsrf(req, session.csrfToken);
     const { fileId } = req.params;
     const body = (req.body || {});
-    const mediaBasePath = panelMode === 'tenant_admin' ? '/tenant/media' : '/media';
+    const mediaBasePath = panelMode === 'tenant_admin' ? '/admin/media' : '/media';
     const redirectTarget = safeMediaRedirect(body.redirect_to, mediaBasePath);
     const slot = String(body.slot || '').trim();
     const slotMeta = BRANDING_SLOT_MAP[slot];
@@ -279,7 +279,7 @@ async function handleUseMediaForBranding(req, reply, ctx, panelMode) {
         summary: `Assigned media "${item.original_name}" (${fileId}) to ${slotMeta.label}`,
     });
     const sep = redirectTarget.includes('?') ? '&' : '?';
-    const suffix = redirectTarget === '/media' || redirectTarget === '/tenant/media'
+    const suffix = redirectTarget === '/media' || redirectTarget === '/admin/media'
         ? `status=branding_updated&selected=${encodeURIComponent(fileId)}`
         : `status=asset_uploaded`;
     return reply.redirect(`${redirectTarget}${sep}${suffix}`);

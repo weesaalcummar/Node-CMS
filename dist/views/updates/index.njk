@@ -13,7 +13,7 @@
     <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
       {{ icon('clock') }}
       <span>Backup, History &amp; Rollback</span>
-      <span class="bh-tab-count">{{ history.length + backups.length }}</span>
+      <span class="bh-tab-count">{{ history.length + backups.length + releaseRegistry.length }}</span>
     </button>
     <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
       {{ icon('database') }}
@@ -80,7 +80,7 @@
       <div class="bh-actions-row">
         {% if activation.status == 'queued' %}
         <span class="bh-pill bh-pill-blue">Update scheduled</span>
-        {% elif gitState.pendingReleaseId or gitState.lastCheckStatus == 'update_available' %}
+        {% elif incomingBuilds.length %}
         <span class="bh-pill bh-pill-blue">Update available</span>
         {% elif gitState.lastCheckStatus == 'up_to_date' %}
         <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Platform up to date</span>
@@ -123,12 +123,12 @@
     </div>
   </section>
 
-  <!-- GitHub Production Release Pipeline -->
+  <!-- GitHub updates -->
   <section class="bh-panel" style="margin-bottom:20px;">
     <div class="bh-panel-header">
       <div class="bh-panel-title-wrap">
         <span class="bh-panel-icon bh-text-orange">{{ icon('refresh') }}</span>
-        <h2 class="bh-panel-title">GitHub Production Release Pipeline</h2>
+        <h2 class="bh-panel-title">GitHub updates</h2>
       </div>
       <div class="bh-actions-row">
         <form method="post" action="/updates/git/check">
@@ -138,13 +138,7 @@
             <span>Check for Updates</span>
           </button>
         </form>
-        <form method="post" action="/updates/git/download">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
-            {{ icon('download') }}
-            <span>Download Update</span>
-          </button>
-        </form>
+
       </div>
     </div>
     <div class="bh-panel-body">
@@ -156,16 +150,6 @@
         <div>
           <div class="bh-hint">Current Commit</div>
           <div class="mono">{{ gitBuild.commitSha | shortid(12) if gitBuild.commitSha else '—' }}</div>
-        </div>
-        <div>
-          <div class="bh-hint">Available / Pending Version</div>
-          <div class="mono" style="font-weight:600;">
-            {% if gitState.pendingReleaseId %}{{ gitState.pendingReleaseId }}{% elif gitState.availableVersion %}v{{ gitState.availableVersion }}{% else %}—{% endif %}
-          </div>
-        </div>
-        <div>
-          <div class="bh-hint">Pending Commit</div>
-          <div class="mono">{{ gitState.availableCommitSha | shortid(12) if gitState.availableCommitSha else '—' }}</div>
         </div>
         <div>
           <div class="bh-hint">Last Update Check</div>
@@ -193,6 +177,34 @@
         </div>
       </div>
 
+      <h3 class="bh-panel-title">Available updates ({{ incomingBuilds.length }})</h3>
+      {% if gitState.downloadError %}<p class="bh-alert bh-alert-error" role="alert">{{ gitState.downloadError }}</p>{% endif %}
+      {% if incomingBuilds.length %}
+      <p class="bh-hint">The latest build includes the earlier changes listed below. Only one installation is needed.</p>
+      <div class="bh-table-wrap"><table class="bh-table">
+        <thead><tr><th>CMS version</th><th>Build</th><th>Published</th><th>Details</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for build in incomingBuilds %}
+          <tr>
+            <td>{{ 'v' + build.version if build.version else 'Version pending' }}</td>
+            <td class="mono">{{ build.sha | shortid(12) }}</td>
+            <td>{{ build.date | datefmt(timezone) if build.date else 'Unavailable' }}</td>
+            <td><details><summary>Release details</summary>{{ build.staged.releaseNotes if build.staged else build.summary }}</details></td>
+            <td>{% if not loop.first %}Included in latest
+            {% elif build.staged %}Downloaded
+            {% elif session.role == 'super_admin' %}
+              <form method="post" action="/updates/git/download">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+                <button class="bh-btn bh-btn-primary bh-btn-sm">{{ 'Retry download' if gitState.downloadStage == 'failed' else 'Download update' }}</button>
+              </form>
+            {% else %}Available{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% elif gitState.lastCheckStatus == 'error' %}<p role="alert">GitHub could not be reached. Retry the update check.</p>
+      {% elif gitState.lastCheckStatus == 'never' %}<p>Check GitHub to see available updates.</p>
+      {% else %}<p>No new builds to install.</p>{% endif %}
       <div class="bh-actions-row" style="margin-top:14px;">
         <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="gitAuthModalOpen = true">
           {{ icon('key') }}
@@ -267,51 +279,6 @@
       </div>
       {% endif %}
 
-      {% if releaseRegistry and releaseRegistry.length > 0 %}
-      <div class="bh-table-wrap" style="margin-top:14px;">
-        <table class="bh-table">
-          <thead>
-            <tr>
-              <th>Release ID</th>
-              <th>Commit</th>
-              <th>Validation</th>
-              <th>Status</th>
-              <th>Downloaded</th>
-              <th class="num">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for r in releaseRegistry %}
-            <tr>
-              <td class="mono" style="font-weight:600;">{{ r.releaseId }}</td>
-              <td class="mono">{{ r.productionCommitSha | shortid(12) if r.productionCommitSha else '—' }}</td>
-              <td>{{ r.validationStatus }}</td>
-              <td>
-                {% if r.status == 'active' %}
-                <span class="bh-pill bh-pill-ok">Active</span>
-                {% elif r.status == 'staged' %}
-                <span class="bh-pill bh-pill-blue">Staged</span>
-                {% else %}
-                <span class="bh-chip-subtle">{{ r.status }}</span>
-                {% endif %}
-              </td>
-              <td class="mono">{{ r.downloadedAt | datefmt(timezone) }}</td>
-              <td class="num">
-                <div class="bh-actions-row" style="justify-content:flex-end;">
-                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes({{ r.releaseId | dump }}, {{ (r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
-                  {% if r.status == 'staged' and session.role == 'super_admin' and activation.status != 'queued' %}
-                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Activate</button>
-                  {% elif r.status == 'previous' or r.status == 'rolled_back' %}
-                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Rollback</button>
-                  {% endif %}
-                </div>
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
     </div>
   </section>
 
@@ -379,6 +346,53 @@
 
   <!-- TAB 2: Update History & Verified Backups -->
   <div x-show="activeTab === 'history'" x-cloak>
+    <h2 class="bh-panel-title">GitHub build history</h2>
+      {% if releaseRegistry and releaseRegistry.length > 0 %}
+      <div class="bh-table-wrap" style="margin-top:14px;">
+        <table class="bh-table">
+          <thead>
+            <tr>
+              <th>Version and release</th>
+              <th>Commit</th>
+              <th>Validation</th>
+              <th>Status</th>
+              <th>Installed or downloaded</th>
+              <th class="num">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in releaseRegistry %}
+            <tr>
+              <td class="mono" style="font-weight:600;">v{{ r.version }}<br>{{ r.releaseId }}</td>
+              <td class="mono">{{ r.productionCommitSha | shortid(12) if r.productionCommitSha else '—' }}</td>
+              <td>{{ r.validationStatus }}</td>
+              <td>
+                {% if r.status == 'active' %}
+                <span class="bh-pill bh-pill-ok">Active</span>
+                {% elif r.status == 'staged' %}
+                <span class="bh-pill bh-pill-blue">Staged</span>
+                {% else %}
+                <span class="bh-chip-subtle">{{ r.status }}</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ (r.activatedAt or r.downloadedAt) | datefmt(timezone) }}</td>
+              <td class="num">
+                <div class="bh-actions-row" style="justify-content:flex-end;">
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openReleaseNotes({{ r.releaseId | dump }}, {{ (r.releaseNotes or 'No release notes.') | dump }})">View Release Notes</button>
+                  {% if r.status == 'staged' and session.role == 'super_admin' and activation.status != 'queued' %}
+                  <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ r.releaseId }}')">Activate</button>
+                  {% elif r.status == 'previous' or r.status == 'rolled_back' %}
+                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="openRollbackGit('{{ r.releaseId }}')">Rollback</button>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
     <div class="bh-grid-2">
       <section class="bh-panel">
         <div class="bh-panel-header">

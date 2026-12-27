@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { CMS_VERSION, MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME, SUPPORTED_LANGUAGES, SUPPORTED_TIMEZONES, } from '../core/constants.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
@@ -41,7 +42,19 @@ const settingsSchema = z.object({
     log_level: z.enum(['debug', 'info', 'warn', 'error']),
     backup_retention_count: z.coerce.number().int().min(2).max(50),
 });
+// Read the loaded release once, independently of any pending release or pointer switch.
+function runningBuild(releaseDir) {
+    try {
+        const info = JSON.parse(fs.readFileSync(path.join(releaseDir, 'BUILD-INFO.json'), 'utf8'));
+        return typeof info?.commitSha === 'string' && /^[a-f0-9]{40}$/i.test(info.commitSha)
+            ? info.commitSha.slice(0, 8) : null;
+    }
+    catch {
+        return null;
+    }
+}
 export function registerDashboardRoutes(app, ctx) {
+    const buildId = runningBuild(ctx.paths.releaseDir);
     // Separated Application Liveness Probe (HTTP 200 whenever HTTP process is responsive)
     const handleLiveness = async (_req, reply) => {
         return reply.code(200).send(probeLiveness(ctx));
@@ -69,7 +82,7 @@ export function registerDashboardRoutes(app, ctx) {
         return reply.code(report.httpStatus).send(report);
     });
     // Main administration dashboard
-    app.get('/', async (req, reply) => {
+    app.get('/super-admin', async (req, reply) => {
         if (!ctx.configStore.isInstalled()) {
             return reply.redirect('/install');
         }
@@ -77,7 +90,7 @@ export function registerDashboardRoutes(app, ctx) {
             return;
         const session = req.cmsSession;
         if (session.role !== 'super_admin') {
-            return reply.redirect('/tenant/users');
+            return reply.redirect('/admin/users');
         }
         const cfg = ctx.configStore.get();
         const db = ctx.dbManager.get();
@@ -108,6 +121,7 @@ export function registerDashboardRoutes(app, ctx) {
             siteName: cfg.siteName,
             siteUrl: cfg.siteUrl,
             cmsVersion: cfg.version || CMS_VERSION,
+            buildId,
             installedAt: cfg.installedAt,
             timezone: cfg.timezone,
             language: cfg.language,

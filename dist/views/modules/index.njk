@@ -1,20 +1,13 @@
 {% extends "layouts/admin.njk" %}
 {% from "components/icons.njk" import icon %}
-{% block topbarTitle %}Module Center · Detachable Services{% endblock %}
+{% block topbarTitle %}Module Center{% endblock %}
 {% block content %}
 <div class="bh-page-head">
   <div>
     <h1 class="bh-page-title">Module Center</h1>
-    <p class="bh-page-subtitle">Nine detachable local-to-central modules behind stable CMS service contracts. Only BasketHunt Super Admin connects Central providers.</p>
+    <p class="bh-page-subtitle">Manage installed modules, check their status and configure services.</p>
   </div>
   <span class="bh-pill bh-pill-blue">{{ totalModules }} Modules · Local-First</span>
-</div>
-
-<div class="bh-protection-banner">
-  {{ icon('shield-check') }}
-  <div>
-    <strong>Safe Local-to-Central Lifecycle:</strong> Every module runs locally on day one. Removal controls remain <strong>Removal Locked</strong> until the module's Central replacement is connected, functionally verified, and data is reconciled. Communication Center stays locked until all 4 channels migrate ({{ centralChannels }}/4 migrated).
-  </div>
 </div>
 
 <div class="bh-grid-3">

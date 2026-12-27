@@ -5,7 +5,7 @@
   <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
 
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
-    <a href="{% if panelMode == 'tenant_admin' %}/tenant/users{% else %}/{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
+    <a href="{% if panelMode == 'tenant_admin' %}/admin/users{% else %}/super-admin{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
       <span class="bh-brand-box bh-brand-box-expanded">
         <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
       </span>
@@ -17,34 +17,17 @@
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
       <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head open" @click="toggleGroup('apps')" :class="{ open: openGroup === 'apps' || openGroup === 'tenant' }">
-          <span class="bh-nav-group-icon">{{ icon('grid') }}</span>
-          <span class="bh-nav-group-label">Applications</span>
-          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
-        </button>
-        <div class="bh-nav-group-items">
-          {% if tenantAppMenus and tenantAppMenus.length %}
-            {% for appMenu in tenantAppMenus %}
-            <a href="/tenant/app/{{ appMenu.pluginId }}" class="bh-nav-link {% if activeNav == ('tenant-app-' + appMenu.pluginId) %}active{% endif %}">{{ icon('grid') }}<span>{{ appMenu.name }}</span></a>
-            {% endfor %}
-          {% else %}
-            <div class="bh-nav-empty-note">No active applications installed.</div>
-          {% endif %}
-        </div>
-      </div>
-
-      <div class="bh-nav-group">
         <button type="button" class="bh-nav-group-head open" @click="toggleGroup('tenant')" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
           <span class="bh-nav-group-icon">{{ icon('building') }}</span>
           <span class="bh-nav-group-label">Application Admin</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items">
-          <a href="/tenant/users" class="bh-nav-link {% if activeNav == 'tenant-users' %}active{% endif %}">{{ icon('users') }}<span>Users and Roles</span></a>
-          <a href="/tenant/branding" class="bh-nav-link {% if activeNav == 'tenant-branding' %}active{% endif %}">{{ icon('palette') }}<span>Theme and Branding</span></a>
-          <a href="/tenant/ip-security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
-          <a href="/tenant/audit" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
-          <a href="/tenant/settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
+          <a href="/admin/users" class="bh-nav-link {% if activeNav == 'tenant-users' %}active{% endif %}">{{ icon('users') }}<span>Users and Roles</span></a>
+          <a href="/admin/branding" class="bh-nav-link {% if activeNav == 'tenant-branding' %}active{% endif %}">{{ icon('palette') }}<span>Theme and Branding</span></a>
+          <a href="/admin/ip-security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
+          <a href="/admin/audit" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
+          <a href="/admin/settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
         </div>
       </div>
       {% if isSuperAdmin %}
@@ -67,25 +50,37 @@
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'core' || sidebarCollapsed">
-          <a href="/" class="bh-nav-link {% if activeNav == 'dashboard' %}active{% endif %}">{{ icon('activity') }}<span>System Health</span></a>
+          <a href="/super-admin" class="bh-nav-link {% if activeNav == 'dashboard' %}active{% endif %}">{{ icon('activity') }}<span>System Health</span></a>
           <a href="/organization-profile" class="bh-nav-link {% if activeNav == 'org-profile' %}active{% endif %}">{{ icon('building') }}<span>Organization Profile</span></a>
           <a href="/operating-mode" class="bh-nav-link {% if activeNav == 'operating-mode' %}active{% endif %}">{{ icon('layers') }}<span>Operating Mode</span></a>
           <a href="/updates" class="bh-nav-link {% if activeNav == 'updates' %}active{% endif %}">{{ icon('update') }}<span>Update Center</span></a>
           <a href="/migrations" class="bh-nav-link {% if activeNav == 'migrations' %}active{% endif %}">{{ icon('archive') }}<span>Migration Center</span></a>
-          <a href="/modules" class="bh-nav-link {% if activeNav == 'modules' %}active{% endif %}">{{ icon('cpu') }}<span>Module Center</span></a>
           <a href="/plugins" class="bh-nav-link {% if activeNav == 'plugins' %}active{% endif %}">{{ icon('puzzle') }}<span>Plugin Center</span></a>
+        </div>
+      </div>
+
+      <div class="bh-nav-group">
+        <button type="button" class="bh-nav-group-head" @click="toggleGroup('modules')" :aria-expanded="openGroup === 'modules'" :class="{ open: openGroup === 'modules' }">
+          <span class="bh-nav-group-icon">{{ icon('cpu') }}</span>
+          <span class="bh-nav-group-label">Module Center</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'modules' || sidebarCollapsed" x-cloak>
+          <a href="/modules" class="bh-nav-link {% if activeNav == 'modules' %}active{% endif %}">{{ icon('grid') }}<span>All Modules</span></a>
+          {% for item in moduleLinks %}
+          <a href="/modules/{{ item.module_key }}" class="bh-nav-link {% if activeNav == 'mod-' + item.module_key %}active{% endif %}">{{ icon('cpu') }}<span>{{ item.name }}</span></a>
+          {% endfor %}
         </div>
       </div>
 
       <div class="bh-nav-group">
         <button type="button" class="bh-nav-group-head" @click="toggleGroup('tenants')" :class="{ open: openGroup === 'tenants' }">
           <span class="bh-nav-group-icon">{{ icon('briefcase') }}</span>
-          <span class="bh-nav-group-label">Tenants &amp; Gateway</span>
+          <span class="bh-nav-group-label">Organizations</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'tenants' || sidebarCollapsed" x-cloak>
           <a href="/tenants" class="bh-nav-link {% if activeNav == 'tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenants</span></a>
-          <a href="/public/central-cms" class="bh-nav-link" target="_blank" rel="noopener">{{ icon('globe') }}<span>Public SEO Gateway</span></a>
         </div>
       </div>
 
@@ -108,9 +103,7 @@
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'identity' || sidebarCollapsed" x-cloak>
-          <a href="/modules/identity" class="bh-nav-link {% if activeNav == 'mod-identity' %}active{% endif %}">{{ icon('users') }}<span>Accounts &amp; OIDC</span></a>
           <a href="/security" class="bh-nav-link {% if activeNav == 'security' %}active{% endif %}">{{ icon('shield') }}<span>Roles &amp; Security</span></a>
-          <a href="/modules/ip-security" class="bh-nav-link {% if activeNav == 'mod-ip-security' %}active{% endif %}">{{ icon('lock') }}<span>IP Security</span></a>
           <a href="/profile" class="bh-nav-link {% if activeNav == 'profile' %}active{% endif %}">{{ icon('user') }}<span>My Account</span></a>
         </div>
       </div>
@@ -118,13 +111,10 @@
       <div class="bh-nav-group">
         <button type="button" class="bh-nav-group-head" @click="toggleGroup('telemetry')" :class="{ open: openGroup === 'telemetry' }">
           <span class="bh-nav-group-icon">{{ icon('bar-chart') }}</span>
-          <span class="bh-nav-group-label">Telemetry &amp; Metering</span>
+          <span class="bh-nav-group-label">Activity</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'telemetry' || sidebarCollapsed" x-cloak>
-          <a href="/modules/search" class="bh-nav-link {% if activeNav == 'mod-search' %}active{% endif %}">{{ icon('search') }}<span>Search &amp; Indexing</span></a>
-          <a href="/modules/analytics" class="bh-nav-link {% if activeNav == 'mod-analytics' %}active{% endif %}">{{ icon('bar-chart') }}<span>Universal Analytics</span></a>
-          <a href="/modules/quota" class="bh-nav-link {% if activeNav == 'mod-quota' %}active{% endif %}">{{ icon('gauge') }}<span>Quotas &amp; Metering</span></a>
           <a href="/audit" class="bh-nav-link {% if activeNav == 'audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit &amp; Activity</span></a>
         </div>
       </div>
@@ -132,15 +122,11 @@
       <div class="bh-nav-group">
         <button type="button" class="bh-nav-group-head" @click="toggleGroup('services')" :class="{ open: openGroup === 'services' }">
           <span class="bh-nav-group-icon">{{ icon('hard-drive') }}</span>
-          <span class="bh-nav-group-label">Storage &amp; Comms</span>
+          <span class="bh-nav-group-label">Media</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
         <div class="bh-nav-group-items" x-show="openGroup === 'services' || sidebarCollapsed" x-cloak>
           <a href="/media" class="bh-nav-link {% if activeNav == 'media-library' %}active{% endif %}">{{ icon('image') }}<span>Media Library</span></a>
-          <a href="/modules/storage" class="bh-nav-link {% if activeNav == 'mod-storage' %}active{% endif %}">{{ icon('hard-drive') }}<span>Storage Management</span></a>
-          <a href="/modules/media" class="bh-nav-link {% if activeNav == 'mod-media' %}active{% endif %}">{{ icon('video') }}<span>Media Optimization</span></a>
-          <a href="/modules/communication" class="bh-nav-link {% if activeNav == 'mod-communication' %}active{% endif %}">{{ icon('mail') }}<span>Communication Center</span></a>
-          <a href="/modules/tenants" class="bh-nav-link {% if activeNav == 'mod-tenants' %}active{% endif %}">{{ icon('building') }}<span>Tenant Sync (Mod 2)</span></a>
         </div>
       </div>
 
@@ -267,14 +253,14 @@
               <span x-text="sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'"></span>
             </button>
             <div class="bh-dropdown-divider-light"></div>
-            {% if isSuperAdmin %}
+            {% if isSuperAdmin and panelMode != 'tenant_admin' %}
             <a href="/settings" class="bh-quick-item">{{ icon('settings') }}<span>System Settings</span></a>
             <a href="/settings/secrets" class="bh-quick-item">{{ icon('key') }}<span>Secrets Vault</span></a>
             <a href="/operations/jobs" class="bh-quick-item">{{ icon('zap') }}<span>Background Jobs</span></a>
             <a href="/operating-mode" class="bh-quick-item">{{ icon('layers') }}<span>Mode: {{ 'Multi-Tenant' if operatingMode == 'multi_tenant' else 'Single-Tenant' }}</span></a>
             {% else %}
-            <a href="/tenant/settings" class="bh-quick-item">{{ icon('settings') }}<span>Application Settings</span></a>
-            <a href="/tenant/ip-security" class="bh-quick-item">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
+            <a href="/admin/settings" class="bh-quick-item">{{ icon('settings') }}<span>Application Settings</span></a>
+            <a href="/admin/ip-security" class="bh-quick-item">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
             {% endif %}
           </div>
         </div>
@@ -315,64 +301,21 @@
                 {% if panelMode == 'tenant_admin' %}<span class="bh-panel-opt-check">{{ icon('check') }}</span>{% endif %}
               </button>
             </form>
-            {% if isSuperAdmin %}
-            <a href="/modules" class="bh-panel-opt" role="menuitem">
-              <span class="bh-panel-opt-icon">{{ icon('cpu') }}</span>
-              <span class="bh-panel-opt-text">Central Management</span>
-            </a>
-            {% endif %}
             <div class="bh-dropdown-divider-dark"></div>
-            <a href="/public/central-cms" target="_blank" rel="noopener" class="bh-panel-opt bh-panel-opt-live" role="menuitem">
+            <a href="/" target="_blank" rel="noopener" class="bh-panel-opt bh-panel-opt-live" role="menuitem">
               <span class="bh-panel-opt-icon">{{ icon('external-link') }}</span>
               <span class="bh-panel-opt-text">Visit Live Website</span>
             </a>
           </div>
         </div>
 
-        <div class="bh-popover-wrap" @click.outside="appsMenuOpen = false">
-          <button
-            type="button"
-            class="bh-apps-btn"
-            @click="appsMenuOpen = !appsMenuOpen; orgMenuOpen = false; panelMenuOpen = false; quickMenuOpen = false"
-            aria-label="Connected Applications"
-            title="Connected Applications"
-          >
-            {{ icon('grid') }}
-          </button>
-
-          <div class="bh-apps-popover" x-show="appsMenuOpen" x-cloak x-transition.opacity.duration.120ms>
-            <div class="bh-apps-head">
-              <span class="bh-apps-title"><span class="bh-apps-dot"></span>Connected Applications</span>
-              <button type="button" class="bh-apps-close" @click="appsMenuOpen = false" aria-label="Close application launcher">{{ icon('x') }}</button>
-            </div>
-            <div class="bh-apps-body">
-              {% if directoryApps and directoryApps.length %}
-              <div class="bh-apps-list">
-                {% for dApp in directoryApps %}
-                <a href="{{ dApp.launchUrl }}" target="_blank" rel="noopener" class="bh-app-tile">
-                  <span class="bh-app-tile-icon">{{ icon('grid') }}</span>
-                  <span class="bh-app-tile-meta">
-                    <span class="bh-app-tile-name">{{ dApp.name }}</span>
-                    <span class="bh-app-tile-slug">{{ dApp.description or dApp.slug }}</span>
-                  </span>
-                </a>
-                {% endfor %}
-              </div>
-              {% else %}
-              <div class="bh-apps-empty">
-                No directory applications assigned yet. Authorized BasketHunt applications appear here automatically once signed in via a connected Central Accounts Directory.
-              </div>
-              {% endif %}
-            </div>
-          </div>
-        </div>
 
         {% if session %}
         <button
           type="button"
           class="bh-topbar-user"
           @click="accountDrawerOpen = true; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false"
-          aria-label="Open account menu"
+          aria-label="Open account menu" :aria-expanded="accountDrawerOpen"
         >
           <span class="bh-topbar-avatar">
             {% if adminAvatarUrl %}
@@ -382,7 +325,7 @@
             {% endif %}
           </span>
           <span class="bh-hide-sm">{{ session.fullName }}</span>
-          <span class="bh-user-square-icon bh-hide-md"></span>
+          {{ icon('chevron-down') }}
         </button>
         {% endif %}
       </div>

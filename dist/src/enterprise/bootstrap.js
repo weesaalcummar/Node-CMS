@@ -219,7 +219,7 @@ export async function seedEnterpriseBaseline(db, siteName, primaryOrg) {
     const appExists = await db.query(`SELECT app_id FROM ${db.table('applications')} WHERE app_id = ? LIMIT 1`, [DEFAULT_APP_ID]);
     if (appExists.rows.length === 0) {
         await db.query(`INSERT INTO ${db.table('applications')} (app_id, slug, name, description, launch_url, theme_slug, status, ip_fail_closed, created_at, updated_at)
-       VALUES (?, ?, 'Central CMS', 'Core BasketHunt Enterprise CMS application workspace.', '/tenant', 'baskethunt-enterprise', 'active', 1, ?, ?)`, [DEFAULT_APP_ID, DEFAULT_APP_SLUG, now, now]);
+       VALUES (?, ?, 'Central CMS', 'Core BasketHunt Enterprise CMS application workspace.', '/admin', 'baskethunt-enterprise', 'active', 1, ?, ?)`, [DEFAULT_APP_ID, DEFAULT_APP_SLUG, now, now]);
     }
     // Link primary tenant <-> default application
     const taExists = await db.query(`SELECT id FROM ${db.table('tenant_applications')} WHERE tenant_id = ? AND app_id = ? LIMIT 1`, [effectivePrimaryTenantId, DEFAULT_APP_ID]);
@@ -344,12 +344,6 @@ export async function seedEnterpriseBaseline(db, siteName, primaryOrg) {
             await db.query(`INSERT INTO ${db.table('api_operations')} (operation_id, plugin_id, method, path, permission_code, enabled, rate_limit_rpm, idempotent, description, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 60, 1, ?, ?)`, [op.operationId, op.pluginId, op.method, op.path, op.permissionCode, op.enabled, op.description, now]);
         }
-    }
-    // Initial Public Content Gateway announcement (explicitly declared public)
-    const pubExists = await db.query(`SELECT content_id FROM ${db.table('public_content_declarations')} WHERE app_slug = ? AND slug = 'welcome' LIMIT 1`, [DEFAULT_APP_SLUG]);
-    if (pubExists.rows.length === 0) {
-        await db.query(`INSERT INTO ${db.table('public_content_declarations')} (content_id, tenant_id, app_slug, plugin_id, slug, title, meta_description, body_text, visibility, indexable, canonical_url, updated_at)
-       VALUES (?, ?, ?, 'baskethunt-core', 'welcome', 'Welcome to BasketHunt Enterprise CMS', 'Governed public content gateway served by BasketHunt Enterprise CMS.', 'This page is served through the governed Public Content & SEO Gateway. Private administration routes, tenant records, and undeclared plugin data are strictly excluded.', 'public', 1, '/public/central-cms/welcome', ?)`, [`pub_${crypto.randomBytes(6).toString('hex')}`, effectivePrimaryTenantId, DEFAULT_APP_SLUG, now]);
     }
     // Seed one initial Universal Search entry for the primary tenant
     const searchExists = await db.query(`SELECT entry_id FROM ${db.table('search_index_entries')} WHERE tenant_id = ? LIMIT 1`, [effectivePrimaryTenantId]);

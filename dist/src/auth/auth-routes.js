@@ -92,7 +92,7 @@ export function registerAuthRoutes(app, ctx) {
             return reply.redirect('/install');
         }
         if (req.cmsSession) {
-            return reply.redirect(req.cmsSession.role === 'super_admin' ? '/' : '/tenant/users');
+            return reply.redirect(req.cmsSession.role === 'super_admin' ? '/super-admin' : '/admin/users');
         }
         const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
         const query = req.query;
@@ -252,14 +252,14 @@ export function registerAuthRoutes(app, ctx) {
         }
         setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
         setSessionCookie(req, reply, newSession.rawToken);
-        return reply.redirect(admin.role === 'super_admin' ? '/' : '/tenant/users');
+        return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
     });
     // TOTP Step-Up Verification Challenge
     app.get('/login/mfa', async (req, reply) => {
         if (!ctx.configStore.isInstalled())
             return reply.redirect('/install');
         if (req.cmsSession)
-            return reply.redirect(req.cmsSession.role === 'super_admin' ? '/' : '/tenant/users');
+            return reply.redirect(req.cmsSession.role === 'super_admin' ? '/super-admin' : '/admin/users');
         const tx = readEncryptedCookie(req, ctx, MFA_TX_COOKIE);
         if (!tx || Date.now() - tx.createdAt > 5 * 60 * 1000) {
             clearTempCookie(req, reply, MFA_TX_COOKIE);
@@ -358,7 +358,7 @@ export function registerAuthRoutes(app, ctx) {
         }
         setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
         setSessionCookie(req, reply, newSession.rawToken);
-        return reply.redirect(admin.role === 'super_admin' ? '/' : '/tenant/users');
+        return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
     });
     // OIDC Authorization Flow
     app.get('/auth/oidc/login', async (req, reply) => {
@@ -428,7 +428,7 @@ export function registerAuthRoutes(app, ctx) {
             }
             setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
             setSessionCookie(req, reply, newSession.rawToken);
-            return reply.redirect(result.admin.role === 'super_admin' ? '/' : '/tenant/users');
+            return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
         }
         catch (err) {
             const msg = err instanceof Error ? err.message : 'OIDC authentication failed.';
@@ -521,7 +521,7 @@ export function registerAuthRoutes(app, ctx) {
             }
             setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
             setSessionCookie(req, reply, newSession.rawToken);
-            return reply.redirect(result.admin.role === 'super_admin' ? '/' : '/tenant/users');
+            return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
         }
         catch (err) {
             const msg = err instanceof Error ? err.message : 'SAML 2.0 verification failed.';

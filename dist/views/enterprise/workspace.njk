@@ -1,0 +1,12 @@
+{% extends "layouts/base.njk" %}
+{% block body %}
+<main style="max-width:960px;margin:6vh auto;padding:24px">
+  <img src="{{ activeBranding.headerLogoUrl }}" width="166" alt="{{ activeTenant.name }}">
+  <h1>{{ activeTenant.name }}</h1>
+  <div class="bh-grid-3">
+    {% for item in tenantAppMenus %}<a class="bh-panel bh-panel-body" href="/app/{{ item.pluginId }}">{{ item.name }}</a>{% endfor %}
+    {% for item in directoryApps %}<a class="bh-panel bh-panel-body" href="{{ item.launchUrl }}" rel="noopener">{{ item.name }}</a>{% endfor %}
+  </div>
+  {% if not tenantAppMenus.length and not directoryApps.length %}<p>No applications are available yet.</p>{% endif %}
+</main>
+{% endblock %}

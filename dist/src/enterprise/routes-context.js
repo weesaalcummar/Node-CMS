@@ -74,7 +74,7 @@ export function registerContextRoutes(app, ctx) {
                 // Fallback below
             }
         }
-        return reply.redirect(session.role === 'super_admin' ? '/' : '/tenant/users');
+        return reply.redirect(session.role === 'super_admin' ? '/super-admin' : '/admin/users');
     });
     // Administration Panels switcher
     app.post('/context/switch-panel', async (req, reply) => {
@@ -93,10 +93,10 @@ export function registerContextRoutes(app, ctx) {
                 });
             }
             setPanelCookie(req, reply, 'super_admin');
-            return reply.redirect('/');
+            return reply.redirect('/super-admin');
         }
         setPanelCookie(req, reply, 'tenant_admin');
-        return reply.redirect('/tenant/users');
+        return reply.redirect('/admin/users');
     });
     // Global Sign Out Everywhere
     app.post('/logout-all', async (req, reply) => {
