@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import type { AppPaths } from '../core/paths.js';
 import { atomicWriteJson, readJsonIfExists } from '../utilities/fs-safe.js';
@@ -70,7 +72,24 @@ export class ConfigStore {
     if (envSecret && envSecret.length >= 32) return envSecret;
     const cfg = this.get();
     if (cfg?.sessionSecret && cfg.sessionSecret.length >= 32) return cfg.sessionSecret;
-    return crypto.randomBytes(32).toString('hex');
+    // Keep installer signatures valid across requests, workers and restarts.
+    // Publish a fully written key without replacing a concurrent worker's key.
+    const file = path.join(this.paths.configDir, 'installer-secret');
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(this.paths.configDir, {recursive:true, mode:0o750});
+      const tmp = file + '.' + crypto.randomUUID();
+      fs.writeFileSync(tmp, crypto.randomBytes(32).toString('hex'), {flag:'wx', mode:0o600});
+      try {
+        fs.linkSync(tmp, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      } finally {
+        fs.unlinkSync(tmp);
+      }
+    }
+    const secret = fs.readFileSync(file, 'utf8');
+    if (!/^[a-f0-9]{64}$/.test(secret)) throw new Error('Invalid installer signing secret.');
+    return secret;
   }
 
   public getCurrentVersion(): string {

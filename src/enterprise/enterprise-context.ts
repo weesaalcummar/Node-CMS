@@ -312,7 +312,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     header_logo_ref: null,
     collapse_logo_ref: null,
     favicon_ref: null,
-    headerLogoUrl: '/assets/images/baskethunt-wordmark.svg',
+    headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: '/assets/images/logo-mark.svg',
     faviconUrl: '/assets/images/logo-mark.svg',
     hasCustomHeaderLogo: false,
@@ -340,7 +340,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     header_logo_ref: headerRef,
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
-    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : '/assets/images/baskethunt-wordmark.svg',
+    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
     faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/logo-mark.svg',
     hasCustomHeaderLogo: hasHeader,
@@ -403,7 +403,7 @@ export async function buildEnterpriseViewData(
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader
       ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}`
-      : '/assets/images/baskethunt-wordmark.svg',
+      : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse
       ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}`
       : '/assets/images/logo-mark.svg',

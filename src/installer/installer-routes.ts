@@ -1,16 +1,18 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import {
   CMS_VERSION,
+  CSRF_COOKIE_NAME,
   PRODUCT_NAME,
   SUPPORTED_LANGUAGES,
   SUPPORTED_TIMEZONES,
 } from '../core/constants.js';
 import { runSystemChecks } from '../installer/checks.js';
 import {
-  ensurePreAuthCsrfCookie,
-  extractCsrfFromRequest,
-  verifyPreAuthCsrf,
+  generateSignedCsrfToken,
+  verifySignedCsrfToken,
+  resolveCookieOptions,
+  isSameOriginRequest,
 } from '../middleware/security.js';
 
 import { InstallerDiagnosticError } from './installer-service.js';
@@ -19,11 +21,39 @@ import { formatFingerprint, parseAndValidateEd25519PublicKey } from '../updater/
 export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): void {
   const allowSqliteDriver = () => process.env.BH_ALLOW_SQLITE_TEST === 'true';
 
+  function issueToken(req: FastifyRequest, reply: FastifyReply) {
+    const token = generateSignedCsrfToken(ctx.configStore.getSessionSecret());
+    reply.setCookie(CSRF_COOKIE_NAME, token, resolveCookieOptions(req, 4 * 3600));
+    return token;
+  }
+
+  function originAllowed(req: FastifyRequest) {
+    return req.headers.origin !== 'null' && req.headers['sec-fetch-site'] !== 'cross-site' && isSameOriginRequest(req);
+  }
+
+  const originError = 'Installer origin mismatch. Check APP_URL and the public Host forwarded by the reverse proxy.';
+  function checkInstaller(req: FastifyRequest) {
+    if (!originAllowed(req)) return {code:'INSTALL_ORIGIN', error:originError};
+    const body = req.body as Record<string, unknown> | undefined;
+    // Some proxies drop custom headers. Accept only a signed, unexpired body or header token.
+    const token = req.headers['x-csrf-token'] || body?._csrf;
+    if (typeof token !== 'string' || !verifySignedCsrfToken(token, ctx.configStore.getSessionSecret())) {
+      return {code:'INSTALL_CSRF', error:'Installer token expired. Please try again.'};
+    }
+    return null;
+  }
+
+  app.get('/install/csrf', async (req, reply) => {
+    if (ctx.configStore.isInstalled()) return reply.code(403).send({ok:false,error:'Installer is disabled.'});
+    if (!originAllowed(req)) return reply.code(403).send({ok:false,code:'INSTALL_ORIGIN',error:originError});
+    return reply.header('Cache-Control','private, no-store').send({csrf:issueToken(req, reply)});
+  });
+
   app.get('/install', async (req, reply) => {
     if (ctx.configStore.isInstalled()) {
       return reply.redirect('/login');
     }
-    const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
+    const csrfToken = issueToken(req, reply);
     const sysChecks = runSystemChecks(ctx.paths);
     const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0]?.trim();
     const proto = protoHeader === 'https' || protoHeader === 'http' ? protoHeader : req.protocol;
@@ -58,12 +88,11 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
     if (ctx.configStore.isInstalled()) {
       return reply.code(403).send({ ok: false, error: 'Installer is permanently disabled.' });
     }
-    const secret = ctx.configStore.getSessionSecret();
-    ensurePreAuthCsrfCookie(req, reply, secret);
-    if (!verifyPreAuthCsrf(req, req.cookies?.['bh_cms_csrf'], extractCsrfFromRequest(req), secret)) {
+    const failure = checkInstaller(req);
+    if (failure) {
       return reply.code(403).view('installer/partials/db-test.njk', {
         ok: false,
-        error: 'Your session expired. Please refresh the page and try again.',
+        ...failure,
       });
     }
 
@@ -109,12 +138,11 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
     if (ctx.configStore.isInstalled()) {
       return reply.code(403).send({ ok: false, error: 'Installer is permanently disabled.' });
     }
-    const secret = ctx.configStore.getSessionSecret();
-    ensurePreAuthCsrfCookie(req, reply, secret);
-    if (!verifyPreAuthCsrf(req, req.cookies?.['bh_cms_csrf'], extractCsrfFromRequest(req), secret)) {
+    const failure = checkInstaller(req);
+    if (failure) {
       return reply.code(403).send({
         ok: false,
-        error: 'Your security token expired. Please refresh the page and try again.',
+        ...failure,
       });
     }
 
@@ -141,12 +169,11 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
     if (ctx.configStore.isInstalled()) {
       return reply.code(403).send({ ok: false, error: 'CMS is already installed.' });
     }
-    const secret = ctx.configStore.getSessionSecret();
-    ensurePreAuthCsrfCookie(req, reply, secret);
-    if (!verifyPreAuthCsrf(req, req.cookies?.['bh_cms_csrf'], extractCsrfFromRequest(req), secret)) {
+    const failure = checkInstaller(req);
+    if (failure) {
       return reply.code(403).send({
         ok: false,
-        error: 'Your security token expired. Please refresh the page and try again.',
+        ...failure,
       });
     }
 

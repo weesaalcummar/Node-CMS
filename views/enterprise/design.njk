@@ -93,7 +93,7 @@
           {% endif %}
         </div>
         <div class="bh-brand-preview-box">
-          <img src="{{ activeBranding.headerLogoUrl if activeBranding else '/assets/images/baskethunt-wordmark.svg' }}" alt="Header Logo Preview" />
+          <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" />
         </div>
         <form method="post" action="/design/branding-asset?slot=header_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop wide logo or click', hint='Recommended: 180×36 px PNG/SVG', submitLabel='Update Header Logo', compact=true) }}
