@@ -73,6 +73,14 @@ test('v1.1.6 Update Center UX: CMS_VERSION source of truth (even with stale conf
     assert.equal(rOlder.statusCode, 200);
     assert.match(rOlder.body, /Your BasketHunt CMS is up to date\./);
 
+    const staleSelection = await app.inject({
+      method: 'POST', url: '/super-admin/updates/git/download',
+      headers: { ...headers, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ _csrf: session.csrfToken, target_sha: sha115 }).toString(),
+    });
+    assert.equal(staleSelection.statusCode, 400);
+    assert.match(staleSelection.body, /no longer eligible/);
+
     // 3. Running 1.1.6 + genuinely newer 1.2.0 and 1.2.1 -> 2 updates + sequential enforcement
     const sha120 = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
     const sha121 = '1111111111111111111111111111111111111111';

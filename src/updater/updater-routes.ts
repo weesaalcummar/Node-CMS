@@ -90,7 +90,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
         const meta = getStructuredReleaseMetadata(item.version, {
           appRoot: ctx.paths.appRoot,
           releasesRoot: ctx.paths.releasesRoot,
-          published: 'metadata' in item ? item.metadata : undefined,
+          published: gitState.incoming?.find(entry => entry.sha === item.sha)?.metadata,
           date: item.date,
           fallbackNotes: staged?.releaseNotes || item.summary,
           migrationRequired: pendingMigrations.pendingCount > 0 ? true : undefined,
@@ -619,7 +619,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           const chosenMeta = getStructuredReleaseMetadata(chosen.version, {
             appRoot: ctx.paths.appRoot,
             releasesRoot: ctx.paths.releasesRoot,
-            published: 'metadata' in chosen ? chosen.metadata : undefined,
+            published: gitState.incoming?.find(entry => entry.sha === chosen.sha)?.metadata,
             date: chosen.date,
           });
           const compat = isReleaseCompatibleWithInstalled(chosenMeta, installedVersion);
@@ -629,7 +629,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           const canCumulative =
             eligible.length === 1 ||
             eligible.every((b) => {
-              const m = getStructuredReleaseMetadata(b.version, { published: 'metadata' in b ? b.metadata : undefined, appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
+              const m = getStructuredReleaseMetadata(b.version, { published: gitState.incoming?.find(entry => entry.sha === b.sha)?.metadata, appRoot: ctx.paths.appRoot, releasesRoot: ctx.paths.releaseDir });
               return isReleaseCompatibleWithInstalled(m, installedVersion).compatible && m.cumulativeUpgradeSupported && !m.requiresSequentialFrom?.length;
             });
           if (!canCumulative && eligible[0] && chosen.sha !== eligible[0].sha) {
