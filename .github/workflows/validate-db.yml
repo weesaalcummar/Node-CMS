@@ -1,4 +1,4 @@
-name: Database Integration Validation (MariaDB 10.11 & MySQL 8.0)
+name: Pre-Production Validation (DB Integration, Full Suite & Packaging)
 
 on:
   workflow_dispatch:
@@ -58,3 +58,47 @@ jobs:
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
         run: npx tsx --test tests/mariadb-compatibility.test.ts
+
+  full-suite-and-packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Clean install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Build & Package Production Artifacts (Validation Only)
+        run: |
+          npm run build
+          npm run release:build
+          npm run update:release
+
+      - name: Run Complete Automated Test Suite
+        run: npm test
+
+      - name: Validate Isolated Production Tree & Startup Preflight
+        run: |
+          npm run prod:prepare -- --out /tmp/bh-prod-stage
+          STAGE_TEST=$(mktemp -d)
+          cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
+          cd "$STAGE_TEST"
+          rm -rf node_modules
+          npm ci --omit=dev --no-audit --no-fund
+          BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
+          PORT=39889 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
+          PID=$!
+          sleep 2
+          curl -sf http://127.0.0.1:39889/livez | grep -q '"live":true'
+          kill "$PID"
+          wait "$PID" || true
+          rm -rf "$STAGE_TEST"

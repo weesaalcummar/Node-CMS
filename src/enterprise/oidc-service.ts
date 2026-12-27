@@ -821,17 +821,11 @@ export async function handleOidcCallback(
 
   let adminRow = existingBySub.rows[0];
   if (!adminRow && cfg.preset && cfg.preset !== primaryProvider) {
-    // Only permit one-time legacy preset migration when issuer provenance matches the preset's expected issuer host or explicit linking is enabled
+    // Require exact validated issuer identity (including full path) for legacy preset migration;
+    // never match solely on origin or general trusted-email-linking.
     const presetDefaultIssuer = (OIDC_PRESETS[cfg.preset]?.issuer || '').trim().replace(/\/+$/, '');
-    let sameIssuerOrigin = false;
-    try {
-      if (presetDefaultIssuer && issuerKey) {
-        sameIssuerOrigin = new URL(presetDefaultIssuer).origin === new URL(issuerKey).origin;
-      }
-    } catch {
-      sameIssuerOrigin = false;
-    }
-    if (sameIssuerOrigin || cfg.allowTrustedEmailLinking) {
+    const exactIssuerMatch = Boolean(presetDefaultIssuer && issuerKey && presetDefaultIssuer === issuerKey);
+    if (exactIssuerMatch) {
       const legacyPresetMatch = await db.query<{
         id: number;
         email: string;

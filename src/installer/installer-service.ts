@@ -15,7 +15,7 @@ import { directoryStorageCommMigration } from '../../migrations/0004_directory_s
 import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_enterprise_rbac_saml_tenant_isolation.js';
 import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
 import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
-import { updateTrustAndTenantProfileMigration } from '../../migrations/0008_update_trust_and_tenant_profile.js';
+import { ALL_CMS_MIGRATIONS } from '../database/all-migrations.js';
 import { getPrimaryTenantId, PRIMARY_TENANT_ID, seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { parseAndValidateEd25519PublicKey } from '../updater/crypto.js';
 import { UpdateTrustStore } from '../updater/trust-store.js';
@@ -509,17 +509,8 @@ export class InstallerService {
       // 2. Run version-controlled schema migrations (skips verified applied migrations, safely retries failed/missing ones)
       currentOp = 'schema_migration';
       const migrationEngine = new MigrationEngine(adapter, this.paths.updateStateDir);
-      await migrationEngine.runUp([
-        initialSchemaMigration,
-        enterpriseCmsSchemaMigration,
-        tenantIsolationAndBrandingMigration,
-        directoryStorageCommMigration,
-        enterpriseRbacSamlIsolationMigration,
-        centralMediaManagementMigration,
-        vpnIpSecurityAndHealthMigration,
-        updateTrustAndTenantProfileMigration,
-      ]);
-      steps.push('Executed database schema migrations (0001 - 0008)');
+      await migrationEngine.runUp(ALL_CMS_MIGRATIONS);
+      steps.push(`Executed database schema migrations (${ALL_CMS_MIGRATIONS.length})`);
 
       // 3. Generate secure secrets & installation ID
       currentOp = 'seed_installation';

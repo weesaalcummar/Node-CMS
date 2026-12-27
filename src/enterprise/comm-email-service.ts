@@ -1561,38 +1561,56 @@ export async function enqueueCommMessage(
   }
 
   const messageId = `msg_${crypto.randomBytes(8).toString('hex')}`;
-  await db.query(
-    `INSERT INTO ${db.table('comm_messages')}
-      (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 0, ?, ?)`,
-    [
-      messageId,
-      idempotencyKey,
-      params.tenantId,
-      params.channelKey,
-      params.recipient,
-      (params.subject || params.body).slice(0, 120),
-      params.channelKey,
-      null,
-      new Date().toISOString(),
-    ]
-  );
+  let job: { jobId: string; deduplicated: boolean };
+  await db.beginTransaction();
+  try {
+    await db.query(
+      `INSERT INTO ${db.table('comm_messages')}
+        (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 0, ?, ?)`,
+      [
+        messageId,
+        idempotencyKey,
+        params.tenantId,
+        params.channelKey,
+        params.recipient,
+        (params.subject || params.body).slice(0, 120),
+        params.channelKey,
+        null,
+        new Date().toISOString(),
+      ]
+    );
 
-  const job = await ctx.jobsCache.enqueue({
-    queueName: 'communication',
-    jobType: 'comm_dispatch',
-    tenantId: params.tenantId,
-    idempotencyKey: `comm:${idempotencyKey}`,
-    maxAttempts: Math.min(5, Math.max(1, params.maxAttempts ?? 3)),
-    payload: {
-      messageId,
-      channelKey: params.channelKey,
-      recipient: params.recipient,
-      subject: params.subject || '',
-      body: params.body,
-      idempotencyKey,
-    },
-  });
+    job = await ctx.jobsCache.enqueue({
+      queueName: 'communication',
+      jobType: 'comm_dispatch',
+      tenantId: params.tenantId,
+      idempotencyKey: `comm:${idempotencyKey}`,
+      maxAttempts: Math.min(5, Math.max(1, params.maxAttempts ?? 3)),
+      payload: {
+        messageId,
+        channelKey: params.channelKey,
+        recipient: params.recipient,
+        subject: params.subject || '',
+        body: params.body,
+        idempotencyKey,
+      },
+    });
+    await db.commit();
+  } catch (err) {
+    await db.rollback().catch(() => {});
+    const errMsg = err instanceof Error ? err.message : String(err);
+    if (/UNIQUE constraint|Duplicate entry|ER_DUP_ENTRY|SQLITE_CONSTRAINT/i.test(errMsg)) {
+      const raceExisting = await db.query<{ message_id: string; status: string }>(
+        `SELECT message_id, status FROM ${db.table('comm_messages')} WHERE tenant_id = ? AND idempotency_key = ? LIMIT 1`,
+        [params.tenantId, idempotencyKey]
+      );
+      if (raceExisting.rows[0]) {
+        return { messageId: raceExisting.rows[0].message_id, status: raceExisting.rows[0].status, jobId: null, deduplicated: true };
+      }
+    }
+    throw err;
+  }
 
   setImmediate(() => {
     void ctx.jobsCache.processNextBatch(5).catch(() => {});

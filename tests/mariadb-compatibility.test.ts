@@ -406,7 +406,7 @@ test('SQLite partial installation mid-0003 resumes cleanly without duplicate adm
       const migrations = await verifyDb.query<{ id: string; status: string }>(
         `SELECT id, status FROM "${verifyDb.table('schema_migrations')}" ORDER BY id ASC`
       );
-      assert.equal(migrations.rows.length, 8);
+      assert.equal(migrations.rows.length, 9);
       assert.ok(migrations.rows.every((r) => r.status === 'applied'));
 
       const admins = await verifyDb.query<{ email: string }>(

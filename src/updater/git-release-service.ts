@@ -18,6 +18,8 @@ import { atomicWriteJson, readJsonIfExists, removeDirectorySafe, resolveConfined
 import { loadTrustedPublicKeys, verifyManifestSignature } from './crypto.js';
 import { extractTarGzSecure } from './tar-extract.js';
 import { ConflictError, UpdateError, ValidationError } from '../core/errors.js';
+import { CMS_VERSION } from '../core/constants.js';
+import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled, type StructuredReleaseMetadata } from './release-catalog.js';
 
 export interface GitUpdateState {
   remoteUrl: string;
@@ -310,6 +312,7 @@ export class GitReleaseService {
     if (!targetId) {
       throw new ValidationError('No staged release is available to schedule.');
     }
+    this.validateReleaseCompatibilityOrThrow(targetId);
     const next = this.updatePolicy({
       scheduledAt: new Date(ts).toISOString(),
       scheduledReleaseId: targetId,
@@ -619,6 +622,39 @@ export class GitReleaseService {
     };
   }
 
+  public validateReleaseCompatibilityOrThrow(releaseIdOrDir: string, explicitVersion?: string): void {
+    const installedVer = semver.valid(CMS_VERSION) || '1.0.0';
+    const isDir = fs.existsSync(releaseIdOrDir) && fs.statSync(releaseIdOrDir).isDirectory();
+    const metaPath = isDir
+      ? path.join(releaseIdOrDir, 'release-metadata.json')
+      : path.join(this.opts.paths.releaseDir, releaseIdOrDir, 'release-metadata.json');
+    const regEntry = !isDir ? this.opts.releaseManager.getRegistryEntry(releaseIdOrDir) : null;
+    const targetVer = semver.valid(explicitVersion || regEntry?.version || '');
+
+    if (targetVer && semver.lt(targetVer, installedVer)) {
+      throw new UpdateError(`Cannot install older version v${targetVer} over running v${installedVer}. Use Rollback instead.`, 'compatibility');
+    }
+    if (targetVer && semver.eq(targetVer, installedVer)) {
+      return; // Same-version maintenance/repair build
+    }
+    if (fs.existsSync(metaPath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<StructuredReleaseMetadata>;
+        const meta = getStructuredReleaseMetadata(targetVer || raw.version, {
+          appRoot: isDir ? releaseIdOrDir : path.join(this.opts.paths.releaseDir, releaseIdOrDir),
+          date: raw.releaseDate,
+        });
+        const compat = isReleaseCompatibleWithInstalled(meta, installedVer);
+        if (!compat.compatible) {
+          throw new UpdateError(compat.reason || 'Release failed compatibility check.', 'compatibility');
+        }
+        return;
+      } catch (err) {
+        if (err instanceof UpdateError) throw err;
+      }
+    }
+  }
+
   public async downloadAndStageUpdate(options?: { skipNpmInstall?: boolean; actor?: string; targetSha?: string }): Promise<ReleaseRegistryEntry> {
     acquireExclusiveLock(
       this.getLockPath(),
@@ -741,6 +777,7 @@ export class GitReleaseService {
           'node-compatibility'
         );
       }
+      this.validateReleaseCompatibilityOrThrow(tempCloneDir, appVersion);
 
       // Check required compiled runtime files
       const requiredFiles = [
@@ -965,6 +1002,7 @@ export class GitReleaseService {
       if (regEntry && regEntry.validationStatus !== 'valid') {
         throw new UpdateError(`Release ${targetId} failed validation and cannot be activated.`, 'activate');
       }
+      this.validateReleaseCompatibilityOrThrow(targetId, regEntry?.version);
 
       const cfg = this.opts.configStore.get();
       if (!cfg?.installed) {

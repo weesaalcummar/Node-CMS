@@ -325,7 +325,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
   }
 });
 
-test('GitReleaseService surfaces sanitized downloadError, cleans partial staging dirs, and supports v1.0.0 -> v1.1.0 upgrade & rollback', async () => {
+test('GitReleaseService surfaces sanitized downloadError, cleans partial staging dirs, and supports v1.0.0 -> v1.2.0 upgrade & rollback', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   const appRoot = createTempDir('bh-upgrade-v110-');
   const remoteBareDir = createTempDir('bh-upgrade-bare-');
@@ -371,8 +371,8 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     execFileSync('git', ['push', '-u', 'origin', 'production'], { cwd: workDir });
     const v100Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
 
-    // Broken v1.1.0 build missing dist/src/server.js -> must fail cleanly with sanitized downloadError
-    writeBuild('1.1.0', true);
+    // Broken v1.2.0 build missing dist/src/server.js -> must fail cleanly with sanitized downloadError
+    writeBuild('1.2.0', true);
     execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
 
     process.env.BH_GIT_REMOTE_URL = remoteBareDir;
@@ -398,8 +398,8 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.ok(failedState.downloadError && failedState.downloadError.includes('validating metadata failed'));
     assert.equal(fs.readdirSync(ctx.paths.releasesRoot).length, 1, 'Failed staging must not leave partial dirs');
 
-    // Fix v1.1.0 build and stage + activate
-    writeBuild('1.1.0', false);
+    // Fix v1.2.0 build and stage + activate
+    writeBuild('1.2.0', false);
     execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
     const v110Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
 
@@ -408,7 +408,7 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.equal(checkRes.availableCommitSha, v110Sha);
 
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' });
-    assert.equal(staged.version, '1.1.0');
+    assert.equal(staged.version, '1.2.0');
     assert.equal(ctx.gitReleaseService.getState().downloadError, null);
 
     await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });
@@ -419,7 +419,7 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     const afterCheck = await ctx.gitReleaseService.checkForUpdates();
     assert.equal(afterCheck.lastCheckStatus, 'up_to_date');
 
-    // Rollback to v1.0.0 and reinstall v1.1.0
+    // Rollback to v1.0.0 and reinstall v1.2.0
     await ctx.gitReleaseService.rollbackRelease({ targetReleaseId: path.basename(v100Dir), actor: 'owner@upgrade.test', skipRestart: true });
     assert.equal(ctx.releaseManager.getActiveVersion(), path.basename(v100Dir));
     await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });

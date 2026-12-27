@@ -43,6 +43,7 @@ export interface MediaRecord {
   source_context: MediaSourceContext | string;
   storage_ref: string;
   provider: string;
+  provider_config_id?: string | null;
   bucket: string | null;
   etag: string | null;
   mime_type: string;
@@ -227,6 +228,7 @@ interface RawMediaRow {
   source_context?: string | null;
   storage_ref: string;
   provider: string;
+  provider_config_id?: string | null;
   bucket?: string | null;
   etag?: string | null;
   mime_type: string;
@@ -267,6 +269,7 @@ function mapMediaRow(row: RawMediaRow, extMeta?: MediaExtendedMeta): MediaRecord
     source_context: row.source_context || 'library',
     storage_ref: row.storage_ref,
     provider: row.provider || 'local',
+    provider_config_id: row.provider_config_id || null,
     bucket: row.bucket || null,
     etag: row.etag || null,
     mime_type: row.mime_type || 'application/octet-stream',
@@ -402,6 +405,7 @@ export class MediaService {
 
     const storageState = await getStorageState(this.ctx);
     let usedProvider = 'local';
+    let usedProviderConfigId: string | null = null;
     let bucket: string | null = null;
     let etag: string | null = null;
     let storageRef = `${params.tenantId}/${storedName}`;
@@ -415,6 +419,7 @@ export class MediaService {
         contentType: finalMime,
       });
       usedProvider = storageState.activeProvider;
+      usedProviderConfigId = storageState.config.configId || null;
       bucket = uploaded.bucket;
       etag = uploaded.etag;
       storageRef = uploaded.objectKey;
@@ -435,8 +440,8 @@ export class MediaService {
     await db.query(
       `INSERT INTO ${db.table('storage_files')}
         (file_id, tenant_id, app_id, owner_email, original_name, title, alt_text, caption, source_context,
-         storage_ref, provider, bucket, etag, mime_type, size_bytes, checksum_sha256, visibility, category, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         storage_ref, provider, provider_config_id, bucket, etag, mime_type, size_bytes, checksum_sha256, visibility, category, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         fileId,
         params.tenantId,
@@ -449,6 +454,7 @@ export class MediaService {
         sourceContext,
         storageRef,
         usedProvider,
+        usedProviderConfigId,
         bucket,
         etag,
         finalMime,
@@ -629,6 +635,7 @@ export class MediaService {
           tenantId: item.tenant_id,
           storageRef: item.storage_ref,
           provider: item.provider,
+          providerConfigId: (item as RawMediaRow).provider_config_id || null,
         });
         if (cloudObj) {
           return {
@@ -746,6 +753,7 @@ export class MediaService {
           tenantId: existing.tenant_id,
           storageRef: existing.storage_ref,
           provider: existing.provider,
+          providerConfigId: (existing as RawMediaRow).provider_config_id || null,
         });
       } catch {
         // Proceed with cleanup if cloud object was already purged

@@ -7,6 +7,7 @@ import { enterpriseRbacSamlIsolationMigration } from '../../migrations/0005_ente
 import { centralMediaManagementMigration } from '../../migrations/0006_central_media_management.js';
 import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_security_and_health.js';
 import { updateTrustAndTenantProfileMigration } from '../../migrations/0008_update_trust_and_tenant_profile.js';
+import { commOutboxIdempotencyAndStorageConfigsMigration } from '../../migrations/0009_comm_outbox_idempotency_and_storage_configs.js';
 
 export const ALL_CMS_MIGRATIONS: MigrationDefinition[] = [
   initialSchemaMigration,
@@ -17,6 +18,7 @@ export const ALL_CMS_MIGRATIONS: MigrationDefinition[] = [
   centralMediaManagementMigration,
   vpnIpSecurityAndHealthMigration,
   updateTrustAndTenantProfileMigration,
+  commOutboxIdempotencyAndStorageConfigsMigration,
 ];
 
 export const RUNTIME_ADDITIVE_MIGRATIONS: MigrationDefinition[] = [
@@ -27,4 +29,5 @@ export const RUNTIME_ADDITIVE_MIGRATIONS: MigrationDefinition[] = [
   centralMediaManagementMigration,
   vpnIpSecurityAndHealthMigration,
   updateTrustAndTenantProfileMigration,
+  commOutboxIdempotencyAndStorageConfigsMigration,
 ];

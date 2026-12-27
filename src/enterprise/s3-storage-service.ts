@@ -7,6 +7,7 @@ import { sha256File } from '../updater/crypto.js';
 export type StorageProviderType = 'local' | 'cloudflare_r2' | 'amazon_s3' | 's3_compatible';
 
 export interface StorageProviderConfig {
+  configId?: string;
   providerType: StorageProviderType;
   providerLabel: string;
   bucket: string;
@@ -362,7 +363,9 @@ export async function saveStorageConfiguration(
     throw new Error('Access Key ID and Secret Access Key are required.');
   }
 
+  const configId = `scfg_${crypto.randomBytes(6).toString('hex')}`;
   const nextConfig: StorageProviderConfig = {
+    configId,
     providerType,
     providerLabel,
     bucket,
@@ -393,7 +396,12 @@ export async function saveStorageConfiguration(
       now,
     ]
   );
-  // Persist provider-keyed configuration snapshot so historical objects remain readable after provider switching
+  // Persist provider-keyed AND versioned config snapshot so historical objects remain accessible even across different buckets of the same provider type
+  const verKey = `storage_config_ver:${configId}`;
+  await db.query(
+    `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_providers', ?)`,
+    [verKey, JSON.stringify(nextConfig), now]
+  );
   const provKey = `storage_provider_cfg:${providerType}`;
   const exProv = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [provKey]);
   if (exProv.rows[0]) {
@@ -592,8 +600,21 @@ export async function uploadObjectToCloud(params: {
   return { bucket: cfg.bucket, objectKey, etag };
 }
 
-async function getStorageConfigForProvider(ctx: AppContext, provider: string): Promise<StorageProviderConfig> {
+async function getStorageConfigForProvider(
+  ctx: AppContext,
+  provider: string,
+  providerConfigId?: string | null
+): Promise<StorageProviderConfig> {
   const db = ctx.dbManager.get();
+  if (providerConfigId) {
+    const verRes = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
+      [`storage_config_ver:${providerConfigId}`]
+    );
+    if (verRes.rows[0]?.setting_value) {
+      return normalizeStorageConfig(verRes.rows[0].setting_value);
+    }
+  }
   if (provider && provider !== 'local') {
     const res = await db.query<{ setting_value: string }>(
       `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
@@ -611,8 +632,9 @@ export async function downloadObjectFromCloud(params: {
   tenantId: string;
   storageRef: string;
   provider: string;
+  providerConfigId?: string | null;
 }): Promise<{ body: Buffer; contentType: string | null } | null> {
-  const cfg = await getStorageConfigForProvider(params.ctx, params.provider);
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider, params.providerConfigId);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return null;
   }
@@ -641,8 +663,9 @@ export async function deleteObjectFromCloud(params: {
   tenantId: string;
   storageRef: string;
   provider: string;
+  providerConfigId?: string | null;
 }): Promise<boolean> {
-  const cfg = await getStorageConfigForProvider(params.ctx, params.provider);
+  const cfg = await getStorageConfigForProvider(params.ctx, params.provider, params.providerConfigId);
   if (!cfg.bucket || !cfg.endpoint || !cfg.accessKeySecretId || !cfg.secretKeySecretId) {
     return false;
   }
@@ -996,15 +1019,21 @@ export async function runCheckpointedCloudMigration(
         data: buf,
         contentType: row.mime_type,
       });
-      const remoteObj = await downloadObjectFromCloud({ ctx, tenantId, storageRef: uploaded.objectKey, provider: stateCfg.activeProvider });
+      const remoteObj = await downloadObjectFromCloud({
+        ctx,
+        tenantId,
+        storageRef: uploaded.objectKey,
+        provider: stateCfg.activeProvider,
+        providerConfigId: stateCfg.config.configId || null,
+      });
       const remoteSha = remoteObj ? crypto.createHash('sha256').update(remoteObj.body).digest('hex') : '';
       if (!remoteObj || remoteSha !== localSha) {
         state.failed++;
         continue;
       }
       await db.query(
-        `UPDATE ${db.table('storage_files')} SET storage_ref = ?, provider = ?, bucket = ?, etag = ?, checksum_sha256 = ? WHERE file_id = ? AND tenant_id = ?`,
-        [uploaded.objectKey, stateCfg.activeProvider, uploaded.bucket, uploaded.etag, localSha, row.file_id, tenantId]
+        `UPDATE ${db.table('storage_files')} SET storage_ref = ?, provider = ?, provider_config_id = ?, bucket = ?, etag = ?, checksum_sha256 = ? WHERE file_id = ? AND tenant_id = ?`,
+        [uploaded.objectKey, stateCfg.activeProvider, stateCfg.config.configId || null, uploaded.bucket, uploaded.etag, localSha, row.file_id, tenantId]
       );
       state.completed++;
       state.lastFileId = row.file_id;
@@ -1038,7 +1067,7 @@ export async function rollbackCloudMigration(ctx: AppContext, tenantId: string):
     const localPath = path.resolve(mediaRoot, entry.originalStorageRef);
     if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) continue;
     await db.query(
-      `UPDATE ${db.table('storage_files')} SET provider = ?, storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
+      `UPDATE ${db.table('storage_files')} SET provider = ?, provider_config_id = NULL, storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
       [entry.originalProvider, entry.originalStorageRef, entry.fileId, tenantId]
     );
     reverted++;

@@ -171,14 +171,14 @@ test('v1.1.5 Full HTTP Workflows: Auto-worker Comm Outbox, Storage Checkpointed 
     await saveStorageConfiguration(
       ctx,
       {
-        providerType: 'cloudflare_r2',
+        providerType: 's3_compatible',
         bucket: 'bh-bucket-b',
-        region: 'auto',
+        region: 'us-west-2',
         endpoint: `http://127.0.0.1:${s3Port}`,
         forcePathStyle: true,
-        prefix: 'r2',
-        accessKeyId: 'AKIA_R2',
-        secretAccessKey: 'SECRET_R2',
+        prefix: 'acct-b',
+        accessKeyId: 'AKIA_B',
+        secretAccessKey: 'SECRET_B',
       },
       'owner@http.local'
     );
@@ -192,7 +192,8 @@ test('v1.1.5 Full HTTP Workflows: Auto-worker Comm Outbox, Storage Checkpointed 
       mimeType: 'text/plain',
       buffer: Buffer.from('from-provider-B'),
     });
-    assert.equal(objB.provider, 'cloudflare_r2');
+    assert.equal(objB.provider, 's3_compatible');
+    assert.notEqual(objA.storage_ref, objB.storage_ref);
 
     const readA = await app.inject({ method: 'GET', url: `/media/file/${objA.file_id}`, headers: saHeaders });
     const readB = await app.inject({ method: 'GET', url: `/media/file/${objB.file_id}`, headers: saHeaders });
