@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.3 — 2026-12-27
+
+Critical production dependency & Update Center hotfix:
+
+- **Lockfile & Production Dependency Separation**: Repaired root `package-lock.json` for `npm@11` (Node.js 24.x) cross-platform optional dependencies and updated `tools/prepare-production-tree.mjs` to generate a dedicated production-only `package.json` and `package-lock.json` on the `production` branch (excluding build-time `devDependencies` such as Tailwind CSS, Vite, Rolldown, TypeScript, and Lightning CSS)
+- **CI Pipeline Validation**: Removed the `npm@10.9.8` downgrade in `.github/workflows/deploy-production.yml` so CI validates `npm ci --omit=dev` using Node.js 24's bundled `npm` on the exact final production tree and extracted release ZIP
+- **Structured Update Center Error Handling & Stage Visibility**: Replaced raw `npm` error banners with structured diagnostics (`Update preparation failed`, `UPDATE_DEPENDENCY_LOCK_MISMATCH`, `Retry`, `Check for a newer release`, `Clear failed staging files`, `Download sanitized diagnostic logs`, collapsible technical details) and retained `lastSuccessfulStage` and `downloadProgress` on failure
+
 ## 1.1.2 — 2026-12-27
 
 Refinement release for sidebar ergonomics, navigation persistence, Module Center isolation, Media Library UX, and layered media metadata automation:

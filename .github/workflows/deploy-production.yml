@@ -53,7 +53,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install -g npm@10.9.8
+          node -v
+          npm -v
           npm ci --no-audit --no-fund
 
       - name: Run MariaDB & MySQL live integration tests
@@ -79,7 +80,8 @@ jobs:
 
       - name: Clean dependency installation
         run: |
-          npm install -g npm@10.9.8
+          node -v
+          npm -v
           npm ci --no-audit --no-fund
 
       - name: Type check
@@ -114,9 +116,12 @@ jobs:
 
       - name: Validate production dependency installation and smoke test
         run: |
+          node -v
+          npm -v
           STAGE_TEST=$(mktemp -d)
           cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
           cd "$STAGE_TEST"
+          rm -rf node_modules
           npm ci --omit=dev --no-audit --no-fund
           BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
           PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
@@ -128,6 +133,11 @@ jobs:
           kill "$PID"
           wait "$PID" || true
           rm -rf "$STAGE_TEST"
+          # Also validate extracted fresh install ZIP boots cleanly without npm install
+          ZIP_TEST=$(mktemp -d)
+          unzip -q "$GITHUB_WORKSPACE"/artifacts/production/BasketHunt-CMS-*-linux-x64.zip -d "$ZIP_TEST"
+          (cd "$ZIP_TEST" && BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }")
+          rm -rf "$ZIP_TEST"
 
       - name: Publish validated build to production branch
         if: github.ref == 'refs/heads/main'

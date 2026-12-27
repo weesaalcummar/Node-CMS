@@ -189,9 +189,31 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     await assert.rejects(() => ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@restricted.test' }));
     const failedState = ctx.gitReleaseService.getState();
     assert.equal(failedState.downloadStage, 'failed');
-    assert.match(failedState.downloadError || '', /extracting archive failed:.*symlink/i);
+    assert.equal(failedState.downloadErrorCode, 'UPDATE_ARCHIVE_EXTRACTION_FAILED');
+    assert.equal(failedState.lastSuccessfulStage, 'downloading_archive');
+    assert.ok(failedState.downloadProgress >= 28);
+    assert.match(failedState.downloadError || '', /Archive extraction failed:.*symlink/i);
     assert.equal(fs.readdirSync(ctx.paths.tempDir).filter((f) => f.endsWith('.tar.gz')).length, 0);
     assert.equal(fs.readdirSync(ctx.paths.releasesRoot).length, 0);
+
+    // 1b. Diagnostics endpoint and clear-failed endpoint
+    const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test' });
+    const diagRes = await app.inject({
+      method: 'GET',
+      url: '/updates/git/diagnostics',
+      headers: { cookie: `bh_cms_session=${session.rawToken}` },
+    });
+    assert.equal(diagRes.statusCode, 200);
+    assert.match(diagRes.body, /UPDATE_ARCHIVE_EXTRACTION_FAILED/);
+
+    const clearRes = await app.inject({
+      method: 'POST',
+      url: '/updates/git/clear-failed',
+      headers: { cookie: `bh_cms_session=${session.rawToken}`, 'content-type': 'application/x-www-form-urlencoded' },
+      payload: `_csrf=${session.csrfToken}`,
+    });
+    assert.equal(clearRes.statusCode, 302);
+    assert.equal(ctx.gitReleaseService.getState().downloadErrorCode, null);
 
     // 2. Valid tarball extracts purely in Node without `tar` or `git` on PATH
     serveBadTarball = false;

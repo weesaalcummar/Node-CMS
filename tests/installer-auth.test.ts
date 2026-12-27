@@ -122,7 +122,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(installRes.statusCode, 200);
     const installBody = installRes.json() as { ok: boolean; version: string; installationId?: string };
     assert.equal(installBody.ok, true);
-    assert.equal(installBody.version, '1.1.2');
+    assert.equal(installBody.version, '1.1.3');
     assert.equal(installBody.installationId, undefined);
 
     // 6. Installer is permanently disabled after completion
@@ -173,7 +173,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     });
     assert.equal(dashRes.statusCode, 200);
     assert.match(dashRes.body, /BasketHunt Test Site/);
-    assert.match(dashRes.body, /v1\.1\.2/);
+    assert.match(dashRes.body, /v1\.1\.3/);
     assert.match(dashRes.body, /admin@baskethunt\.test/);
     assert.ok(!dashRes.body.includes('Installation ID'));
     assert.ok(!dashRes.body.includes(ctx.configStore.get()!.installationId));

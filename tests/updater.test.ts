@@ -53,7 +53,7 @@ async function setupInstalledCms(tmpDir: string, trustedPubPem: string, keyId: s
   return { app, ctx };
 }
 
-test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reinstall 1.1.3', async () => {
+test('Update Center full lifecycle: 1.1.3 -> 1.1.4 -> rollback to 1.1.3 -> reinstall 1.1.4', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-test-upd-'));
   const keys = generateEd25519KeyPair();
   const { app, ctx } = await setupInstalledCms(tmpDir, keys.publicKeyPem, keys.keyId);
@@ -65,7 +65,7 @@ test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reins
     const migDir = path.join(src101, 'migrations');
     fs.mkdirSync(relDir, { recursive: true });
     fs.mkdirSync(migDir, { recursive: true });
-    fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ product: 'baskethunt-cms', version: '1.1.3' }));
+    fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ product: 'baskethunt-cms', version: '1.1.4' }));
     fs.writeFileSync(
       path.join(migDir, '0002_test_meta.migration.json'),
       JSON.stringify({
@@ -74,18 +74,18 @@ test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reins
         reversible: true,
         sqliteUp: [
           'CREATE TABLE IF NOT EXISTS "{{prefix}}release_metadata" (meta_key TEXT PRIMARY KEY, meta_value TEXT NOT NULL)',
-          "INSERT INTO \"{{prefix}}release_metadata\" (meta_key, meta_value) VALUES ('channel', '1.1.3-stable')",
+          "INSERT INTO \"{{prefix}}release_metadata\" (meta_key, meta_value) VALUES ('channel', '1.1.4-stable')",
         ],
         sqliteDown: ['DROP TABLE IF EXISTS "{{prefix}}release_metadata"'],
       })
     );
 
-    const zip101 = path.join(tmpDir, 'baskethunt-cms-1.1.3.zip');
+    const zip101 = path.join(tmpDir, 'baskethunt-cms-1.1.4.zip');
     await buildSignedUpdatePackage({
-      version: '1.1.3',
-      minimumVersion: '1.1.2',
-      maximumVersion: '1.1.2',
-      description: 'Test upgrade to 1.1.3',
+      version: '1.1.4',
+      minimumVersion: '1.1.3',
+      maximumVersion: '1.1.3',
+      description: 'Test upgrade to 1.1.4',
       releaseDir: relDir,
       migrationsDir: migDir,
       outputZip: zip101,
@@ -100,24 +100,24 @@ test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reins
     );
 
     // 1. Stage & verify package 1.0.1
-    const staged = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.3.zip');
+    const staged = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.4.zip');
     assert.equal(staged.compatibility.compatible, true);
     assert.equal(staged.signature.valid, true);
     assert.equal(staged.checksumVerified, true);
 
-    // 2. Apply update 1.1.2 -> 1.1.3
+    // 2. Apply update 1.1.3 -> 1.1.4
     const jobId = await ctx.updateEngine.startUpdateJob(staged.stagedId, 'ops@baskethunt.test', { wait: true });
     const job = await ctx.updateEngine.getJob(jobId);
     assert.equal(job?.status, 'completed');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
-    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.3');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.4');
+    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.4');
     assert.ok(job?.backup_id);
 
     // Verify migration created table & data survived
     const metaRows = await db.query<{ meta_value: string }>(
       `SELECT meta_value FROM ${db.table('release_metadata')} WHERE meta_key = 'channel'`
     );
-    assert.equal(metaRows.rows[0]?.meta_value, '1.1.3-stable');
+    assert.equal(metaRows.rows[0]?.meta_value, '1.1.4-stable');
 
     const preserved = await db.query<{ setting_value: string }>(
       `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = 'preserve_marker'`
@@ -129,11 +129,11 @@ test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reins
     );
     assert.equal(adminStillExists.rows.length, 1);
 
-    // 3. Roll back to 1.1.2 using pre-update backup
+    // 3. Roll back to 1.1.3 using pre-update backup
     const rbk = await ctx.updateEngine.rollbackToBackup(job!.backup_id!, 'ops@baskethunt.test');
-    assert.equal(rbk.restoredVersion, '1.1.2');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.2');
-    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.2');
+    assert.equal(rbk.restoredVersion, '1.1.3');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
+    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.3');
     const tablesAfterRollback = await db.listTables();
     assert.ok(!tablesAfterRollback.includes(db.table('release_metadata')));
 
@@ -143,14 +143,14 @@ test('Update Center full lifecycle: 1.1.2 -> 1.1.3 -> rollback to 1.1.2 -> reins
     );
     assert.equal(preservedAfterRbk.rows[0]?.setting_value, 'keep-this-value');
 
-    // 4. Reinstall 1.1.3 cleanly
-    const stagedAgain = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.3.zip');
+    // 4. Reinstall 1.1.4 cleanly
+    const stagedAgain = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.4.zip');
     const job2 = await ctx.updateEngine.startUpdateJob(stagedAgain.stagedId, 'ops@baskethunt.test', { wait: true });
     assert.equal((await ctx.updateEngine.getJob(job2))?.status, 'completed');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.4');
 
-    // 5. Duplicate 1.1.3 update is blocked once on 1.1.3
-    const dupStage = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.3.zip');
+    // 5. Duplicate 1.1.4 update is blocked once on 1.1.4
+    const dupStage = await ctx.updateEngine.inspectAndStagePackage(zip101, 'baskethunt-cms-1.1.4.zip');
     assert.equal(dupStage.compatibility.compatible, false);
     assert.ok(dupStage.compatibility.reasons.some((r) => /duplicate/i.test(r)));
   } finally {
@@ -184,12 +184,12 @@ test('Update Center negative security & failure-recovery tests', async () => {
     // 4. Unsigned / rogue-signed package rejected
     const relDir = path.join(tmpDir, 'rel_ok');
     fs.mkdirSync(relDir, { recursive: true });
-    fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ version: '1.1.3' }));
+    fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ version: '1.1.4' }));
     const rogueZip = path.join(tmpDir, 'rogue.zip');
     await buildSignedUpdatePackage({
-      version: '1.1.3',
-      minimumVersion: '1.1.2',
-      maximumVersion: '1.1.2',
+      version: '1.1.4',
+      minimumVersion: '1.1.3',
+      maximumVersion: '1.1.3',
       description: 'Rogue update',
       releaseDir: relDir,
       outputZip: rogueZip,
@@ -201,9 +201,9 @@ test('Update Center negative security & failure-recovery tests', async () => {
     const wrongProdZip = path.join(tmpDir, 'wrongprod.zip');
     await buildSignedUpdatePackage({
       product: 'different-cms',
-      version: '1.1.3',
-      minimumVersion: '1.1.2',
-      maximumVersion: '1.1.2',
+      version: '1.1.4',
+      minimumVersion: '1.1.3',
+      maximumVersion: '1.1.3',
       description: 'Wrong product',
       releaseDir: relDir,
       outputZip: wrongProdZip,
@@ -213,12 +213,12 @@ test('Update Center negative security & failure-recovery tests', async () => {
     assert.equal(wrongProdStaged.compatibility.compatible, false);
     assert.ok(wrongProdStaged.compatibility.reasons.some((r) => /Product mismatch/i.test(r)));
 
-    // 6. Simulated backup failure blocks update and leaves CMS at 1.1.2
+    // 6. Simulated backup failure blocks update and leaves CMS at 1.1.3
     const goodZip = path.join(tmpDir, 'good.zip');
     await buildSignedUpdatePackage({
-      version: '1.1.3',
-      minimumVersion: '1.1.2',
-      maximumVersion: '1.1.2',
+      version: '1.1.4',
+      minimumVersion: '1.1.3',
+      maximumVersion: '1.1.3',
       description: 'Valid update',
       releaseDir: relDir,
       outputZip: goodZip,
@@ -230,10 +230,10 @@ test('Update Center negative security & failure-recovery tests', async () => {
       wait: true,
     });
     assert.equal((await ctx.updateEngine.getJob(failedBkpJob))?.status, 'failed');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.2');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
     assert.equal(ctx.maintenance.isActive(), false);
 
-    // 7. Invalid migration triggers automatic rollback to 1.1.2
+    // 7. Invalid migration triggers automatic rollback to 1.1.3
     const badMigDir = path.join(tmpDir, 'badmig');
     fs.mkdirSync(badMigDir, { recursive: true });
     fs.writeFileSync(
@@ -246,9 +246,9 @@ test('Update Center negative security & failure-recovery tests', async () => {
     );
     const badMigZip = path.join(tmpDir, 'badmig.zip');
     await buildSignedUpdatePackage({
-      version: '1.1.3',
-      minimumVersion: '1.1.2',
-      maximumVersion: '1.1.2',
+      version: '1.1.4',
+      minimumVersion: '1.1.3',
+      maximumVersion: '1.1.3',
       description: 'Broken migration update',
       releaseDir: relDir,
       migrationsDir: badMigDir,
@@ -258,7 +258,7 @@ test('Update Center negative security & failure-recovery tests', async () => {
     const badMigStaged = await ctx.updateEngine.inspectAndStagePackage(badMigZip, 'badmig.zip');
     const badMigJob = await ctx.updateEngine.startUpdateJob(badMigStaged.stagedId, 'ops@baskethunt.test', { wait: true });
     assert.equal((await ctx.updateEngine.getJob(badMigJob))?.status, 'failed');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.2');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
     assert.equal(ctx.maintenance.isActive(), false);
 
     // 8. Simulated health-check failure triggers automatic rollback
@@ -267,7 +267,7 @@ test('Update Center negative security & failure-recovery tests', async () => {
       wait: true,
     });
     assert.equal((await ctx.updateEngine.getJob(healthFailJob))?.status, 'failed');
-    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.2');
+    assert.equal(ctx.configStore.getCurrentVersion(), '1.1.3');
     assert.equal(ctx.maintenance.isActive(), false);
 
     // 9. Unauthorized update upload rejected (redirects to /login)

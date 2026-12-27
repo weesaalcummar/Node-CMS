@@ -173,13 +173,34 @@ copyFiltered(path.join(ROOT, 'bootstrap'), path.join(outDir, 'bootstrap'));
 copyFiltered(path.join(ROOT, 'scripts'), path.join(outDir, 'scripts'));
 copyFiltered(path.join(ROOT, 'deploy'), path.join(outDir, 'deploy'));
 
-// 3. Copy root production runtime files
-for (const file of ['app.cjs', 'ecosystem.config.cjs', 'package.json', 'package-lock.json', '.env.example']) {
+// 3. Copy root production runtime files & generate production-only package manifest + lockfile
+for (const file of ['app.cjs', 'ecosystem.config.cjs', '.env.example']) {
   const srcFile = path.join(ROOT, file);
   if (fs.existsSync(srcFile)) {
     fs.copyFileSync(srcFile, path.join(outDir, file));
   }
 }
+
+const prodPkg = {
+  name: pkg.name,
+  private: true,
+  version: pkg.version,
+  type: pkg.type || 'module',
+  engines: pkg.engines || { node: '>=20.0.0' },
+  scripts: {
+    start: 'node app.cjs',
+    preview: 'node app.cjs',
+    'migrate:prod': 'node dist/src/database/migrate-cli.js',
+    bhcms: 'node dist/src/cli/bhcms.js',
+  },
+  dependencies: pkg.dependencies || {},
+};
+fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(prodPkg, null, 2) + '\n');
+fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(outDir, 'package-lock.json'));
+execFileSync('npm', ['install', '--package-lock-only', '--omit=dev', '--no-audit', '--no-fund'], {
+  cwd: outDir,
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
 
 // 4. Write production-specific .gitignore, VERSION, BUILD-INFO.json, DEPLOYMENT.md
 fs.writeFileSync(
