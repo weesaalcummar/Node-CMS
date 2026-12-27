@@ -173,7 +173,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     });
     assert.equal(dashRes.statusCode, 200);
     assert.match(dashRes.body, /BasketHunt Test Site/);
-    assert.match(dashRes.body, /v1\.1\.3/);
+    assert.ok(dashRes.body.includes(`CMS v${CMS_VERSION}</span>`));
     assert.match(dashRes.body, /admin@baskethunt\.test/);
     assert.ok(!dashRes.body.includes('Installation ID'));
     assert.ok(!dashRes.body.includes(ctx.configStore.get()!.installationId));
