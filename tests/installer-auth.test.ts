@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCmsApp } from '../src/core/app-factory.js';
-import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from '../src/core/constants.js';
+import { CMS_VERSION, CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from '../src/core/constants.js';
 
 function extractCookieValue(setCookieHeader: string | string[] | undefined, name: string): string | null {
   if (!setCookieHeader) return null;
@@ -122,7 +122,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(installRes.statusCode, 200);
     const installBody = installRes.json() as { ok: boolean; version: string; installationId?: string };
     assert.equal(installBody.ok, true);
-    assert.equal(installBody.version, '1.1.3');
+    assert.equal(installBody.version, CMS_VERSION);
     assert.equal(installBody.installationId, undefined);
 
     // 6. Installer is permanently disabled after completion

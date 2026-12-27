@@ -1,3 +1,4 @@
+import { CMS_VERSION } from '../src/core/constants.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -354,7 +355,7 @@ test('Existing completed installation refuses silent overwrite (409), authorizes
         confirmPassword: 'OwnerPassword123',
       },
     });
-    assert.equal(relinkRes.version, '1.1.3');
+    assert.equal(relinkRes.version, CMS_VERSION);
     assert.equal(configStore2.isInstalled(), true);
 
     // 3. Reboot createCmsApp and verify customer tenant and installed state persist across restarts
