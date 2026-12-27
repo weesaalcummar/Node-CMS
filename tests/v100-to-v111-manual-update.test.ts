@@ -43,9 +43,11 @@ function cookieHeader(jar: Map<string, string>): string {
     .join('; ');
 }
 
-test('Real v1.0.0 (v14-build) upgrades to v1.1.1 via manual signed ZIP with restricted PATH, rolls back to v1.0.0, and reinstalls v1.1.1', async () => {
-  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', 'BasketHunt-CMS-v1.1.1-update.zip');
-  assert.equal(fs.existsSync(updateZipSrc), true, 'Expected artifacts/updates/BasketHunt-CMS-v1.1.1-update.zip to exist');
+test('Real v1.0.0 (v14-build) upgrades to current release via manual signed ZIP with restricted PATH, rolls back to v1.0.0, and reinstalls', async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+  const targetVersion = pkg.version;
+  const updateZipSrc = path.join(process.cwd(), 'artifacts', 'updates', `BasketHunt-CMS-v${targetVersion}-update.zip`);
+  assert.equal(fs.existsSync(updateZipSrc), true, `Expected ${updateZipSrc} to exist`);
 
   const workRoot = createTempDir('bh-v100-e2e-');
   const v100AppRoot = path.join(workRoot, 'v100-app');
@@ -218,7 +220,7 @@ test('Real v1.0.0 (v14-build) upgrades to v1.1.1 via manual signed ZIP with rest
     assert.equal(uploadRes.status, 200, `Upload failed: ${uploadHtml}`);
     const stagedId = uploadHtml.match(/pkg_[a-f0-9]+/)?.[0];
     assert.ok(stagedId, `Expected stagedId in upload HTML: ${uploadHtml.slice(0, 400)}`);
-    assert.match(uploadHtml, /1\.1\.1/);
+    assert.ok(uploadHtml.includes(targetVersion), `Expected ${targetVersion} in upload HTML`);
 
     // 7. Activate v1.1.1 update on v1.0.0 and let v1.0.0 supervisor reload into releases/1.1.1
     const applyRes = await fetch(`${baseUrl}/updates/install`, {
@@ -244,7 +246,7 @@ test('Real v1.0.0 (v14-build) upgrades to v1.1.1 via manual signed ZIP with rest
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const html = await sa.text();
-          if (html.includes('v1.1.1')) {
+          if (html.includes(`v${targetVersion}`)) {
             upgraded = true;
             break;
           }
@@ -265,12 +267,12 @@ test('Real v1.0.0 (v14-build) upgrades to v1.1.1 via manual signed ZIP with rest
     assert.equal(updRes.status, 200);
     const saRes = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) } });
     const saHtml = await saRes.text();
-    assert.match(saHtml, /v1\.1\.1/);
+    assert.ok(saHtml.includes(`v${targetVersion}`));
     assert.match(saHtml, /Legacy v1\.0\.0 Org/);
     assert.match(saHtml, /owner@legacy-v100\.test/);
 
-    // Verify tar-stream is importable from releases/1.1.1
-    assert.equal(fs.existsSync(path.join(v100AppRoot, 'releases', '1.1.1', 'node_modules', 'tar-stream', 'package.json')), true);
+    // Verify tar-stream is importable from releases/<targetVersion>
+    assert.equal(fs.existsSync(path.join(v100AppRoot, 'releases', targetVersion, 'node_modules', 'tar-stream', 'package.json')), true);
 
     // 9. Roll back to v1.0.0 via backup
     const updHtml2 = await (await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
@@ -367,7 +369,7 @@ test('Real v1.0.0 (v14-build) upgrades to v1.1.1 via manual signed ZIP with rest
     while (Date.now() < reDeadline) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('v1.1.1')) {
+        if (sa.status === 200 && (await sa.text()).includes(`v${targetVersion}`)) {
           reinstalled = true;
           break;
         }
