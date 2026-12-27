@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 — 2026-12-27
+
+Hotfix release resolving `spawn tar ENOENT` in restricted OLSPanel/Node.js environments:
+
+- **Pure-Node Archive Extraction**: Replaced external `tar` CLI invocation in `GitReleaseService` with `extractTarGzSecure()` (`tar-stream` + `node:zlib`), removing any runtime dependency on `tar` or `git` executables when using GitHub HTTPS PAT updates
+- **Security & Resource Guards**: Enforced path traversal, absolute path, backslash/null-byte, symlink, hardlink, file-count, extracted-size, and decompression-bomb ratio limits during tarball extraction
+- **Diagnostics, Progress & Pre-bundled `node_modules`**: Added streaming download byte progress, actionable `downloadError` reporting for extraction failures, automatic cleanup of temporary `.tar.gz` archives and partial release directories on failure, and `npm ci` skip when a release already bundles validated `node_modules/`
+- **Recovery for Existing `v1.0.0` Servers**: Because `v1.0.0` still calls `spawn('tar')`, existing `v1.0.0` installations on hosts without `tar` on `PATH` can upgrade once by either:
+  1. Extracting `BasketHunt-CMS-v1.1.1-linux-x64.zip` over the application directory (excluding `private/` and `.env`) and restarting Node.js / PM2, or
+  2. Running `git fetch origin production && git reset --hard origin/production && npm ci --omit=dev` (preserving `.env` and `private/`) and restarting Node.js / PM2
+
 ## 1.1.0 — 2026-12-27
 
 Enterprise Update 01 for BasketHunt Enterprise CMS:

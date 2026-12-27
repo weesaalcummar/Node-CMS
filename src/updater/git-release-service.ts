@@ -16,6 +16,7 @@ import { ALL_CMS_MIGRATIONS } from '../database/all-migrations.js';
 import { acquireExclusiveLock, releaseExclusiveLock } from '../database/schema-helpers.js';
 import { atomicWriteJson, readJsonIfExists, removeDirectorySafe, resolveConfinedPath } from '../utilities/fs-safe.js';
 import { loadTrustedPublicKeys, verifyManifestSignature } from './crypto.js';
+import { extractTarGzSecure } from './tar-extract.js';
 import { ConflictError, UpdateError, ValidationError } from '../core/errors.js';
 
 export interface GitUpdateState {
@@ -67,6 +68,10 @@ export interface GitReleaseServiceOptions {
   maintenance?: MaintenanceMode;
   logger: CmsLogger;
   audit: AuditService;
+}
+
+function getGitHubApiBase(): string {
+  return (process.env.BH_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
 }
 
 function resolveNpmCommand(): { cmd: string; prefixArgs: string[]; env: NodeJS.ProcessEnv } {
@@ -470,7 +475,7 @@ export class GitReleaseService {
       let remoteSha = '';
       if (useGitHubHttpsApi && patToken) {
         const res = await withNetworkRetry(async () => {
-          const r = await fetch(`https://api.github.com/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+          const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
             headers: {
               Authorization: `Bearer ${patToken}`,
               Accept: 'application/vnd.github+json',
@@ -510,7 +515,7 @@ export class GitReleaseService {
       let isUpToDate = Boolean(activeSha === remoteSha || registryMatch);
       if (!isUpToDate && useGitHubHttpsApi && patToken) {
         try {
-          const response = await fetch(`https://api.github.com/repos/${repository}/commits?sha=${remoteSha}&per_page=50`, {
+          const response = await fetch(`${getGitHubApiBase()}/repos/${repository}/commits?sha=${remoteSha}&per_page=50`, {
             headers: { Authorization: `Bearer ${patToken}`, Accept: 'application/vnd.github+json' },
             signal: AbortSignal.timeout(10000),
           });
@@ -612,7 +617,7 @@ export class GitReleaseService {
       let commitSha = '';
       if (useGitHubHttpsApi && patToken) {
         const branchMeta = await withNetworkRetry(async () => {
-          const r = await fetch(`https://api.github.com/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
+          const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
             headers: {
               Authorization: `Bearer ${patToken}`,
               Accept: 'application/vnd.github+json',
@@ -627,10 +632,10 @@ export class GitReleaseService {
           throw new UpdateError(`Unable to resolve commit SHA for ${repository}@${branch}.`, 'git-stage');
         }
 
-        this.saveState({ downloadStage: 'downloading_archive' });
+        this.saveState({ downloadProgress: 15, downloadStage: 'downloading_archive' });
         const tarPath = `${tempCloneDir}.tar.gz`;
         await withNetworkRetry(async () => {
-          const r = await fetch(`https://api.github.com/repos/${repository}/tarball/${commitSha}`, {
+          const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/tarball/${commitSha}`, {
             headers: {
               Authorization: `Bearer ${patToken}`,
               Accept: 'application/vnd.github+json',
@@ -638,13 +643,34 @@ export class GitReleaseService {
             },
           });
           if (!r.ok) throw new Error(`Failed to download tarball (HTTP ${r.status})`);
-          const buf = Buffer.from(await r.arrayBuffer());
-          fs.writeFileSync(tarPath, buf);
+          const totalBytes = Number(r.headers.get('content-length') || 0);
+          if (r.body) {
+            const chunks: Buffer[] = [];
+            let received = 0;
+            let lastPct = 15;
+            for await (const chunk of r.body as AsyncIterable<Uint8Array>) {
+              const buf = Buffer.from(chunk);
+              chunks.push(buf);
+              received += buf.length;
+              if (totalBytes > 0) {
+                const pct = Math.min(28, 15 + Math.floor((received / totalBytes) * 13));
+                if (pct >= lastPct + 3) {
+                  lastPct = pct;
+                  this.saveState({ downloadProgress: pct, downloadStage: 'downloading_archive' });
+                }
+              }
+            }
+            fs.writeFileSync(tarPath, Buffer.concat(chunks));
+          } else {
+            const buf = Buffer.from(await r.arrayBuffer());
+            fs.writeFileSync(tarPath, buf);
+          }
+          this.saveState({ downloadProgress: 28, downloadStage: 'downloading_archive' });
         });
 
         fs.mkdirSync(tempCloneDir, { recursive: true });
-        this.saveState({ downloadStage: 'extracting_archive' });
-        await execFileAsync('tar', ['-xzf', tarPath, '-C', tempCloneDir, '--strip-components=1']);
+        this.saveState({ downloadProgress: 30, downloadStage: 'extracting_archive' });
+        await extractTarGzSecure(tarPath, tempCloneDir, { stripComponents: 1 });
         fs.rmSync(tarPath, { force: true });
       } else {
         await withNetworkRetry(() =>
@@ -745,15 +771,17 @@ export class GitReleaseService {
       createdTargetReleaseDir = targetReleaseDir;
       fs.cpSync(tempCloneDir, targetReleaseDir, { recursive: true });
 
-      // Install production dependencies strictly inside the isolated release directory
+      // Install production dependencies strictly inside the isolated release directory unless pre-bundled
       if (!options?.skipNpmInstall) {
-        this.saveState({ downloadProgress: 60, downloadStage: 'installing_prod_dependencies' });
-        const npmCmd = resolveNpmCommand();
-        await execFileAsync(npmCmd.cmd, [...npmCmd.prefixArgs, 'ci', '--omit=dev', '--no-audit', '--no-fund'], {
-          cwd: targetReleaseDir,
-          env: npmCmd.env,
-          timeoutMs: 180_000,
-        });
+        if (!fs.existsSync(path.join(targetReleaseDir, 'node_modules'))) {
+          this.saveState({ downloadProgress: 60, downloadStage: 'installing_prod_dependencies' });
+          const npmCmd = resolveNpmCommand();
+          await execFileAsync(npmCmd.cmd, [...npmCmd.prefixArgs, 'ci', '--omit=dev', '--no-audit', '--no-fund'], {
+            cwd: targetReleaseDir,
+            env: npmCmd.env,
+            timeoutMs: 180_000,
+          });
+        }
 
         // Isolated startup preflight check
         this.saveState({ downloadProgress: 85, downloadStage: 'running_startup_preflight' });
@@ -825,7 +853,10 @@ export class GitReleaseService {
       const msg = err instanceof Error ? err.message : String(err);
       const phase = this.getState().downloadStage || 'download';
       const code = /HTTP \d{3}|ENOENT|EACCES|EPERM|ENOSPC|ETIMEDOUT|ENOTFOUND|ECONNRESET|ECONNREFUSED|ERESOLVE|EINTEGRITY|EAI_AGAIN|ERR_[A-Z0-9_]+/.exec(msg)?.[0];
-      const failure = phase.replaceAll('_', ' ') + (code ? ' (' + code + ')' : '') + ' failed. Review deployment logs before retrying.';
+      const failure =
+        err instanceof UpdateError && err.stage === 'archive-extraction'
+          ? `${phase.replaceAll('_', ' ')} failed: ${msg}`
+          : phase.replaceAll('_', ' ') + (code ? ' (' + code + ')' : '') + ' failed. Review deployment logs before retrying.';
       this.saveState({
         downloadProgress: 0,
         downloadStage: 'failed',
