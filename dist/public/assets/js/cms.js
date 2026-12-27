@@ -30,6 +30,27 @@
     window.dispatchEvent(new CustomEvent('bh-theme-change', { detail: { dark: isDark } }));
   };
 
+  // Retry only when the server explicitly rejected the token before any writes.
+  // Never replay installation after a network error or ambiguous response.
+  async function installerPost(url, payload) {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    async function send(token) {
+      return fetch(url, {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: {'Content-Type':'application/json', 'Accept':'application/json', 'x-csrf-token':token},
+        body: JSON.stringify(Object.assign({}, payload, {_csrf:token}))
+      });
+    }
+    var response = await send(meta ? meta.content : '');
+    if (response.status !== 403 || (await response.clone().json()).code !== 'INSTALL_CSRF') return response;
+    var refresh = await fetch('/install/csrf', {cache:'no-store', credentials:'same-origin', redirect:'error'});
+    if (!refresh.ok) return refresh;
+    var token = (await refresh.json()).csrf;
+    if (!token) return response;
+    if (meta) meta.content = token;
+    return send(token);
+  }
+
   // Attach CSRF header globally on all HTMX requests
   document.addEventListener('htmx:configRequest', function (evt) {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -356,20 +377,12 @@
           };
           reader.readAsText(file);
         },
-        validateInstallKey: function (csrf) {
+        validateInstallKey: function () {
           var self = this;
           self.validatingInstallKey = true;
           self.updateKeyValidated = null;
           self.updateKeyValidationError = '';
-          fetch('/install/validate-update-key', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-csrf-token': csrf,
-              'Accept': 'application/json'
-            },
-            body: JSON.stringify({ _csrf: csrf, public_key: self.updatePublicKey })
-          })
+          installerPost('/install/validate-update-key', {public_key:self.updatePublicKey})
             .then(function (r) {
               return r.json().then(function (d) { return { ok: r.ok, d: d }; });
             })
@@ -387,22 +400,13 @@
             });
         },
         submitInstall: function () {
+          if (this.installing) return;
           var self = this;
           self.installError = '';
           self.installDiagnostic = null;
 
           self.installing = true;
-          var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-          var csrf = csrfMeta ? csrfMeta.content : '';
-
-          fetch('/install/execute', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-csrf-token': csrf,
-              'Accept': 'application/json'
-            },
-            body: JSON.stringify({
+          return installerPost('/install/execute', {
               db_driver: self.dbDriver || 'mariadb',
               db_host: self.dbHost,
               db_port: Number(self.dbPort),
@@ -437,7 +441,6 @@
               update_key_name: self.updateKeyName,
               update_public_key: self.updateKeySkip ? '' : self.updatePublicKey,
               update_key_confirm: self.updateKeyConfirmed
-            })
           })
             .then(function (r) {
               return r.json().then(function (data) {

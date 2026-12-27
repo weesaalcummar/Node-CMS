@@ -148,7 +148,7 @@
                   hx-target="#db-test-result"
                   hx-swap="innerHTML"
                   hx-indicator="#db-test-spinner"
-                  hx-vals='js:{ _csrf: "{{ csrfToken }}", driver: window.__bhInstallerDriver || "mariadb", host: document.getElementById("db_host")?.value, port: document.getElementById("db_port")?.value, database: document.getElementById("db_name")?.value, user: document.getElementById("db_user")?.value, password: document.getElementById("db_password")?.value, prefix: (window.__bhInstallerDriver === "sqlite" ? document.getElementById("db_prefix_sqlite")?.value : document.getElementById("db_prefix")?.value) || "bh_", tls: document.getElementById("db_tls")?.checked ? "true" : "" }'>
+                  hx-vals='js:{ _csrf: document.querySelector("meta[name=csrf-token]").content, driver: window.__bhInstallerDriver || "mariadb", host: document.getElementById("db_host")?.value, port: document.getElementById("db_port")?.value, database: document.getElementById("db_name")?.value, user: document.getElementById("db_user")?.value, password: document.getElementById("db_password")?.value, prefix: (window.__bhInstallerDriver === "sqlite" ? document.getElementById("db_prefix_sqlite")?.value : document.getElementById("db_prefix")?.value) || "bh_", tls: document.getElementById("db_tls")?.checked ? "true" : "" }'>
             {{ icon('database') }}
             <span>Test Connection</span>
           </button>
@@ -377,7 +377,7 @@
         </div>
         <div class="bh-field bh-field-full">
           <div class="bh-actions-row">
-            <button type="button" class="bh-btn bh-btn-secondary" @click="validateInstallKey('{{ csrfToken }}')" :disabled="validatingInstallKey || !updatePublicKey.trim()">
+            <button type="button" class="bh-btn bh-btn-secondary" @click="validateInstallKey()" :disabled="validatingInstallKey || !updatePublicKey.trim()">
               {{ icon('shield') }}
               <span x-text="validatingInstallKey ? 'Validating...' : 'Validate Key'"></span>
             </button>
