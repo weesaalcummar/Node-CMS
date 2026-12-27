@@ -300,6 +300,16 @@ export async function optimizeMediaItem(
         return meta;
       }
 
+      const db = ctx.dbManager.get();
+      const maRes = await db.query<{ derivatives_json: string | null }>(
+        `SELECT derivatives_json FROM ${db.table('media_assets')} WHERE file_id = ? AND tenant_id = ? LIMIT 1`,
+        [fileId, tenantId]
+      );
+      const prevMeta = options.force ? null : parseDerivativesJson(maRes.rows[0]?.derivatives_json);
+      if (!options.force && prevMeta?.status === 'failed' && prevMeta.failedChecksum === item.checksum_sha256) {
+        return prevMeta;
+      }
+
       const original = await ctx.media.readMediaBytes(item);
       if (!original || !original.buffer || original.buffer.length === 0) {
         throw new Error('Original image bytes unavailable.');
@@ -310,13 +320,6 @@ export async function optimizeMediaItem(
         removeMediaVariantsFromDisk(ctx, tenantId, fileId);
       }
       await fs.promises.mkdir(dir, { recursive: true, mode: 0o750 });
-
-      const db = ctx.dbManager.get();
-      const maRes = await db.query<{ derivatives_json: string | null }>(
-        `SELECT derivatives_json FROM ${db.table('media_assets')} WHERE file_id = ? AND tenant_id = ? LIMIT 1`,
-        [fileId, tenantId]
-      );
-      const prevMeta = options.force ? null : parseDerivativesJson(maRes.rows[0]?.derivatives_json);
       const variants: Partial<Record<ImageVariantKey, StoredVariantInfo>> = { ...(prevMeta?.variants || {}) };
 
       const keysToBuild: ImageVariantKey[] = options.onlyVariant
@@ -495,8 +498,9 @@ export async function readOrGenerateVariant(
 
   // Generate requested variant on-demand (deduplicated per file) and schedule remaining variants in background
   const meta = await optimizeMediaItem(ctx, fileId, tenantId, { onlyVariant: variantKey });
+  if (!meta || meta.status === 'failed') return null;
   scheduleMediaOptimization(ctx, fileId, tenantId);
-  const info = meta?.variants?.[variantKey];
+  const info = meta.variants?.[variantKey];
   if (!info) return null;
   const full = path.resolve(dir, info.filename);
   if (!full.startsWith(dir + path.sep)) return null;

@@ -246,7 +246,11 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
     const updV117 = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     assert.doesNotMatch(updV117, /<strong>Update Progress<\/strong>/);
 
-    // Verify rollback to v1.1.6
+    // Verify root dist/views/errors/maintenance.njk was synced to redesigned v1.1.7 template
+    const syncedMaint = fs.readFileSync(path.join(appRoot, 'dist', 'views', 'errors', 'maintenance.njk'), 'utf8');
+    assert.match(syncedMaint, /We're making BasketHunt better\./);
+
+    // Verify rollback to v1.1.6 and capture HTTP 503 maintenance page during restart if observed
     const csrfV117 = updV117.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const backupId = updV117.match(/openRollback\('([^']+)'/)?.[1] || '';
     assert.ok(backupId, 'Expected backup snapshot ID after v1.1.6 -> v1.1.7 upgrade');
@@ -265,6 +269,11 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
     let rolledBack = false;
     for (let i = 0; i < 60; i++) {
       try {
+        const maintProbe = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+        if (maintProbe.status === 503) {
+          const maintBody = await maintProbe.text();
+          assert.match(maintBody, /We're making BasketHunt better\.|Server maintenance/);
+        }
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200 && (await sa.text()).includes('v1.1.6')) {
           rolledBack = true;

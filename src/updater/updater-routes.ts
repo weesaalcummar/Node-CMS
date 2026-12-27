@@ -204,11 +204,19 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       !ctx.maintenance.getState()?.active &&
       pendingMigrations.pendingCount === 0;
     const matchesIntendedRelease =
-      (!gitState.availableVersion || gitState.availableVersion === CMS_VERSION || gitBuild?.version === CMS_VERSION) &&
-      (!activePointer?.activeVersion ||
-        !actState?.release ||
-        activePointer.activeVersion === actState.release ||
-        gitBuild?.version === CMS_VERSION);
+      (!gitState.availableVersion || gitState.availableVersion === CMS_VERSION) &&
+      (!gitBuild || gitBuild.version === CMS_VERSION) &&
+      (actState?.status === 'completed'
+        ? Boolean(
+            activePointer?.activeVersion &&
+              activePointer.activeVersion === actState.release &&
+              (!gitBuild || gitBuild.commitSha === actState.commit)
+          )
+        : Boolean(
+            !activePointer?.activeVersion ||
+              activePointer.activeVersion === CMS_VERSION ||
+              activePointer.activeVersion.startsWith(`${CMS_VERSION}-`)
+          ));
     const isVerifiedComplete =
       !mappedFailed &&
       !isActiveNonTerminalStage &&
@@ -281,16 +289,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       }),
     }));
 
-    const verifiedRunningAfterActivate =
-      actState?.status === 'completed' &&
-      !ctx.updateEngine.isUpdateLocked() &&
-      !ctx.maintenance.getState()?.active &&
-      pendingMigrations.pendingCount === 0 &&
-      gitBuild?.version === CMS_VERSION &&
-      Boolean(
-        activePointer?.activeVersion &&
-          activePointer.activeVersion === actState.release && gitBuild.commitSha === actState.commit
-      );
+    const verifiedRunningAfterActivate = isVerifiedComplete;
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {

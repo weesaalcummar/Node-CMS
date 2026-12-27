@@ -1086,6 +1086,18 @@ export class GitReleaseService {
         throw err;
       }
 
+      // Sync standalone maintenance template to root dist/ so existing root supervisors serve the updated branded 503 page
+      try {
+        const relMaint = path.join(this.opts.paths.releasesRoot, targetId, 'dist', 'views', 'errors', 'maintenance.njk');
+        const rootMaint = path.join(this.opts.paths.appRoot, 'dist', 'views', 'errors', 'maintenance.njk');
+        if (fs.existsSync(relMaint) && path.resolve(relMaint) !== path.resolve(rootMaint)) {
+          fs.mkdirSync(path.dirname(rootMaint), { recursive: true });
+          fs.copyFileSync(relMaint, rootMaint);
+        }
+      } catch {
+        // Non-fatal: active release still serves its own maintenance.njk
+      }
+
       this.saveState({
         currentCommitSha: regEntry?.productionCommitSha || state.currentCommitSha,
         pendingReleaseId: null,

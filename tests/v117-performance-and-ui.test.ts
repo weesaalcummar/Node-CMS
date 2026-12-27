@@ -171,6 +171,27 @@ test('v1.1.7: JPEG to WebP optimization, avatar/thumbnail delivery, 304 ETag, te
     });
     assert.equal(fallbackRes.statusCode, 200);
     assert.equal(fallbackRes.headers['content-type'], 'image/jpeg');
+
+    // Second on-demand request for unchanged corrupted image skips Sharp (updatedAt unchanged)
+    const beforeCorruptMeta = (
+      await db.query<{ derivatives_json: string }>(`SELECT derivatives_json FROM ${db.table('media_assets')} WHERE file_id = ?`, [corrupt.file_id])
+    ).rows[0]!.derivatives_json;
+    const fallbackRes2 = await app.inject({
+      method: 'GET',
+      url: `/media/preview/${corrupt.file_id}?variant=thumb_150`,
+      headers,
+    });
+    assert.equal(fallbackRes2.statusCode, 200);
+    const afterCorruptMeta = (
+      await db.query<{ derivatives_json: string }>(`SELECT derivatives_json FROM ${db.table('media_assets')} WHERE file_id = ?`, [corrupt.file_id])
+    ).rows[0]!.derivatives_json;
+    assert.equal(afterCorruptMeta, beforeCorruptMeta, 'Unchanged failed image should not be reprocessed on demand');
+
+    // Manual retry (force: true) DOES re-attempt processing
+    await new Promise((r) => setTimeout(r, 10));
+    const retryMeta = await optimizeMediaItem(ctx, corrupt.file_id, 'tn_primary_001', { force: true });
+    assert.equal(retryMeta?.status, 'failed');
+    assert.notEqual(retryMeta?.updatedAt, JSON.parse(beforeCorruptMeta).updatedAt);
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -254,6 +275,15 @@ test('v1.1.7: Update Center reconciles activated/100% state cleanly and hides co
     );
     const rRoll = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.doesNotMatch(rRoll.body, /<strong>Update Progress<\/strong>/);
+
+    // Mismatched activation release/commit must NOT declare completion on ?status=git_activated even when CMS_VERSION matches
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...ctx.gitReleaseService.getState(), downloadStage: 'activated', downloadProgress: 100 }, null, 2)
+    );
+    fs.writeFileSync(actFile, JSON.stringify({ status: 'completed', release: '1.1.6-b999', commit: 'b'.repeat(40) }));
+    const rMismatch = await app.inject({ method: 'GET', url: '/super-admin/updates?status=git_activated', headers });
+    assert.doesNotMatch(rMismatch.body, new RegExp(`BasketHunt CMS has been successfully updated to v${CMS_VERSION}`));
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

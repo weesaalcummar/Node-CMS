@@ -85,6 +85,22 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   });
   ensurePrivateDirectories(paths);
 
+  // When running from a versioned release directory, keep root dist/views/errors/maintenance.njk synced
+  // so an existing root supervisor serves the latest branded 503 maintenance page on subsequent restarts.
+  try {
+    const activeMaint = path.join(paths.viewsDir, 'errors', 'maintenance.njk');
+    const rootDistMaint = path.join(paths.appRoot, 'dist', 'views', 'errors', 'maintenance.njk');
+    if (fs.existsSync(activeMaint) && fs.existsSync(path.dirname(rootDistMaint)) && path.resolve(activeMaint) !== path.resolve(rootDistMaint)) {
+      const srcBuf = fs.readFileSync(activeMaint);
+      const dstBuf = fs.existsSync(rootDistMaint) ? fs.readFileSync(rootDistMaint) : null;
+      if (!dstBuf || !srcBuf.equals(dstBuf)) {
+        fs.writeFileSync(rootDistMaint, srcBuf);
+      }
+    }
+  } catch {
+    // Non-fatal: active release still serves its own maintenance.njk
+  }
+
   const configStore = new ConfigStore(paths);
   const existingConfig = configStore.load();
   const logger = new CmsLogger(

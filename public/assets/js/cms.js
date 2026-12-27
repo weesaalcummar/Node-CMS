@@ -61,6 +61,7 @@
 
   // Combined Skeleton + 150ms Delayed Circular Preloader Controller
   var activeForegroundLoads = 0;
+  var pendingHtmxRequests = new Set();
   function setContentBusy(busy) {
     var stage = document.querySelector('.bh-content-stage');
     if (stage) {
@@ -85,6 +86,7 @@
   function hideSkeleton(forceReset) {
     if (forceReset) {
       activeForegroundLoads = 0;
+      pendingHtmxRequests.clear();
     } else {
       activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
     }
@@ -111,6 +113,17 @@
     }
     return false;
   }
+  function getHtmxRequestKey(evt) {
+    if (evt && evt.detail && evt.detail.xhr) return evt.detail.xhr;
+    return evt ? evt.target : null;
+  }
+  function finalizeHtmxRequest(evt) {
+    if (isSilentHtmxRequest(evt)) return;
+    var reqKey = getHtmxRequestKey(evt);
+    if (reqKey && pendingHtmxRequests.delete(reqKey)) {
+      hideSkeleton(false);
+    }
+  }
 
   document.addEventListener('DOMContentLoaded', function () {
     if (activeForegroundLoads === 0) hideSkeleton(true);
@@ -118,23 +131,18 @@
   window.addEventListener('pageshow', function () { hideSkeleton(true); });
   window.addEventListener('popstate', function () { hideSkeleton(true); });
   document.addEventListener('htmx:beforeRequest', function (evt) {
-    if (!isSilentHtmxRequest(evt)) showSkeleton();
+    if (isSilentHtmxRequest(evt)) return;
+    var reqKey = getHtmxRequestKey(evt);
+    if (reqKey && !pendingHtmxRequests.has(reqKey)) {
+      pendingHtmxRequests.add(reqKey);
+      showSkeleton();
+    }
   });
-  document.addEventListener('htmx:afterRequest', function (evt) {
-    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
-  });
-  document.addEventListener('htmx:afterSettle', function (evt) {
-    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
-  });
-  document.addEventListener('htmx:responseError', function (evt) {
-    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
-  });
-  document.addEventListener('htmx:sendError', function (evt) {
-    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
-  });
-  document.addEventListener('htmx:abort', function (evt) {
-    if (!isSilentHtmxRequest(evt)) hideSkeleton(false);
-  });
+  document.addEventListener('htmx:afterRequest', finalizeHtmxRequest);
+  document.addEventListener('htmx:afterSettle', finalizeHtmxRequest);
+  document.addEventListener('htmx:responseError', finalizeHtmxRequest);
+  document.addEventListener('htmx:sendError', finalizeHtmxRequest);
+  document.addEventListener('htmx:abort', finalizeHtmxRequest);
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
