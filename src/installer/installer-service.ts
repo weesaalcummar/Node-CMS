@@ -205,7 +205,7 @@ export const dbInputSchema = z.object({
 export const siteInputSchema = z.object({
   siteName: z.string().trim().min(2, 'Website name must be at least 2 characters.').max(120),
   siteUrl: z.string().trim().min(4, 'Website URL is required.').max(255),
-  adminPath: z.string().trim().max(64).default('/'),
+  adminPath: z.string().trim().max(64).default('/super-admin'),
   timezone: z.string().trim().refine((v) => SUPPORTED_TIMEZONES.includes(v), 'Unsupported timezone.'),
   language: z.string().trim().refine((v) => SUPPORTED_LANGUAGES.some((l) => l.code === v), 'Unsupported language.'),
 });
@@ -594,7 +594,7 @@ export class InstallerService {
       const defaultSettings: Array<[string, string, string]> = [
         ['site_name', siteParsed.data.siteName, 'general'],
         ['site_url', normalizedSiteUrl, 'general'],
-        ['admin_path', siteParsed.data.adminPath || '/', 'general'],
+        ['admin_path', siteParsed.data.adminPath || '/super-admin', 'general'],
         ['timezone', siteParsed.data.timezone, 'general'],
         ['language', siteParsed.data.language, 'general'],
         ['log_level', process.env.LOG_LEVEL || 'info', 'system'],
@@ -704,7 +704,7 @@ export class InstallerService {
         sessionSecret,
         siteName: siteParsed.data.siteName,
         siteUrl: normalizedSiteUrl,
-        adminPath: siteParsed.data.adminPath || '/',
+        adminPath: siteParsed.data.adminPath || '/super-admin',
         timezone: siteParsed.data.timezone,
         language: siteParsed.data.language,
         logLevel: (process.env.LOG_LEVEL as StoredAppConfig['logLevel']) || 'info',

@@ -240,14 +240,13 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const dashRes = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(dashRes.statusCode, 200);
-    assert.ok(
-      dashRes.body.includes('No directory applications assigned yet.'),
-      'Default local login App Switcher must remain empty until Central Directory assigns apps'
-    );
+    assert.doesNotMatch(dashRes.body, /Connected Applications|Central Management/);
+    const workspace = await app.inject({ url: '/app', headers: { cookie: buildCookieHeader(jar) } });
+    assert.match(workspace.body, /No applications are available yet/);
     const csrf = extractCsrfFromHtml(dashRes.body);
 
     const cssRes = await app.inject({ method: 'GET', url: '/assets/css/baskethunt.css' });
@@ -446,14 +445,14 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
       }).toString(),
     });
     assert.equal(acsOk.statusCode, 302);
-    assert.equal(acsOk.headers.location, '/tenant/users');
+    assert.equal(acsOk.headers.location, '/admin/users');
     updateJar(samlJar, acsOk.headers['set-cookie']);
     assert.ok(samlJar[SESSION_COOKIE_NAME], 'SAML ACS login must issue session cookie');
 
     // Verify SAML user sees assigned Directory App in the App Switcher
     const samlTenantView = await app.inject({
       method: 'GET',
-      url: '/tenant/users',
+      url: '/app',
       headers: { cookie: buildCookieHeader(samlJar) },
     });
     assert.equal(samlTenantView.statusCode, 200);

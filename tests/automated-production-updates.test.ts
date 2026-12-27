@@ -131,7 +131,8 @@ test('End-to-End Automated Production Updates: download, stage, manual activatio
     const staged1 = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'timer' });
     assert.equal(staged1.status, 'staged');
     assert.equal(staged1.productionCommitSha, sha1);
-    assert.ok(staged1.releaseId.startsWith('1.0.0-b'));
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    assert.ok(staged1.releaseId.startsWith(`${rootPkg.version}-b`));
 
     // Running app is STILL untouched (no active pointer change yet)
     assert.equal(ctx.releaseManager.getPointer(), null);
@@ -320,5 +321,115 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
   } finally {
     await instance.app.close();
     fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('GitReleaseService surfaces sanitized downloadError, cleans partial staging dirs, and supports v1.0.0 -> v1.1.0 upgrade & rollback', async () => {
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  const appRoot = createTempDir('bh-upgrade-v110-');
+  const remoteBareDir = createTempDir('bh-upgrade-bare-');
+  const workDir = createTempDir('bh-upgrade-work-');
+  const prevRemote = process.env.BH_GIT_REMOTE_URL;
+  copyTemplateDirs(appRoot);
+
+  try {
+    execFileSync('git', ['init', '--bare', remoteBareDir]);
+    execFileSync('git', ['clone', remoteBareDir, workDir]);
+    execFileSync('git', ['config', 'user.email', 'ci@baskethunt.test'], { cwd: workDir });
+    execFileSync('git', ['config', 'user.name', 'BasketHunt CI'], { cwd: workDir });
+
+    const writeBuild = (version: string, withMissingRuntimeFile = false) => {
+      fs.writeFileSync(
+        path.join(workDir, 'package.json'),
+        JSON.stringify({ name: 'baskethunt-cms', version, engines: { node: '>=20.0.0' } }, null, 2)
+      );
+      fs.writeFileSync(path.join(workDir, 'package-lock.json'), JSON.stringify({ name: 'baskethunt-cms', version, lockfileVersion: 3 }));
+      fs.writeFileSync(path.join(workDir, 'app.cjs'), 'module.exports = { startupPreflight: () => ({ ok: true }) };\n');
+      fs.mkdirSync(path.join(workDir, 'bootstrap'), { recursive: true });
+      fs.writeFileSync(path.join(workDir, 'bootstrap/supervisor.mjs'), 'export const ok = true;\n');
+      fs.writeFileSync(path.join(workDir, 'ecosystem.config.cjs'), 'module.exports = { apps: [] };\n');
+      fs.mkdirSync(path.join(workDir, 'dist/src'), { recursive: true });
+      fs.mkdirSync(path.join(workDir, 'dist/migrations'), { recursive: true });
+      if (withMissingRuntimeFile) {
+        fs.rmSync(path.join(workDir, 'dist/src/server.js'), { force: true });
+      } else {
+        fs.writeFileSync(path.join(workDir, 'dist/src/server.js'), `exports.version = '${version}';\n`);
+      }
+      fs.writeFileSync(path.join(workDir, 'dist/migrations/0001_initial_schema.js'), 'exports.migration = {};\n');
+      fs.writeFileSync(
+        path.join(workDir, 'BUILD-INFO.json'),
+        JSON.stringify({ product: 'baskethunt-cms', version, commitSha: 'abcdef1234567890abcdef1234567890abcdef12', buildTimestampUtc: new Date().toISOString() })
+      );
+      execFileSync('git', ['add', '-A'], { cwd: workDir });
+      execFileSync('git', ['commit', '-m', `chore(production): publish v${version}`], { cwd: workDir });
+    };
+
+    // Baseline v1.0.0
+    writeBuild('1.0.0');
+    execFileSync('git', ['branch', '-M', 'production'], { cwd: workDir });
+    execFileSync('git', ['push', '-u', 'origin', 'production'], { cwd: workDir });
+    const v100Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
+
+    // Broken v1.1.0 build missing dist/src/server.js -> must fail cleanly with sanitized downloadError
+    writeBuild('1.1.0', true);
+    execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
+
+    process.env.BH_GIT_REMOTE_URL = remoteBareDir;
+    const { app, ctx } = await createCmsApp({ appRoot, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'Upgrade Test CMS', siteUrl: 'https://upgrade.test', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Owner', email: 'owner@upgrade.test', password: 'Test-Only-12345!', confirmPassword: 'Test-Only-12345!' },
+    });
+
+    // Seed v1.0.0 as active release
+    const v100Dir = path.join(ctx.paths.releasesRoot, `1.0.0-b20261226000000.${v100Sha.slice(0, 8)}`);
+    fs.mkdirSync(path.join(v100Dir, 'dist'), { recursive: true });
+    fs.writeFileSync(
+      path.join(v100Dir, 'BUILD-INFO.json'),
+      JSON.stringify({ version: '1.0.0', commitSha: v100Sha })
+    );
+    ctx.releaseManager.switchReleaseAtomic(path.basename(v100Dir), 'owner@upgrade.test', 'Initial v1.0.0');
+
+    await assert.rejects(() => ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' }));
+    const failedState = ctx.gitReleaseService.getState();
+    assert.equal(failedState.downloadStage, 'failed');
+    assert.ok(failedState.downloadError && failedState.downloadError.includes('validating metadata failed'));
+    assert.equal(fs.readdirSync(ctx.paths.releasesRoot).length, 1, 'Failed staging must not leave partial dirs');
+
+    // Fix v1.1.0 build and stage + activate
+    writeBuild('1.1.0', false);
+    execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
+    const v110Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
+
+    const checkRes = await ctx.gitReleaseService.checkForUpdates();
+    assert.equal(checkRes.lastCheckStatus, 'update_available');
+    assert.equal(checkRes.availableCommitSha, v110Sha);
+
+    const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' });
+    assert.equal(staged.version, '1.1.0');
+    assert.equal(ctx.gitReleaseService.getState().downloadError, null);
+
+    await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });
+    assert.equal(ctx.releaseManager.getActiveVersion(), staged.releaseId);
+    assert.equal(ctx.gitReleaseService.getState().availableCommitSha, null);
+
+    // Check-for-updates must now report up_to_date (installed update excluded)
+    const afterCheck = await ctx.gitReleaseService.checkForUpdates();
+    assert.equal(afterCheck.lastCheckStatus, 'up_to_date');
+
+    // Rollback to v1.0.0 and reinstall v1.1.0
+    await ctx.gitReleaseService.rollbackRelease({ targetReleaseId: path.basename(v100Dir), actor: 'owner@upgrade.test', skipRestart: true });
+    assert.equal(ctx.releaseManager.getActiveVersion(), path.basename(v100Dir));
+    await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });
+    assert.equal(ctx.releaseManager.getActiveVersion(), staged.releaseId);
+
+    await app.close();
+  } finally {
+    if (prevRemote === undefined) delete process.env.BH_GIT_REMOTE_URL;
+    else process.env.BH_GIT_REMOTE_URL = prevRemote;
+    fs.rmSync(appRoot, { recursive: true, force: true });
+    fs.rmSync(remoteBareDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });

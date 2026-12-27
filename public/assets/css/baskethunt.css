@@ -3283,3 +3283,22 @@ svg {
   border-top: 1px solid var(--border-hairline);
 }
 
+
+/* Keep account controls legible and long module names readable. */
+.bh-topbar-user svg, .bh-quick-item svg, .bh-panel-opt svg, .bh-drawer-link svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.9;
+}
+.bh-topbar-user { color: #fff; gap: 10px; min-height: 40px; }
+.bh-sidebar .bh-nav-group-label, .bh-sidebar .bh-nav-link span {
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bh-sidebar .bh-nav-group-head, .bh-sidebar .bh-nav-link { height: auto; min-height: 38px; }
+.bh-topbar-user:focus-visible, .bh-panel-opt:focus-visible, .bh-drawer-link:focus-visible {
+  outline: 2px solid #ff8a21;
+  outline-offset: 2px;
+}

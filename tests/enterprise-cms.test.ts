@@ -188,11 +188,10 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
 
     const sitemapRes = await app.inject({ method: 'GET', url: '/sitemap.xml' });
     assert.equal(sitemapRes.statusCode, 200);
-    assert.match(sitemapRes.body, /central-cms\/welcome/);
+    assert.doesNotMatch(sitemapRes.body, /central-cms|login|super-admin/);
 
     const welcomeRes = await app.inject({ method: 'GET', url: '/public/central-cms/welcome' });
-    assert.equal(welcomeRes.statusCode, 200);
-    assert.match(welcomeRes.body, /application\/ld\+json/);
+    assert.equal(welcomeRes.headers.location, '/');
 
     // 3. Secrets Vault encrypt/decrypt/rotate/revoke without plaintext leak
     const secId = await ctx.vault.store({
@@ -277,7 +276,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.equal(removedAppsRes.statusCode, 404);
 
     const routesToCheck = [
-      '/',
+      '/super-admin',
       '/organization-profile',
       '/operating-mode',
       '/tenants',
@@ -309,11 +308,11 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       '/audit',
       '/migrations',
       '/updates',
-      '/tenant/users',
-      '/tenant/branding',
-      '/tenant/ip-security',
-      '/tenant/audit',
-      '/tenant/settings',
+      '/admin/users',
+      '/admin/branding',
+      '/admin/ip-security',
+      '/admin/audit',
+      '/admin/settings',
     ];
 
     let sessionCsrf = '';
@@ -332,17 +331,17 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.ok(sessionCsrf);
 
     // Tenant Admin cleanup assertions:
-    // - /tenant redirects to /tenant/users
-    // - /tenant/application, /tenant/usage, and /tenant/media are completely removed (404)
+    // - /tenant redirects to /admin/users
+    // - /admin/application, /admin/usage, and /admin/media are completely removed (404)
     const tenantRootRedirect = await app.inject({
       method: 'GET',
-      url: '/tenant',
+      url: '/admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.equal(tenantRootRedirect.statusCode, 302);
-    assert.equal(tenantRootRedirect.headers.location, '/tenant/users');
+    assert.equal(tenantRootRedirect.headers.location, '/admin/users');
 
-    for (const removedTenantRoute of ['/tenant/application', '/tenant/usage', '/tenant/media']) {
+    for (const removedTenantRoute of ['/admin/application', '/admin/usage', '/admin/media']) {
       const removedRes = await app.inject({
         method: 'GET',
         url: removedTenantRoute,
@@ -453,7 +452,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
 
     const dashAfterBrand = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.match(dashAfterBrand.body, /\/branding\/assets\/tn_primary_001\/header_logo/);
@@ -538,7 +537,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
 
     const addUserB = await app.inject({
       method: 'POST',
-      url: '/tenant/users/create',
+      url: '/admin/users/create',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}; ${ACTIVE_TENANT_COOKIE}=${tenantCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -571,11 +570,11 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }).toString(),
     });
     assert.equal(loginBPost.statusCode, 302);
-    assert.equal(loginBPost.headers.location, '/tenant/users');
+    assert.equal(loginBPost.headers.location, '/admin/users');
     const sessionCookieB = extractCookieValue(loginBPost.headers['set-cookie'], SESSION_COOKIE_NAME)!;
     const tenantBPage = await app.inject({
       method: 'GET',
-      url: '/tenant/audit',
+      url: '/admin/audit',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}` },
     });
     assert.equal(tenantBPage.statusCode, 200);
@@ -584,14 +583,14 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.ok(!tenantBPage.body.includes('Uploaded custom header_logo for'));
 
     // Cross-tenant protections & strict Super Admin Center lockdown for non-super-admin users:
-    // a) Root / redirects non-super-admin to /tenant/users and forged panel cookie cannot access Super Admin routes
+    // a) Root / redirects non-super-admin to /admin/users and forged panel cookie cannot access Super Admin routes
     const rootRedirectB = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}; ${ACTIVE_PANEL_COOKIE}=super_admin` },
     });
     assert.equal(rootRedirectB.statusCode, 302);
-    assert.equal(rootRedirectB.headers.location, '/tenant/users');
+    assert.equal(rootRedirectB.headers.location, '/admin/users');
 
     for (const superRoute of [
       '/settings',
@@ -663,7 +662,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // 14. Per-Tenant Static IP + CIDR + Site-to-Site VPN Security (isolated to Tenant B)
     const addStaticIp = await app.inject({
       method: 'POST',
-      url: '/tenant/ip-security/rules',
+      url: '/admin/ip-security/rules',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -683,7 +682,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // Disallowed IPs are immediately blocked mid-session on browser & API routes once allowlist exists
     const midSessionBlocked = await app.inject({
       method: 'GET',
-      url: '/tenant/users',
+      url: '/admin/users',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'x-forwarded-for': '192.0.2.99',
@@ -734,7 +733,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.match(blockedLoginPost.body, /IP Address Not Allowed/);
     assert.equal(Boolean(extractCookieValue(blockedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME)), false);
 
-    // Allowed static IP login succeeds and redirects to /tenant/users
+    // Allowed static IP login succeeds and redirects to /admin/users
     const allowedLoginGet = await app.inject({ method: 'GET', url: '/login' });
     const allowedLoginCsrf = extractCookieValue(allowedLoginGet.headers['set-cookie'], CSRF_COOKIE_NAME)!;
     const allowedLoginPost = await app.inject({
@@ -752,12 +751,12 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }).toString(),
     });
     assert.equal(allowedLoginPost.statusCode, 302);
-    assert.equal(allowedLoginPost.headers.location, '/tenant/users');
+    assert.equal(allowedLoginPost.headers.location, '/admin/users');
     assert.ok(extractCookieValue(allowedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME));
 
     const addVpnRes = await app.inject({
       method: 'POST',
-      url: '/tenant/ip-security/vpn',
+      url: '/admin/ip-security/vpn',
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',
@@ -804,7 +803,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     // Verify and toggle VPN in Tenant B
     const verifyVpnRes = await app.inject({
       method: 'POST',
-      url: `/tenant/ip-security/vpn/${vpnRows.rows[0]!.vpn_id}/verify`,
+      url: `/admin/ip-security/vpn/${vpnRows.rows[0]!.vpn_id}/verify`,
       headers: {
         cookie: `${SESSION_COOKIE_NAME}=${sessionCookieB}`,
         'content-type': 'application/x-www-form-urlencoded',

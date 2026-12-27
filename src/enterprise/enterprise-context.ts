@@ -71,6 +71,7 @@ export interface EnterpriseLayoutData {
   authorizedTenants: TenantSummary[];
   authorizedApps: AppLauncherItem[];
   directoryApps: DirectoryAppItem[];
+  moduleLinks: Array<{ module_key: string; name: string }>;
   tenantAppMenus: TenantAppMenuItem[];
   activeApp: AppLauncherItem;
   activeBranding: EnterpriseBrandingState;
@@ -217,7 +218,7 @@ export function resolvePanelMode(req: FastifyRequest): PanelMode {
     return 'tenant_admin';
   }
   const raw = String(req.cookies?.[ACTIVE_PANEL_COOKIE] || '').trim();
-  if (raw === 'tenant_admin' || req.url.startsWith('/tenant')) return 'tenant_admin';
+  if (raw === 'tenant_admin' || /^\/(admin|app)(?:[/?]|$)/.test(req.url)) return 'tenant_admin';
   return 'super_admin';
 }
 
@@ -314,7 +315,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     favicon_ref: null,
     headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: '/assets/images/logo-mark.svg',
-    faviconUrl: '/assets/images/logo-mark.svg',
+    faviconUrl: '/assets/images/site-icon.svg',
     hasCustomHeaderLogo: false,
     hasCustomCollapseLogo: false,
     hasCustomFavicon: false,
@@ -342,7 +343,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
-    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/logo-mark.svg',
+    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,
@@ -378,7 +379,7 @@ export async function buildEnterpriseViewData(
     slug: 'central-cms',
     name: cfg.siteName || 'BasketHunt Application',
     description: 'Standalone single-application CMS installation.',
-    launch_url: '/tenant',
+    launch_url: '/admin',
     theme_slug: 'baskethunt-enterprise',
     status: 'active',
   };
@@ -545,6 +546,10 @@ export async function buildEnterpriseViewData(
     authorizedTenants: tenantInfo.authorizedTenants,
     authorizedApps: [singleApp],
     directoryApps,
+    moduleLinks: effectivePanelMode === 'super_admin' && session.role === 'super_admin'
+      ? (await db.query<{module_key: string; name: string}>(
+          `SELECT module_key, name FROM ${db.table('detachable_modules')} ORDER BY module_number`
+        )).rows : [],
     tenantAppMenus,
     activeApp: singleApp,
     activeBranding,

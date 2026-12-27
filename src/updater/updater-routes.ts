@@ -48,6 +48,18 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const gitAuth = ctx.gitReleaseService.getAuthConfig();
     const autoPolicy = ctx.gitReleaseService.getPolicy();
     const releaseRegistry = ctx.releaseManager.listRegistry();
+    const installed = new Set([gitBuild.commitSha, ...releaseRegistry
+      .filter(item => item.status === 'active' || item.status === 'previous' || item.activatedAt)
+      .map(item => item.productionCommitSha)]);
+    const head = gitState.availableCommitSha;
+    const candidates = head && gitState.lastCheckStatus === 'update_available' && !installed.has(head)
+      ? (gitState.incoming?.[0]?.sha === head ? gitState.incoming : [{
+          sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha,
+          date: gitState.availableBuildTimestamp, summary: 'Production build',
+        }]) : [];
+    const incomingBuilds = candidates.filter(item => !installed.has(item.sha)).map(item => ({
+      ...item, staged: releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged'),
+    }));
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
 
     const query = req.query as { status?: string; error?: string };
@@ -73,7 +85,8 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       gitBuild,
       gitAuth,
       autoPolicy,
-      releaseRegistry,
+      incomingBuilds,
+      releaseRegistry: releaseRegistry.filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha)),
       deployLogs,
       pendingMigrations,
       history,

@@ -24,6 +24,8 @@ export interface GitUpdateState {
   lastCheckAt: string | null;
   lastCheckStatus: 'never' | 'up_to_date' | 'update_available' | 'error';
   lastError: string | null;
+  downloadError?: string | null;
+  incoming?: Array<{ sha: string; version: string; source: string; date: string; summary: string }>;
   currentCommitSha: string | null;
   availableCommitSha: string | null;
   availableVersion: string | null;
@@ -65,6 +67,28 @@ export interface GitReleaseServiceOptions {
   maintenance?: MaintenanceMode;
   logger: CmsLogger;
   audit: AuditService;
+}
+
+function resolveNpmCommand(): { cmd: string; prefixArgs: string[]; env: NodeJS.ProcessEnv } {
+  const nodeDir = path.dirname(process.execPath);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${nodeDir}${path.delimiter}${process.env.PATH || ''}`,
+  };
+  const npmCliCandidates = [
+    path.resolve(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.resolve(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  for (const cliPath of npmCliCandidates) {
+    if (fs.existsSync(cliPath)) {
+      return { cmd: process.execPath, prefixArgs: [cliPath], env };
+    }
+  }
+  const siblingNpm = path.join(nodeDir, process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  if (fs.existsSync(siblingNpm)) {
+    return { cmd: siblingNpm, prefixArgs: [], env };
+  }
+  return { cmd: process.platform === 'win32' ? 'npm.cmd' : 'npm', prefixArgs: [], env };
 }
 
 function execFileAsync(
@@ -418,6 +442,8 @@ export class GitReleaseService {
       lastCheckAt: saved?.lastCheckAt || null,
       lastCheckStatus: saved?.lastCheckStatus || 'never',
       lastError: saved?.lastError || null,
+      downloadError: saved?.downloadError || null,
+      incoming: saved?.incoming || [],
       currentCommitSha: current.commitSha || saved?.currentCommitSha || null,
       availableCommitSha: saved?.availableCommitSha || null,
       availableVersion: saved?.availableVersion || null,
@@ -478,7 +504,40 @@ export class GitReleaseService {
         .listRegistry()
         .find((r) => r.productionCommitSha === remoteSha && r.status === 'active');
 
-      const isUpToDate = Boolean((activeSha && activeSha === remoteSha) || registryMatch);
+      // Production commits are cumulative. Never infer ordering from semver alone.
+      const currentSource = this.getCurrentBuildInfo().sourceCommitSha;
+      const incoming: NonNullable<GitUpdateState['incoming']> = [];
+      let isUpToDate = Boolean(activeSha === remoteSha || registryMatch);
+      if (!isUpToDate && useGitHubHttpsApi && patToken) {
+        try {
+          const response = await fetch(`https://api.github.com/repos/${repository}/commits?sha=${remoteSha}&per_page=50`, {
+            headers: { Authorization: `Bearer ${patToken}`, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!response.ok) throw new Error('History unavailable');
+          const list = await response.json() as Array<{sha: string; commit: {message: string; committer: {date: string}}}>;
+          if (list[0]?.sha !== remoteSha) throw new Error('Mismatched branch history');
+          let knownBase = false;
+          for (const entry of list) {
+            if (entry.sha === activeSha) { knownBase = true; break; }
+            const match = /^chore\(production\): publish v([^ ]+) from ([a-f0-9]{40})/i.exec(entry.commit.message);
+            if (!match || !semver.valid(match[1]) || !/^[a-f0-9]{40}$/i.test(entry.sha)) break;
+            if (!activeSha && currentSource === match[2]) {
+              knownBase = true;
+              isUpToDate = entry.sha === remoteSha;
+              break;
+            }
+            incoming.push({ sha: entry.sha, version: match[1]!, source: match[2]!,
+              date: entry.commit.committer.date, summary: entry.commit.message.split('\n')[0]!.slice(0, 160) });
+          }
+          if (!knownBase) incoming.splice(1);
+        } catch {
+          incoming.length = 0;
+          this.appendDeployLog('warn', 'Release history unavailable. Showing branch head only.');
+        }
+      }
+      const changed = remoteSha !== currentState.availableCommitSha;
+      const latest = incoming[0];
 
       this.appendDeployLog('info', 'Checked remote production branch', {
         remoteSha: remoteSha.slice(0, 12),
@@ -491,7 +550,13 @@ export class GitReleaseService {
         lastCheckAt: now,
         lastCheckStatus: isUpToDate ? 'up_to_date' : 'update_available',
         lastError: null,
-        availableCommitSha: remoteSha,
+        availableCommitSha: isUpToDate ? null : remoteSha,
+        incoming: isUpToDate ? [] : incoming,
+        availableVersion: latest?.version || (changed ? null : currentState.availableVersion),
+        availableBuildTimestamp: latest?.date || (changed ? null : currentState.availableBuildTimestamp),
+        availableSourceCommitSha: latest?.source || (changed ? null : currentState.availableSourceCommitSha),
+        ...(changed || isUpToDate ? { downloadError: null, pendingReleaseId: null,
+          downloadStage: null, downloadProgress: 0 } : {}),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -538,9 +603,10 @@ export class GitReleaseService {
       this.opts.paths.tempDir,
       `git_stage_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
     );
+    let createdTargetReleaseDir: string | null = null;
 
     try {
-      this.saveState({ downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
+      this.saveState({ downloadError: null, downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
       fs.mkdirSync(this.opts.paths.tempDir, { recursive: true, mode: 0o750 });
 
       let commitSha = '';
@@ -561,6 +627,7 @@ export class GitReleaseService {
           throw new UpdateError(`Unable to resolve commit SHA for ${repository}@${branch}.`, 'git-stage');
         }
 
+        this.saveState({ downloadStage: 'downloading_archive' });
         const tarPath = `${tempCloneDir}.tar.gz`;
         await withNetworkRetry(async () => {
           const r = await fetch(`https://api.github.com/repos/${repository}/tarball/${commitSha}`, {
@@ -576,6 +643,7 @@ export class GitReleaseService {
         });
 
         fs.mkdirSync(tempCloneDir, { recursive: true });
+        this.saveState({ downloadStage: 'extracting_archive' });
         await execFileAsync('tar', ['-xzf', tarPath, '-C', tempCloneDir, '--strip-components=1']);
         fs.rmSync(tarPath, { force: true });
       } else {
@@ -590,6 +658,9 @@ export class GitReleaseService {
         commitSha = shaOut.trim();
       }
 
+      if (commitSha === this.getCurrentBuildInfo().commitSha) {
+        throw new ConflictError('This build is already installed.');
+      }
       const shortSha = commitSha.slice(0, 8);
       const staged = this.opts.releaseManager.listRegistry().find(r =>
         r.productionCommitSha === commitSha && r.status === 'staged' && r.validationStatus === 'valid' &&
@@ -671,14 +742,16 @@ export class GitReleaseService {
 
       fs.mkdirSync(this.opts.paths.releasesRoot, { recursive: true, mode: 0o750 });
       fs.rmSync(path.join(tempCloneDir, '.git'), { recursive: true, force: true });
+      createdTargetReleaseDir = targetReleaseDir;
       fs.cpSync(tempCloneDir, targetReleaseDir, { recursive: true });
 
       // Install production dependencies strictly inside the isolated release directory
       if (!options?.skipNpmInstall) {
         this.saveState({ downloadProgress: 60, downloadStage: 'installing_prod_dependencies' });
-        const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-        await execFileAsync(npmBin, ['ci', '--omit=dev', '--no-audit', '--no-fund'], {
+        const npmCmd = resolveNpmCommand();
+        await execFileAsync(npmCmd.cmd, [...npmCmd.prefixArgs, 'ci', '--omit=dev', '--no-audit', '--no-fund'], {
           cwd: targetReleaseDir,
+          env: npmCmd.env,
           timeoutMs: 180_000,
         });
 
@@ -714,6 +787,7 @@ export class GitReleaseService {
         releaseNotes,
       };
       this.opts.releaseManager.upsertRegistryEntry(entry);
+      createdTargetReleaseDir = null;
 
       this.saveState({
         lastCheckAt: new Date().toISOString(),
@@ -745,15 +819,23 @@ export class GitReleaseService {
 
       return entry;
     } catch (err) {
+      if (createdTargetReleaseDir) {
+        removeDirectorySafe(createdTargetReleaseDir, this.opts.paths.releasesRoot);
+      }
       const msg = err instanceof Error ? err.message : String(err);
+      const phase = this.getState().downloadStage || 'download';
+      const code = /HTTP \d{3}|ENOENT|EACCES|EPERM|ENOSPC|ETIMEDOUT|ENOTFOUND|ECONNRESET|ECONNREFUSED|ERESOLVE|EINTEGRITY|EAI_AGAIN|ERR_[A-Z0-9_]+/.exec(msg)?.[0];
+      const failure = phase.replaceAll('_', ' ') + (code ? ' (' + code + ')' : '') + ' failed. Review deployment logs before retrying.';
       this.saveState({
         downloadProgress: 0,
         downloadStage: 'failed',
-        lastError: msg,
+        downloadError: failure,
+        lastError: failure,
       });
       this.appendDeployLog('error', 'Failed to download/stage release', { error: msg });
       throw err;
     } finally {
+      fs.rmSync(tempCloneDir + '.tar.gz', { force: true });
       removeDirectorySafe(tempCloneDir, this.opts.paths.tempDir);
       releaseExclusiveLock(this.getLockPath());
     }
@@ -848,6 +930,7 @@ export class GitReleaseService {
         currentCommitSha: regEntry?.productionCommitSha || state.currentCommitSha,
         pendingReleaseId: null,
         lastCheckStatus: 'up_to_date',
+        incoming: [], availableCommitSha: null, availableVersion: null, downloadError: null,
         downloadStage: 'activated',
       });
       this.cancelSchedule(options.actor);

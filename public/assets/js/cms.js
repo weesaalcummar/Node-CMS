@@ -102,13 +102,14 @@
       var initialGroup = 'core';
       try {
         var path = window.location.pathname || '/';
-        if (path.startsWith('/tenants') || path.startsWith('/public')) initialGroup = 'tenants';
+        if (path.startsWith('/modules')) initialGroup = 'modules';
+        else if (path.startsWith('/tenants') || path.startsWith('/public')) initialGroup = 'tenants';
         else if (path.startsWith('/themes') || path.startsWith('/design')) initialGroup = 'design';
-        else if (path.startsWith('/security') || path.startsWith('/modules/identity') || path.startsWith('/modules/ip-security') || path.startsWith('/profile')) initialGroup = 'identity';
-        else if (path.startsWith('/modules/search') || path.startsWith('/modules/analytics') || path.startsWith('/modules/quota') || path.startsWith('/audit')) initialGroup = 'telemetry';
-        else if (path.startsWith('/media') || path.startsWith('/modules/storage') || path.startsWith('/modules/media') || path.startsWith('/modules/communication') || path.startsWith('/modules/tenants')) initialGroup = 'services';
+        else if (path.startsWith('/security') || path.startsWith('/profile')) initialGroup = 'identity';
+        else if (path.startsWith('/modules/search') || path.startsWith('/audit')) initialGroup = 'telemetry';
+        else if (path.startsWith('/media')) initialGroup = 'services';
         else if (path.startsWith('/developer') || path.startsWith('/operations') || path.startsWith('/settings')) initialGroup = 'ops';
-        else if (path.startsWith('/tenant')) initialGroup = 'tenant';
+        else if (path.startsWith('/admin') || path.startsWith('/app/')) initialGroup = 'tenant';
       } catch (e) {}
 
       var initialCollapsed = false;

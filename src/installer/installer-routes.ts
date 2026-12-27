@@ -241,7 +241,7 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
         site: {
           siteName: body.site_name ?? body.siteName,
           siteUrl: body.site_url ?? body.siteUrl,
-          adminPath: body.admin_path ?? body.adminPath ?? '/',
+          adminPath: body.admin_path ?? body.adminPath ?? '/super-admin',
           timezone: body.timezone ?? 'UTC',
           language: body.language ?? 'en',
         },

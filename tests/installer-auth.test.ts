@@ -122,7 +122,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(installRes.statusCode, 200);
     const installBody = installRes.json() as { ok: boolean; version: string; installationId?: string };
     assert.equal(installBody.ok, true);
-    assert.equal(installBody.version, '1.0.0');
+    assert.equal(installBody.version, '1.1.0');
     assert.equal(installBody.installationId, undefined);
 
     // 6. Installer is permanently disabled after completion
@@ -133,7 +133,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(reInstallPost.statusCode, 403);
 
     // 7. Unauthenticated access to dashboard / updates / settings redirects to /login
-    for (const protectedUrl of ['/', '/updates', '/settings', '/profile']) {
+    for (const protectedUrl of ['/super-admin', '/updates', '/settings', '/profile']) {
       const r = await app.inject({ method: 'GET', url: protectedUrl });
       assert.equal(r.statusCode, 302, `Expected redirect for ${protectedUrl}`);
       assert.equal(r.headers.location, '/login');
@@ -157,7 +157,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
       }).toString(),
     });
     assert.equal(loginRes.statusCode, 302);
-    assert.equal(loginRes.headers.location, '/');
+    assert.equal(loginRes.headers.location, '/super-admin');
     const sessionCookie = extractCookieValue(loginRes.headers['set-cookie'], SESSION_COOKIE_NAME);
     assert.ok(sessionCookie);
 
@@ -168,12 +168,12 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     // 9. Authenticated dashboard renders real data & zero stack leaks
     const dashRes = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.equal(dashRes.statusCode, 200);
     assert.match(dashRes.body, /BasketHunt Test Site/);
-    assert.match(dashRes.body, /v1\.0\.0/);
+    assert.match(dashRes.body, /v1\.1\.0/);
     assert.match(dashRes.body, /admin@baskethunt\.test/);
     assert.ok(!dashRes.body.includes('Installation ID'));
     assert.ok(!dashRes.body.includes(ctx.configStore.get()!.installationId));
@@ -208,7 +208,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
 
     const dashAfter = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.ok(!dashAfter.body.includes('<script>alert(1)</script>'));
@@ -227,7 +227,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(logoutRes.statusCode, 302);
     const dashAfterLogout = await app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
     assert.equal(dashAfterLogout.statusCode, 302);

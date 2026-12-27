@@ -315,6 +315,26 @@ export async function runReleaseBuild(): Promise<{
         fs.copyFileSync(path.join(ROOT, f), path.join(stageDir, f));
       }
     }
+    let commitSha = 'unknown';
+    try {
+      commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() || 'unknown';
+    } catch {
+      // ignore if outside git worktree
+    }
+    const buildInfoJson =
+      JSON.stringify(
+        {
+          product: pkg.name,
+          version,
+          commitSha,
+          buildTimestampUtc: new Date().toISOString(),
+          targetPlatform: 'linux-x64',
+          nodeVersion: process.version,
+        },
+        null,
+        2
+      ) + '\n';
+    fs.writeFileSync(path.join(stageDir, 'BUILD-INFO.json'), buildInfoJson, { mode: 0o644 });
     fs.cpSync(path.join(ROOT, 'bootstrap'), path.join(stageDir, 'bootstrap'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'dist'), path.join(stageDir, 'dist'), { recursive: true });
     const stageAistudio = path.join(stageDir, 'dist', 'public', 'assets', 'aistudio');
@@ -362,6 +382,7 @@ export async function runReleaseBuild(): Promise<{
         }
       }
       archive.append(Buffer.from(guideText, 'utf8'), { name: 'INSTALLATION.md' });
+      archive.append(Buffer.from(buildInfoJson, 'utf8'), { name: 'BUILD-INFO.json', mode: 0o644 });
 
       archive.file(path.join(ROOT, 'scripts/bhcms'), {name:'scripts/bhcms', mode:0o755});
       for (const ext of ['service','timer']) {
@@ -426,7 +447,7 @@ export async function runReleaseBuild(): Promise<{
       generatedAt: new Date().toISOString(),
       runtimeDependencies: Object.keys(pkg.dependencies || {}).sort(),
       requiredRuntimeDirectories: REQUIRED_EMPTY_DIRS,
-      requiredFiles: ['app.cjs', 'package.json', 'package-lock.json', 'log/stderr.log', 'dist/src/server.js'],
+      requiredFiles: ['app.cjs', 'BUILD-INFO.json', 'package.json', 'package-lock.json', 'log/stderr.log', 'dist/src/server.js'],
       preservesExistingInstallations: false,
       upgradeNote: 'For upgrading an installed site without affecting private/ or database data, use npm run update:build via Update Center.',
     };

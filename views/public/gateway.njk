@@ -1,85 +1,61 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>{{ title }}</title>
-    {% if page and page.meta_description %}
-    <meta name="description" content="{{ page.meta_description }}" />
-    {% else %}
-    <meta name="description" content="Public resources published by {{ appSlug }} on {{ productName }}." />
-    {% endif %}
-    {% if page and page.canonical_url %}
-    <link rel="canonical" href="{{ page.canonical_url }}" />
-    {% endif %}
-    {% if page %}
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebPage",
-        "name": {{ page.title | dump | replace('<', '\\u003c') | safe }},
-        "description": {{ (page.meta_description or '') | dump | replace('<', '\\u003c') | safe }}
-      }
-    </script>
-    {% endif %}
-    <link rel="icon" type="image/svg+xml" href="/assets/images/logo-mark.svg" />
-    <link rel="stylesheet" href="/assets/css/baskethunt.css" />
-  </head>
-  <body style="background:#f4f6f9; color:#111318;">
-    <header style="background:#111318; color:#fff; padding:14px 24px; display:flex; align-items:center; justify-content:space-between;">
-      <a href="/public/{{ appSlug }}" style="display:flex; align-items:center; gap:10px; color:#fff; text-decoration:none; font-weight:700;">
-        <img src="/assets/images/logo-mark.svg" alt="BasketHunt" width="26" height="26" />
-        <span>{{ productName }}</span>
-      </a>
-      <nav style="display:flex; gap:16px; font-size:13px;">
-        <a href="/public/{{ appSlug }}" style="color:#d1d5db; text-decoration:none;">Public Directory</a>
-        <a href="/sitemap.xml" style="color:#d1d5db; text-decoration:none;">Sitemap</a>
-        <a href="/login" style="color:#ff8f3f; text-decoration:none; font-weight:600;">Admin Sign In</a>
-      </nav>
-    </header>
-
-    <main style="max-width:920px; margin:36px auto; padding:0 20px;">
-      {% if page %}
-      <article class="bh-panel">
-        <div class="bh-panel-header">
-          <div>
-            <div class="bh-hint" style="margin-bottom:4px;"><a href="/public/{{ appSlug }}" class="bh-link-orange">← Back to {{ appSlug }}</a></div>
-            <h1 class="bh-page-title" style="font-size:24px;">{{ page.title }}</h1>
-          </div>
-          <span class="bh-pill bh-pill-ok">Public Resource</span>
-        </div>
-        <div class="bh-panel-body" style="font-size:14.5px; line-height:1.75; color:#374151;">
-          {% if page.meta_description %}<p style="font-weight:500; color:#111318; margin-top:0;">{{ page.meta_description }}</p>{% endif %}
-          <p style="margin-bottom:0;">{{ page.body_text }}</p>
-        </div>
-      </article>
-      {% else %}
-      <section class="bh-panel">
-        <div class="bh-panel-header">
-          <div>
-            <h1 class="bh-page-title">Public Content · {{ appSlug }}</h1>
-            <p class="bh-page-subtitle">Only explicitly declared public, indexable resources are exposed by this gateway. Private CMS and admin records remain strictly inaccessible.</p>
-          </div>
-        </div>
-        {% if pages and pages.length %}
-        <div class="bh-panel-body bh-grid-2">
-          {% for item in pages %}
-          <a href="/public/{{ item.app_slug }}/{{ item.slug }}" class="bh-module-card" style="text-decoration:none; color:inherit;">
-            <div class="bh-module-card-top"><strong>{{ item.title }}</strong><span class="bh-pill bh-pill-ok">Public</span></div>
-            <p class="bh-hint" style="margin:0;">{{ item.meta_description or 'Published resource' }}</p>
-          </a>
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="bh-empty">No public content declarations published for this application.</div>
-        {% endif %}
-      </section>
-      {% endif %}
-    </main>
-
-    <footer style="max-width:920px; margin:24px auto 40px; padding:0 20px; font-size:12px; color:#6b7280; display:flex; justify-content:space-between;">
-      <span>{{ productName }} · Governed Public SEO Gateway</span>
-      <span><a href="/robots.txt" style="color:#6b7280;">robots.txt</a> · <a href="/sitemap.xml" style="color:#6b7280;">sitemap.xml</a></span>
-    </footer>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <meta name="description" content="{{ description }}">
+  <meta name="robots" content="{{ 'index,follow' if indexable else 'noindex,follow' }}">
+  <link rel="canonical" href="{{ canonical }}">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="{{ branding.faviconUrl }}">
+  <script type="application/ld+json">{{ structured | safe }}</script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#192234;font:16px/1.6 system-ui,sans-serif;min-height:100svh;display:flex;flex-direction:column}
+    header,footer,main{width:min(1100px,88%);margin:auto}header,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:26px 0}
+    header{border-bottom:1px solid #dededb}header img{display:block;object-fit:contain;max-width:42vw}a{color:#26344c;text-underline-offset:4px}
+    main{flex:1;display:grid;align-content:center;padding:64px 0;overflow-wrap:anywhere}footer{border-top:1px solid #dededb;color:#536070;font-size:14px}
+    h1{font-size:clamp(36px,5vw,70px);letter-spacing:-.05em;line-height:1.06;margin:22px 0}p{max-width:62ch;font-size:18px;color:#4a5668;white-space:pre-line}
+    .hero{display:grid;grid-template-columns:3fr 2fr;align-items:center;gap:5vw}.hero h1{font-size:clamp(48px,6vw,88px)}
+    .status{color:#096347;font-weight:650;background:#dbf6e9;border-radius:24px;padding:7px 15px;font-size:14px}
+    svg{width:100%;display:block}article{max-width:75ch}article+article{border-top:1px solid #d7dbe0}
+    @media(max-width:700px){.hero{grid-template-columns:1fr}.hero svg{max-width:260px;margin:auto}main{padding:44px 0}}
+  </style>
+</head>
+<body>
+<header><a href="/"><img width="170" height="44" src="{{ branding.headerLogoUrl }}" alt="{{ siteName }}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'"></a><a href="/login">Sign in →</a></header>
+<main>
+{% if page %}
+  <article><h1>{{ page.title }}</h1><p>{{ page.body_text }}</p></article>
+{% elif pages %}
+  <h1>{{ appSlug }}</h1>
+  {% for item in pages %}<article><h2><a href="{{ item.href }}">{{ item.title }}</a></h2><p>{{ item.meta_description }}</p></article>{% endfor %}
+{% else %}
+  <div class="hero">
+    <div><span class="status">● &nbsp; Website connected</span>
+      <h1>{{ siteName }}<br>is online.</h1>
+      <p>Our website is live. We’re preparing the first pages for you. Please check back soon.</p>
+    </div>
+    <svg viewBox="0 0 420 360" aria-hidden="true">
+      <circle cx="210" cy="180" r="166" fill="#ffead3"/>
+      <g transform="rotate(-6 210 180)">
+        <rect x="56" y="86" width="320" height="210" rx="18" fill="#eda660"/>
+        <rect x="49" y="76" width="320" height="210" rx="18" fill="white" stroke="#192234" stroke-width="4"/>
+        <path d="M50 120h317" stroke="#192234" stroke-width="4"/>
+        <path d="M74 98h45" stroke="#ee7100" stroke-width="10" stroke-linecap="round" stroke-dasharray="1 18"/>
+        <path d="M80 160h114m-114 28h160m-160 26h95" fill="none" stroke="#d5dae2" stroke-width="13" stroke-linecap="round"/>
+        <rect x="74" y="240" width="84" height="23" rx="11" fill="#ff8100"/>
+      </g>
+      <circle cx="305" cy="234" r="65" fill="#096347" stroke="#fff" stroke-width="7"/>
+      <path d="m276 235 19 19 39-42" stroke="white" fill="none" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+{% endif %}
+</main>
+<footer>{{ siteName }}</footer>
+</body>
 </html>

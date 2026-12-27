@@ -376,7 +376,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const dashRes = await appInstance.app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(dashRes.statusCode, 200);
@@ -444,7 +444,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     // Re-check authenticated session also persisted across restart!
     const dashAfterRestart = await appInstance.app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(dashAfterRestart.statusCode, 200, 'Authenticated DB session must persist across restart');
@@ -512,7 +512,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       headers: { cookie: buildCookieHeader(oidcJar) },
     });
     assert.equal(oidcCb.statusCode, 302);
-    assert.equal(oidcCb.headers.location, '/tenant/users');
+    assert.equal(oidcCb.headers.location, '/admin/users');
     updateJar(oidcJar, oidcCb.headers['set-cookie']);
     assert.ok(oidcJar[SESSION_COOKIE_NAME], 'OIDC callback must issue an authenticated CMS session cookie');
 
@@ -614,12 +614,12 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       payload: new URLSearchParams({ _csrf: mfaCsrf, code: firstRecoveryCode }).toString(),
     });
     assert.equal(mfaUnlock.statusCode, 302);
-    assert.equal(mfaUnlock.headers.location, '/');
+    assert.equal(mfaUnlock.headers.location, '/super-admin');
     updateJar(mfaLoginJar, mfaUnlock.headers['set-cookie']);
 
     const unlockedDash = await appInstance.app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: buildCookieHeader(mfaLoginJar) },
     });
     csrf = extractCsrfFromHtml(unlockedDash.body);

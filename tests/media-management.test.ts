@@ -498,7 +498,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
 
     const dashCheck = await appInstance.app.inject({
       method: 'GET',
-      url: '/',
+      url: '/super-admin',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.match(dashCheck.body, /\/branding\/assets\/tn_primary_001\/favicon/);
@@ -525,7 +525,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
       .query<{ tenant_id: string }>(`SELECT tenant_id FROM bh_tenants WHERE slug = 'beta-corp' LIMIT 1`);
     const tenantBId = tenantBRow.rows[0]!.tenant_id;
 
-    // Switch active tenant to Beta Corp briefly to create Tenant B admin via /tenant/users/create
+    // Switch active tenant to Beta Corp briefly to create Tenant B admin via /admin/users/create
     await appInstance.app.inject({
       method: 'POST',
       url: '/context/switch-tenant',
@@ -534,7 +534,7 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     });
     const addBetaAdmin = await appInstance.app.inject({
       method: 'POST',
-      url: '/tenant/users/create',
+      url: '/admin/users/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -573,14 +573,14 @@ test('Central Media Management: WordPress-style UI, Cloud S3/R2 forced routing, 
     updateJar(betaJar, betaLoginPost.headers['set-cookie']);
     const removedTenantMedia = await appInstance.app.inject({
       method: 'GET',
-      url: '/tenant/media',
+      url: '/admin/media',
       headers: { cookie: buildCookieHeader(betaJar) },
     });
     assert.equal(removedTenantMedia.statusCode, 404);
 
     const betaUsersPage = await appInstance.app.inject({
       method: 'GET',
-      url: '/tenant/users',
+      url: '/admin/users',
       headers: { cookie: buildCookieHeader(betaJar) },
     });
     assert.equal(betaUsersPage.statusCode, 200);

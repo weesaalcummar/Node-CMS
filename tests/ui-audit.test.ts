@@ -72,7 +72,9 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
   };
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
 
+  fs.writeFileSync(path.join(tmpDir, 'BUILD-INFO.json'), JSON.stringify({commitSha:'abcdef12'.repeat(5)}));
   const appInstance = await createCmsApp({
+    releaseDir: tmpDir,
     appRoot: process.cwd(),
     sharedRoot,
     releasesRoot,
@@ -146,6 +148,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       '/assets/css/baskethunt.css',
       '/assets/js/cms.js',
       '/assets/images/baskethunt-wordmark.svg',
+      '/assets/images/site-icon.svg',
       '/assets/images/logo-mark.svg',
     ]) {
       const aRes = await appInstance.app.inject({ method: 'GET', url: assetUrl });
@@ -160,7 +163,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
 
     // 4. Every Super Admin page + tab + module detail + public gateway
     const superAdminRoutes = [
-      '/',
+      '/super-admin',
       '/organization-profile',
       '/operating-mode',
       '/updates',
@@ -215,6 +218,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       });
       assert.equal(res.statusCode, 200, `Expected 200 on ${route}, got ${res.statusCode}`);
       assertCleanRenderedHtml(route, res.body, { expectAdminChrome: true });
+      if (route === '/super-admin') assert.match(res.body, /Running build abcdef12/);
       activeCsrf = extractCsrfFromHtml(res.body);
     }
 
@@ -247,16 +251,16 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       }).toString(),
     });
     assert.equal(switchRes.statusCode, 302);
-    assert.equal(switchRes.headers.location, '/tenant/users');
+    assert.equal(switchRes.headers.location, '/admin/users');
     updateJar(jar, switchRes.headers['set-cookie']);
 
     const tenantAdminRoutes = [
-      '/tenant/app/bh-content-blocks',
-      '/tenant/users',
-      '/tenant/branding',
-      '/tenant/ip-security',
-      '/tenant/audit',
-      '/tenant/settings',
+      '/app/bh-content-blocks',
+      '/admin/users',
+      '/admin/branding',
+      '/admin/ip-security',
+      '/admin/audit',
+      '/admin/settings',
     ];
     for (const route of tenantAdminRoutes) {
       const res = await appInstance.app.inject({
@@ -266,14 +270,14 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       });
       assert.equal(res.statusCode, 200, `Expected 200 on ${route}, got ${res.statusCode}`);
       assertCleanRenderedHtml(route, res.body, { expectAdminChrome: true });
-      assert.ok(res.body.includes('/tenant/app/bh-content-blocks'), `${route}: expected dynamic app menu link`);
+      assert.doesNotMatch(res.body, /Central Management|Connected Applications|>Applications<|No active applications installed/);
       assert.ok(!res.body.includes('<span>Tenant Dashboard</span>'), `${route}: Tenant Dashboard link must be removed`);
       assert.ok(!res.body.includes('<span>Application Workspace</span>'), `${route}: Application Workspace link must be removed`);
       assert.ok(!res.body.includes('<span>Usage &amp; Entitlements</span>'), `${route}: Usage & Entitlements link must be removed`);
-      assert.ok(!res.body.includes('href="/tenant/media"'), `${route}: Tenant Media Library link must be removed`);
+      assert.ok(!res.body.includes('href="/admin/media"'), `${route}: Tenant Media Library link must be removed`);
     }
 
-    for (const removedRoute of ['/tenant/application', '/tenant/usage', '/tenant/media']) {
+    for (const removedRoute of ['/admin/application', '/admin/usage', '/admin/media']) {
       const removedRes = await appInstance.app.inject({
         method: 'GET',
         url: removedRoute,
@@ -283,9 +287,65 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     }
 
     // 6. Public SEO Gateway & Separated Health Probes
-    const gatewayRes = await appInstance.app.inject({ method: 'GET', url: '/public/central-cms' });
+    const gatewayRes = await appInstance.app.inject({ method: 'GET', url: '/' });
     assert.equal(gatewayRes.statusCode, 200);
-    assertCleanRenderedHtml('/public/central-cms', gatewayRes.body);
+    assertCleanRenderedHtml('/', gatewayRes.body);
+
+    const { app, ctx } = appInstance;
+    const headers = { cookie: buildCookieHeader(jar) };
+    const home = await app.inject({ url: '/', headers });
+    assert.equal(home.statusCode, 200);
+    assert.match(home.body, /Website connected/);
+    assert.match(home.body, /canonical" href="http:\/\/127.0.0.1:3000\/"/);
+    assert.doesNotMatch(home.body, /super-admin|csrf-token|Central Management/);
+    assert.equal((await app.inject({url: '/tenant/users'})).headers.location, '/admin/users');
+    assert.equal((await app.inject({url: '/super-admin'})).headers.location, '/login');
+    assert.match(String(loginGet.headers['x-robots-tag']), /noindex/);
+    assert.match((await app.inject({url: '/super-admin', headers})).body, /All Modules/);
+
+    const db = ctx.dbManager.get();
+    const table = db.table('public_content_declarations');
+    await db.query(`INSERT INTO ${table}
+      (content_id, tenant_id, app_slug, plugin_id, slug, title, body_text, visibility, indexable, canonical_url, updated_at)
+      VALUES ('home-test', ?, 'content', 'bh-content-blocks', 'home', 'Published home', 'Hello', 'public', 1, '/', ?)`,
+      [(await db.query<{tenant_id:string}>(`SELECT tenant_id FROM ${db.table('tenants')} WHERE is_primary = 1`)).rows[0]!.tenant_id, new Date().toISOString()]);
+    assert.match((await app.inject({url: '/'})).body, /Published home/);
+    assert.equal((await app.inject({url: '/public/content/home'})).headers.location, '/');
+    await db.query(`UPDATE ${table} SET slug = 'sample', canonical_url = NULL WHERE content_id = 'home-test'`);
+    assert.match((await app.inject({url: '/sitemap.xml'})).body, /public\/content\/sample/);
+    await db.query(`UPDATE ${table} SET indexable = 0 WHERE content_id = 'home-test'`);
+    assert.doesNotMatch((await app.inject({url: '/sitemap.xml'})).body, /sample/);
+    assert.equal((await app.inject({url: '/public/content/sample'})).headers['x-robots-tag'], 'noindex');
+    await db.query(`UPDATE ${table} SET visibility = 'private' WHERE content_id = 'home-test'`);
+    assert.equal((await app.inject({url: '/public/content/sample'})).statusCode, 404);
+
+    const updater = ctx.gitReleaseService;
+    const originalFetch = globalThis.fetch;
+    const head = 'b'.repeat(40);
+    const source = 'c'.repeat(40);
+    const originalRemote = updater.resolveRemoteConfig();
+    const resolve = updater.resolveRemoteConfig;
+    try {
+      updater.resolveRemoteConfig = () => ({ ...originalRemote, useGitHubHttpsApi: true, patToken: 'test' });
+      const commit = (sha:string, from:string) => ({sha,commit:{
+        message: 'chore(production): publish v1.2.3 from ' + from + ' [skip ci]',
+        committer:{date:'2026-12-27T10:00:00Z'}
+      }});
+      const installed = commit('a'.repeat(40), 'abcdef12'.repeat(5));
+      let list = [commit(head,source), commit('e'.repeat(40),'f'.repeat(40)), installed];
+      globalThis.fetch = async url => Response.json(String(url).includes('/branches/') ? {commit:{sha:list[0]!.sha}} : list);
+      assert.equal((await updater.checkForUpdates()).incoming?.length, 2);
+      const updates = await app.inject({url:'/updates',headers});
+      assert.match(updates.body, /Available updates \(2\)/);
+      assert.match(updates.body, /v1.2.3/);
+      assert.match(updates.body, /Included in latest/);
+      list = [installed];
+      assert.equal((await updater.checkForUpdates()).lastCheckStatus, 'up_to_date');
+      assert.doesNotMatch((await app.inject({url:'/updates',headers})).body, /action="\/updates\/git\/download"/);
+    } finally {
+      updater.resolveRemoteConfig = resolve;
+      globalThis.fetch = originalFetch;
+    }
 
     const liveProbe = await appInstance.app.inject({ method: 'GET', url: '/health/live' });
     assert.equal(liveProbe.statusCode, 200);

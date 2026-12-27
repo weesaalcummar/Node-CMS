@@ -90,7 +90,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
         // Fallback below
       }
     }
-    return reply.redirect(session.role === 'super_admin' ? '/' : '/tenant/users');
+    return reply.redirect(session.role === 'super_admin' ? '/super-admin' : '/admin/users');
   });
 
   // Administration Panels switcher
@@ -111,11 +111,11 @@ export function registerContextRoutes(app: FastifyInstance, ctx: AppContext): vo
         });
       }
       setPanelCookie(req, reply, 'super_admin');
-      return reply.redirect('/');
+      return reply.redirect('/super-admin');
     }
 
     setPanelCookie(req, reply, 'tenant_admin');
-    return reply.redirect('/tenant/users');
+    return reply.redirect('/admin/users');
   });
 
   // Global Sign Out Everywhere

@@ -328,6 +328,10 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       });
     }
 
+    if (urlPath !== '/' && !urlPath.startsWith('/public/') && !urlPath.startsWith('/assets/') &&
+        urlPath !== '/sitemap.xml' && urlPath !== '/robots.txt') {
+      reply.header('X-Robots-Tag', 'noindex, nofollow');
+    }
     // Never publicly cache authenticated/admin HTML pages
     if (!urlPath.startsWith('/assets/')) {
       reply.header('Cache-Control', 'no-store, private');
@@ -374,6 +378,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
     const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
     const isExempt =
+      urlPath === '/' ||
       urlPath === '/favicon.ico' ||
       urlPath === '/robots.txt' ||
       urlPath === '/sitemap.xml' ||
@@ -403,7 +408,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
   // Notice fastifyStatic serves from paths.publicDir + '/assets/'
-  app.get('/favicon.ico', async (_req, reply) => reply.code(204).send());
+  app.get('/favicon.ico', async (_req, reply) => reply.redirect('/assets/images/site-icon.svg'));
 
   // Register modular route groups
   registerInstallerRoutes(app, ctx);

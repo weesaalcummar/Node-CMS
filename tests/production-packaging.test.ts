@@ -190,6 +190,13 @@ test('Generated production ZIP extracts cleanly, passes app.cjs startup, and boo
 
     // Must extract directly into root (no single wrapper folder) and exclude secrets/DBs/nested ZIPs
     assert.ok(entries.includes('app.cjs'));
+    assert.ok(entries.includes('BUILD-INFO.json'));
+    const buildInfo = JSON.parse(fs.readFileSync(path.join(extractDir, 'BUILD-INFO.json'), 'utf8')) as {
+      version?: string;
+      commitSha?: string;
+    };
+    assert.equal(buildInfo.version, pkg.version);
+    assert.ok(typeof buildInfo.commitSha === 'string' && buildInfo.commitSha.length > 0);
     assert.ok(entries.includes('package.json'));
     assert.ok(entries.includes('package-lock.json'));
     assert.ok(entries.includes('dist/src/server.js'));
@@ -347,7 +354,7 @@ test('Existing completed installation refuses silent overwrite (409), authorizes
         confirmPassword: 'OwnerPassword123',
       },
     });
-    assert.equal(relinkRes.version, '1.0.0');
+    assert.equal(relinkRes.version, '1.1.0');
     assert.equal(configStore2.isInstalled(), true);
 
     // 3. Reboot createCmsApp and verify customer tenant and installed state persist across restarts

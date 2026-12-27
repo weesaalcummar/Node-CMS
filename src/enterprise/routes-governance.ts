@@ -375,14 +375,14 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     });
   });
 
-  app.post('/design/save', async (req, reply) => {
+  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/save', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx);
     const tenantId = enterprise.activeTenant.tenant_id;
     const rawRedirect = ((req.body || {}) as Record<string, string>).redirect_to;
-    const backTo = session.role === 'super_admin' && rawRedirect !== '/tenant/branding' ? '/design' : '/tenant/branding';
+    const backTo = session.role === 'super_admin' && rawRedirect !== '/admin/branding' ? '/design' : '/admin/branding';
 
     if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
       return reply.code(403).send({ error: 'Unauthorized tenant scope.' });
@@ -426,13 +426,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // Upload custom header logo, collapsed sidebar icon, or site favicon via Central Media Management
-  app.post('/design/branding-asset', async (req, reply) => {
+  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/branding-asset', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     const query = req.query as { _csrf?: string; slot?: string; redirect_to?: string };
     const headerCsrf = req.headers['x-csrf-token'];
     const candidateCsrf = typeof headerCsrf === 'string' ? headerCsrf : query._csrf;
-    const backTo = session.role === 'super_admin' && query.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
+    const backTo = session.role === 'super_admin' && query.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
     if (!verifyCsrfToken(session.csrfToken, candidateCsrf)) {
       return reply.redirect(`${backTo}?error=` + encodeURIComponent('Invalid security token (CSRF).'));
     }
@@ -511,13 +511,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     return reply.redirect(`${backTo}?status=asset_uploaded`);
   });
 
-  app.post('/design/branding-asset/reset', async (req, reply) => {
+  for (const prefix of ['/design', '/admin/branding']) app.post(prefix + '/branding-asset/reset', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
-    const backTo = session.role === 'super_admin' && body.redirect_to !== '/tenant/branding' ? '/design' : '/tenant/branding';
+    const backTo = session.role === 'super_admin' && body.redirect_to !== '/admin/branding' ? '/design' : '/admin/branding';
     const slot = String(body.slot || '').trim() as BrandingSlot;
     const slotMeta = BRANDING_SLOT_MAP[slot];
     if (!slotMeta) return reply.redirect(`${backTo}?error=` + encodeURIComponent('Unknown branding slot.'));

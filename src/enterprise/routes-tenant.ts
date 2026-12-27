@@ -19,7 +19,7 @@ import {
 
 /**
  * Isolated Tenant Administrator / Application Admin panel.
- * Exposes only dynamically created/installed application menus plus core per-tenant
+ * Keeps plugin workspaces separate from per-tenant
  * governance (Users & Roles, Theme & Branding, IP & VPN Security, Audit History, Settings).
  * Every view and mutation is strictly scoped & verified against activeTenant.tenant_id.
  */
@@ -108,15 +108,29 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
   };
 
   // Redirect base /tenant entry to Users & Roles (Tenant Dashboard removed per tenant-admin cleanup)
-  app.get('/tenant', (_req, reply) => reply.redirect('/tenant/users'));
-  app.get('/tenant/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
-  app.get('/tenant/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));
-  app.get('/tenant/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP & VPN Security'));
-  app.get('/tenant/audit', (req, reply) => renderTenantSection(req, reply, 'audit', 'tenant-audit', 'Audit History'));
-  app.get('/tenant/settings', (req, reply) => renderTenantSection(req, reply, 'settings', 'tenant-settings', 'Application Settings'));
+  // Only redirect known, read-only bookmarks. Mutations must use the new forms.
+  for (const section of ['', '/users', '/branding', '/ip-security', '/audit', '/settings']) {
+    app.get('/tenant' + section, (_req, reply) => reply.redirect('/admin' + section));
+  }
+  app.get('/tenant/app/:pluginId', (req, reply) =>
+    reply.redirect('/app/' + encodeURIComponent((req.params as {pluginId: string}).pluginId)));
+  app.get('/admin', (_req, reply) => reply.redirect('/admin/users'));
+  app.get('/admin/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
+  app.get('/admin/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));
+  app.get('/admin/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP & VPN Security'));
+  app.get('/admin/audit', (req, reply) => renderTenantSection(req, reply, 'audit', 'tenant-audit', 'Audit History'));
+  app.get('/admin/settings', (req, reply) => renderTenantSection(req, reply, 'settings', 'tenant-settings', 'Application Settings'));
 
   // Dynamic Installed Application Menu Workspaces (per active verified application/plugin)
-  app.get('/tenant/app/:pluginId', async (req, reply) => {
+  app.get('/app', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const session = req.cmsSession!;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, enterprise.activeTenant.tenant_id))) return reply.code(403).send();
+    return reply.view('enterprise/workspace.njk', { ...enterprise, session, title: enterprise.activeTenant.name });
+  });
+
+  app.get('/app/:pluginId', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const { pluginId } = req.params as { pluginId: string };
     const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
@@ -173,7 +187,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     });
   });
 
-  app.post('/tenant/app/:pluginId/action', async (req, reply) => {
+  app.post('/app/:pluginId/action', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -206,7 +220,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     });
 
     if (!outcome.ok) {
-      return reply.redirect(`/tenant/app/${encodeURIComponent(pluginId)}?error=` + encodeURIComponent(outcome.error));
+      return reply.redirect(`/app/${encodeURIComponent(pluginId)}?error=` + encodeURIComponent(outcome.error));
     }
 
     if (method === 'POST' && title) {
@@ -226,11 +240,11 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       );
     }
 
-    return reply.redirect(`/tenant/app/${encodeURIComponent(pluginId)}?status=action_executed`);
+    return reply.redirect(`/app/${encodeURIComponent(pluginId)}?status=action_executed`);
   });
 
   // Provision a tenant-scoped member (never grants super_admin)
-  app.post('/tenant/users/create', async (req, reply) => {
+  app.post('/admin/users/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -257,11 +271,11 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const safeRole = roleCheck.rows[0]?.slug || 'app_admin';
 
     if (fullName.length < 2 || !email.includes('@')) {
-      return reply.redirect('/tenant/users?error=' + encodeURIComponent('Provide a valid full name and email address.'));
+      return reply.redirect('/admin/users?error=' + encodeURIComponent('Provide a valid full name and email address.'));
     }
     const pwdCheck = validatePasswordStrength(password);
     if (!pwdCheck.valid) {
-      return reply.redirect('/tenant/users?error=' + encodeURIComponent(pwdCheck.message || 'Weak password.'));
+      return reply.redirect('/admin/users?error=' + encodeURIComponent(pwdCheck.message || 'Weak password.'));
     }
 
     const db = ctx.dbManager.get();
@@ -306,11 +320,11 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ipAddress: getClientIp(req),
       summary: `Assigned ${email} (${safeRole}) to tenant ${enterprise.activeTenant.name}`,
     });
-    return reply.redirect('/tenant/users?status=user_added');
+    return reply.redirect('/admin/users?status=user_added');
   });
 
   // Tenant-scoped Static IP / CIDR Security rules
-  app.post('/tenant/ip-security/rules', async (req, reply) => {
+  app.post('/admin/ip-security/rules', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -333,7 +347,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
 
     const parsed = parseIpRuleInput(body.rule_type, rawValue);
     if (!parsed.valid) {
-      return reply.redirect('/tenant/ip-security?error=' + encodeURIComponent(parsed.error));
+      return reply.redirect('/admin/ip-security?error=' + encodeURIComponent(parsed.error));
     }
 
     const action = body.action === 'deny' ? 'deny' : 'allow';
@@ -364,10 +378,10 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ipAddress: getClientIp(req),
       summary: `Added tenant ${scope} ${parsed.ruleType} ${action} rule ${parsed.normalized}`,
     });
-    return reply.redirect('/tenant/ip-security?status=rule_added');
+    return reply.redirect('/admin/ip-security?status=rule_added');
   });
 
-  app.post('/tenant/ip-security/rules/:policyId/toggle', async (req, reply) => {
+  app.post('/admin/ip-security/rules/:policyId/toggle', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -402,10 +416,10 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
         summary: `${next ? 'Enabled' : 'Disabled'} tenant IP rule ${policyId}`,
       });
     }
-    return reply.redirect('/tenant/ip-security?status=rule_toggled');
+    return reply.redirect('/admin/ip-security?status=rule_toggled');
   });
 
-  app.post('/tenant/ip-security/rules/:policyId/delete', async (req, reply) => {
+  app.post('/admin/ip-security/rules/:policyId/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -433,11 +447,11 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ipAddress: getClientIp(req),
       summary: `Removed IP rule ${policyId}`,
     });
-    return reply.redirect('/tenant/ip-security?status=rule_removed');
+    return reply.redirect('/admin/ip-security?status=rule_removed');
   });
 
   // Tenant-scoped Site-to-Site VPN Connections & Security
-  app.post('/tenant/ip-security/vpn', async (req, reply) => {
+  app.post('/admin/ip-security/vpn', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -468,7 +482,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     });
 
     if (!created.ok) {
-      return reply.redirect('/tenant/ip-security?error=' + encodeURIComponent(created.error));
+      return reply.redirect('/admin/ip-security?error=' + encodeURIComponent(created.error));
     }
 
     await ctx.audit.log({
@@ -478,10 +492,10 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ipAddress: getClientIp(req),
       summary: `Configured Site-to-Site VPN tunnel "${created.name}" (${created.vpnId})`,
     });
-    return reply.redirect('/tenant/ip-security?status=vpn_added');
+    return reply.redirect('/admin/ip-security?status=vpn_added');
   });
 
-  app.post('/tenant/ip-security/vpn/:vpnId/verify', async (req, reply) => {
+  app.post('/admin/ip-security/vpn/:vpnId/verify', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -505,11 +519,11 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       summary: `${result.ok ? 'Verified' : 'VPN verification issue'} (${vpnId}): ${result.summary}`,
     });
     return reply.redirect(
-      `/tenant/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
+      `/admin/ip-security?${result.ok ? 'msg' : 'error'}=` + encodeURIComponent(result.summary)
     );
   });
 
-  app.post('/tenant/ip-security/vpn/:vpnId/toggle', async (req, reply) => {
+  app.post('/admin/ip-security/vpn/:vpnId/toggle', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -534,10 +548,10 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
         summary: `Changed Site-to-Site VPN ${vpnId} status to ${next}`,
       });
     }
-    return reply.redirect('/tenant/ip-security?status=vpn_toggled');
+    return reply.redirect('/admin/ip-security?status=vpn_toggled');
   });
 
-  app.post('/tenant/ip-security/vpn/:vpnId/delete', async (req, reply) => {
+  app.post('/admin/ip-security/vpn/:vpnId/delete', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -560,10 +574,10 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       ipAddress: getClientIp(req),
       summary: `Deleted Site-to-Site VPN connection ${vpnId}`,
     });
-    return reply.redirect('/tenant/ip-security?status=vpn_removed');
+    return reply.redirect('/admin/ip-security?status=vpn_removed');
   });
 
-  app.post('/tenant/ip-security/test', async (req, reply) => {
+  app.post('/admin/ip-security/test', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
@@ -578,6 +592,6 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const testIp = String(body.test_ip || getClientIp(req)).trim();
     const evalRes = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', testIp);
     const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
-    return reply.redirect('/tenant/ip-security?ip_result=' + encodeURIComponent(summary));
+    return reply.redirect('/admin/ip-security?ip_result=' + encodeURIComponent(summary));
   });
 }

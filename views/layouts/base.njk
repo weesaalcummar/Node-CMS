@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex,nofollow" />
   <title>{{ title or productName }}</title>
   <meta name="description" content="BasketHunt Enterprise CMS — standalone modular Node.js administration console." />
-  <link rel="icon" href="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" />
+  <link rel="icon" href="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/site-icon.svg' }}" />
   {% if csrfToken %}<meta name="csrf-token" content="{{ csrfToken }}" />{% endif %}
   {% if session %}
   <script>
