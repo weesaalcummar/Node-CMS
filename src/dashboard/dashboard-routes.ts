@@ -120,23 +120,32 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
     const cfg = ctx.configStore.get()!;
     const db = ctx.dbManager.get();
 
-    const [ping, history, backups, migrationHistory, auditLogs, enterprise, pluginsRes, modRes, migRes, latestJob, recentLogs] = await Promise.all([
+    const [ping, auditLogs, enterprise, countsRes] = await Promise.all([
       db.ping().catch(() => ({ ok: false, latencyMs: -1, version: 'unavailable' })),
-      ctx.updateEngine.getHistory(6),
-      ctx.backupService.listBackups(5),
-      new MigrationEngine(db, ctx.paths.updateStateDir).getHistory().catch(() => []),
       ctx.audit.listRecent(12).catch(() => []),
       buildEnterpriseViewData(req, ctx, 'super_admin'),
-      db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('plugins')} WHERE status = 'active'`).catch(() => ({ rows: [{ cnt: 0 }] })),
-      db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('detachable_modules')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
-      db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('migration_archives')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
-      ctx.updateEngine.getLatestJob(),
-      ctx.logger.readRecentAsync(8),
+      db
+        .query<{
+          active_plugins: number;
+          module_count: number;
+          migration_archives: number;
+          backup_count: number;
+        }>(
+          `SELECT
+            (SELECT COUNT(*) FROM ${db.table('plugins')} WHERE status = 'active') AS active_plugins,
+            (SELECT COUNT(*) FROM ${db.table('detachable_modules')}) AS module_count,
+            (SELECT COUNT(*) FROM ${db.table('migration_archives')}) AS migration_archives,
+            (SELECT COUNT(*) FROM ${db.table('backups')}) AS backup_count`
+        )
+        .catch(() => ({
+          rows: [{ active_plugins: 0, module_count: 9, migration_archives: 0, backup_count: 0 }],
+        })),
     ]);
 
     const mem = process.memoryUsage();
     const diskStats = getDiskStats(ctx.paths.sharedRoot);
     const activePointer = ctx.releaseManager.getPointer();
+    const countsRow = countsRes.rows[0] || { active_plugins: 0, module_count: 9, migration_archives: 0, backup_count: 0 };
 
     return reply.view('dashboard/index.njk', {
       title: `System Health · ${PRODUCT_NAME}`,
@@ -153,14 +162,13 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       installedAt: cfg.installedAt,
       timezone: cfg.timezone,
       language: cfg.language,
-        dbHealth: {
+      dbHealth: {
         ok: ping.ok,
         status: ping.ok ? 'connected' : 'disconnected',
         driver: db.driver === 'mariadb' ? 'MariaDB / MySQL' : 'SQLite (Local)',
         version: ping.version,
         latencyMs: ping.latencyMs,
         prefix: db.prefix,
-        migrationCount: migrationHistory.filter((m) => m.status === 'applied').length,
       },
       readinessSummary: {
         liveness: 'alive',
@@ -184,17 +192,13 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
         previousVersion: activePointer?.previousVersion || null,
         locked: ctx.updateEngine.isUpdateLocked(),
         maintenance: ctx.maintenance.isActive(),
-        latestJob,
-        backupCount: backups.length,
-        latestBackup: backups[0] || null,
+        backupCount: Number(countsRow.backup_count || 0),
       },
-      recentHistory: history,
-      recentLogs,
       auditLogs,
       enterpriseStats: {
-        activePlugins: Number(pluginsRes.rows[0]?.cnt || 0),
-        moduleCount: Number(modRes.rows[0]?.cnt || 9),
-        migrationArchives: Number(migRes.rows[0]?.cnt || 0),
+        activePlugins: Number(countsRow.active_plugins || 0),
+        moduleCount: Number(countsRow.module_count || 9),
+        migrationArchives: Number(countsRow.migration_archives || 0),
       },
     });
   });

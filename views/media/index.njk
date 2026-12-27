@@ -181,7 +181,7 @@
               </thead>
               <tbody>
                 {% for item in items %}
-                <tr class="{% if selectedItem and selectedItem.file_id == item.file_id %}bh-row-selected{% endif %}">
+                <tr data-media-row="{{ item.file_id }}" class="{% if selectedItem and selectedItem.file_id == item.file_id %}bh-row-selected{% endif %}">
                   <td>
                     <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" data-media-open="{{ item.file_id }}" class="bh-media-list-asset">
                       <span class="bh-media-list-thumb">
@@ -366,6 +366,7 @@
 
             <div class="bh-media-modal-scroll">
               <div id="bh-media-save-feedback" class="bh-alert bh-alert-ok" style="display:none; margin-bottom:10px;" role="status"></div>
+              <div id="bh-media-error-feedback" class="bh-alert bh-alert-error" style="display:none; margin-bottom:10px;" role="alert"></div>
 
               {# TAB A: Details #}
               <div data-media-panel="details">
@@ -415,12 +416,23 @@
                 <div id="bh-media-opt-box" class="bh-form-stack" style="gap:10px;">
                   <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12.5px; padding:10px 12px; border:1px solid var(--border-hairline); border-radius:var(--radius-sm); background:var(--bg-subtle, rgba(15,23,42,0.03));">
                     <div><span class="bh-hint">Status</span><div id="bh-m-opt-status" style="font-weight:600; text-transform:capitalize;">{{ (selectedItem.optimizationStatus | replace('_', ' ')) if selectedItem else '—' }}</div></div>
-                    <div><span class="bh-hint">Original File Size</span><div id="bh-m-opt-orig" class="tabular" style="font-weight:600;">{{ selectedItem.sizeFormatted if selectedItem else '—' }}</div></div>
-                    <div><span class="bh-hint">640px WebP Preview Size</span><div id="bh-m-opt-size" class="tabular" style="font-weight:600;">{{ (selectedItem.optimizedSizeFormatted or 'Pending') if selectedItem else '—' }}</div></div>
-                    <div><span class="bh-hint">Transfer Savings (Preview vs Original)</span><div id="bh-m-opt-savings" class="tabular" style="font-weight:600;">{{ (selectedItem.savingsPercent ~ '%') if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Original File Size &amp; Dimensions</span><div id="bh-m-opt-orig" class="tabular" style="font-weight:600;">{{ (selectedItem.sizeFormatted ~ (selectedItem.dimensionsText and (' (' ~ selectedItem.dimensionsText ~ ')') or '')) if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Active Preview Variant (<span id="bh-m-opt-variant-label">{{ (selectedItem.previewVariantLabel or 'Original') if selectedItem else '—' }}</span>)</span><div id="bh-m-opt-size" class="tabular" style="font-weight:600;">{{ (selectedItem.previewVariantSizeFormatted or selectedItem.optimizedSizeFormatted or 'Original') if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Preview Transfer Savings</span><div id="bh-m-opt-savings" class="tabular" style="font-weight:600;">{{ (selectedItem.previewSavingsPercent ~ '%') if selectedItem and selectedItem.previewVariantSizeFormatted else '—' }}</div></div>
+                    <div><span class="bh-hint">Generated Variants Storage</span><div id="bh-m-opt-variants-total" class="tabular" style="font-weight:600;">{{ selectedItem.totalVariantsFormatted if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Total Storage (Original + Variants)</span><div id="bh-m-opt-grand-total" class="tabular" style="font-weight:600;">{{ selectedItem.totalStorageFormatted if selectedItem else '—' }}</div></div>
                   </div>
-                  <div class="bh-hint" style="font-size:11.5px;">
-                    Transfer savings compare the delivered WebP preview variant against the original upload. Total storage includes the preserved original plus generated WebP variants (150px, 320px, 640px, 1280px).
+                  <div style="border:1px solid var(--border-hairline); border-radius:var(--radius-sm); padding:8px 12px;">
+                    <div class="bh-label" style="margin-bottom:6px; font-size:12px;">Generated Variants</div>
+                    <div id="bh-m-opt-variant-list" class="bh-kv-list" style="font-size:12px;">
+                      {% if selectedItem and selectedItem.variantDetails and selectedItem.variantDetails.length %}
+                        {% for v in selectedItem.variantDetails %}
+                        <div class="bh-kv-row"><span class="bh-kv-key">{{ v.label }} ({{ v.width }}×{{ v.height }})</span><span class="bh-kv-val mono tabular">{{ v.sizeFormatted }}</span></div>
+                        {% endfor %}
+                      {% else %}
+                        <div class="bh-hint">No optimized variants generated yet.</div>
+                      {% endif %}
+                    </div>
                   </div>
                   <form id="bh-media-reopt-form" method="post" action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/reoptimize{% endif %}">
                     <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
@@ -529,13 +541,36 @@
     var saving = false;
     var zoom = 1;
     var lastFocused = null;
+    var savedScrollY = 0;
+    var activeFetchController = null;
+    var requestSeq = 0;
 
     var editForm = document.getElementById('bh-media-edit-form');
     var saveBtn = document.getElementById('bh-media-save-btn');
     var saveFeedback = document.getElementById('bh-media-save-feedback');
+    var errorFeedback = document.getElementById('bh-media-error-feedback');
     var delTrigger = document.getElementById('bh-media-del-trigger');
     var delForm = document.getElementById('bh-media-del-form');
     var delCancel = document.getElementById('bh-media-del-cancel');
+
+    function showError(msg) {
+      saveFeedback.style.display = 'none';
+      errorFeedback.textContent = msg;
+      errorFeedback.style.display = 'flex';
+    }
+
+    function clearMessages() {
+      saveFeedback.style.display = 'none';
+      errorFeedback.style.display = 'none';
+    }
+
+    function stopMediaPlayback() {
+      var stage = document.getElementById('bh-media-preview-stage');
+      if (!stage) return;
+      stage.querySelectorAll('video, audio').forEach(function (el) {
+        try { el.pause(); el.currentTime = 0; } catch (e) {}
+      });
+    }
 
     function setTab(name) {
       modal.querySelectorAll('[data-media-tab]').forEach(function (b) {
@@ -554,14 +589,36 @@
       });
     });
 
+    function updateGridAndListViews(item) {
+      var card = document.querySelector('[data-media-card="' + item.file_id + '"]');
+      if (card) {
+        var tEl = card.querySelector('.bh-media-card-title');
+        if (tEl) { tEl.textContent = item.title; tEl.setAttribute('title', item.title); }
+        var dot = card.querySelector('.bh-media-vis-dot');
+        if (dot) dot.classList.toggle('public', item.visibility === 'public');
+      }
+      var row = document.querySelector('[data-media-row="' + item.file_id + '"]');
+      if (row) {
+        var rowTitle = row.querySelector('.bh-media-list-asset strong');
+        if (rowTitle) rowTitle.textContent = item.title;
+        var visPill = row.querySelector('.bh-pill');
+        if (visPill) {
+          visPill.textContent = item.visibility;
+          visPill.className = 'bh-pill ' + (item.visibility === 'public' ? 'bh-pill-ok' : 'bh-pill-slate');
+        }
+      }
+    }
+
     if (editForm) {
       editForm.addEventListener('input', function () { dirty = true; });
       editForm.addEventListener('change', function () { dirty = true; });
       editForm.addEventListener('submit', async function (e) {
         e.preventDefault();
         if (saving || !currentId) return;
+        var targetId = currentId;
         saving = true;
         saveBtn.disabled = true;
+        clearMessages();
         try {
           var body = new URLSearchParams(new FormData(editForm));
           var res = await fetch(editForm.action, {
@@ -570,22 +627,27 @@
             credentials: 'same-origin',
             body: body.toString(),
           });
-          var data = await res.json();
+          var data = await res.json().catch(function () { return null; });
+          if (currentId !== targetId) return;
           if (res.ok && data && data.ok && data.item) {
             dirty = false;
             document.getElementById('bh-media-modal-title').textContent = data.item.title;
-            var card = document.querySelector('[data-media-card="' + data.item.file_id + '"]');
-            if (card) {
-              var tEl = card.querySelector('.bh-media-card-title');
-              if (tEl) { tEl.textContent = data.item.title; tEl.setAttribute('title', data.item.title); }
-              var dot = card.querySelector('.bh-media-vis-dot');
-              if (dot) dot.classList.toggle('public', data.item.visibility === 'public');
+            updateGridAndListViews(data.item);
+            document.getElementById('bh-m-delivery-url').value = data.item.deliveryUrl || '';
+            var pubWrap = document.getElementById('bh-m-public-url-wrap');
+            if (data.item.publicUrl) {
+              pubWrap.style.display = 'block';
+              document.getElementById('bh-m-public-url').value = data.item.publicUrl;
+            } else {
+              pubWrap.style.display = 'none';
             }
             saveFeedback.textContent = 'Changes saved.';
             saveFeedback.style.display = 'flex';
+          } else {
+            showError((data && data.error) || 'Failed to save changes (HTTP ' + res.status + '). Please retry.');
           }
         } catch (err) {
-          editForm.submit();
+          showError('Network error while saving changes. Your edits are preserved — please try again.');
         } finally {
           saving = false;
           saveBtn.disabled = false;
@@ -622,10 +684,11 @@
     });
 
     function populateModal(item) {
+      stopMediaPlayback();
       currentId = item.file_id;
       dirty = false;
       zoom = 1;
-      saveFeedback.style.display = 'none';
+      clearMessages();
       if (delForm && delTrigger) { delForm.style.display = 'none'; delTrigger.style.display = 'inline-flex'; }
       var techDetails = document.getElementById('bh-m-tech-details');
       if (techDetails) techDetails.open = false;
@@ -685,9 +748,34 @@
       document.getElementById('bh-m-description').value = item.description || '';
 
       document.getElementById('bh-m-opt-status').textContent = String(item.optimizationStatus || 'pending').replace(/_/g, ' ');
-      document.getElementById('bh-m-opt-orig').textContent = item.sizeFormatted || '—';
-      document.getElementById('bh-m-opt-size').textContent = item.optimizedSizeFormatted || 'Pending';
-      document.getElementById('bh-m-opt-savings').textContent = (item.savingsPercent || 0) + '%';
+      document.getElementById('bh-m-opt-orig').textContent = (item.sizeFormatted || '—') + (item.dimensionsText ? ' (' + item.dimensionsText + ')' : '');
+      document.getElementById('bh-m-opt-variant-label').textContent = item.previewVariantLabel || 'Original';
+      document.getElementById('bh-m-opt-size').textContent = item.previewVariantSizeFormatted || item.optimizedSizeFormatted || 'Original';
+      document.getElementById('bh-m-opt-savings').textContent = item.previewVariantSizeFormatted ? (item.previewSavingsPercent + '%') : '—';
+      document.getElementById('bh-m-opt-variants-total').textContent = item.totalVariantsFormatted || '—';
+      document.getElementById('bh-m-opt-grand-total').textContent = item.totalStorageFormatted || '—';
+
+      var vListEl = document.getElementById('bh-m-opt-variant-list');
+      vListEl.innerHTML = '';
+      if (Array.isArray(item.variantDetails) && item.variantDetails.length > 0) {
+        item.variantDetails.forEach(function (v) {
+          var row = document.createElement('div');
+          row.className = 'bh-kv-row';
+          var k = document.createElement('span');
+          k.className = 'bh-kv-key';
+          k.textContent = v.label + ' (' + v.width + '×' + v.height + ')';
+          var val = document.createElement('span');
+          val.className = 'bh-kv-val mono tabular';
+          val.textContent = v.sizeFormatted;
+          row.appendChild(k); row.appendChild(val);
+          vListEl.appendChild(row);
+        });
+      } else {
+        var emptyHint = document.createElement('div');
+        emptyHint.className = 'bh-hint';
+        emptyHint.textContent = 'No optimized variants generated yet.';
+        vListEl.appendChild(emptyHint);
+      }
 
       document.getElementById('bh-media-reopt-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/reoptimize';
       document.getElementById('bh-media-branding-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/use-branding';
@@ -707,6 +795,7 @@
       document.getElementById('bh-m-t-provider').textContent = item.provider || '';
       document.getElementById('bh-m-t-owner').textContent = item.owner_email || '';
       document.getElementById('bh-m-t-date').textContent = item.created_at || '';
+      document.getElementById('bh-m-t-proc').textContent = item.processing_status || '';
       document.getElementById('bh-m-t-sha').textContent = String(item.checksum_sha256 || '').slice(0, 18) + '…';
 
       document.getElementById('bh-media-download-btn').href = item.deliveryUrl + '?download=1';
@@ -720,12 +809,24 @@
 
     async function openModalById(fileId, pushState) {
       if (dirty && !window.confirm('You have unsaved changes. Discard them?')) return;
+      if (backdrop.hidden || backdrop.style.display === 'none') {
+        savedScrollY = window.scrollY || 0;
+      }
+      if (activeFetchController) {
+        try { activeFetchController.abort(); } catch (e) {}
+      }
+      activeFetchController = new AbortController();
+      var seq = ++requestSeq;
+      saveBtn.disabled = true;
       try {
         var res = await fetch(mediaBase + '/item/' + encodeURIComponent(fileId), {
           headers: { 'Accept': 'application/json' },
           credentials: 'same-origin',
+          signal: activeFetchController.signal,
         });
-        var data = await res.json();
+        if (seq !== requestSeq) return;
+        var data = await res.json().catch(function () { return null; });
+        if (seq !== requestSeq) return;
         if (res.ok && data && data.ok && data.item) {
           populateModal(data.item);
           if (pushState) {
@@ -735,14 +836,23 @@
             window.history.pushState({ mediaId: fileId }, '', u.toString());
           }
           document.getElementById('bh-media-close-btn').focus();
+        } else {
+          showError((data && data.error) || 'Could not load attachment details.');
         }
       } catch (err) {
-        window.location.href = mediaBase + '?selected=' + encodeURIComponent(fileId);
+        if (err && err.name === 'AbortError') return;
+        showError('Failed to load attachment details. Please try again.');
+      } finally {
+        if (seq === requestSeq) saveBtn.disabled = false;
       }
     }
 
     function closeModal(pushState) {
       if (dirty && !window.confirm('You have unsaved changes. Discard them?')) return;
+      if (activeFetchController) {
+        try { activeFetchController.abort(); } catch (e) {}
+      }
+      stopMediaPlayback();
       dirty = false;
       currentId = null;
       backdrop.style.display = 'none';
@@ -754,10 +864,21 @@
         u.searchParams.delete('item');
         window.history.pushState({}, '', u.toString());
       }
+      window.scrollTo(0, savedScrollY);
       if (lastFocused && typeof lastFocused.focus === 'function') {
         lastFocused.focus();
       }
     }
+
+    window.addEventListener('popstate', function () {
+      var u = new URL(window.location.href);
+      var id = u.searchParams.get('selected') || u.searchParams.get('item');
+      if (id) {
+        openModalById(id, false);
+      } else if (!backdrop.hidden && backdrop.style.display !== 'none') {
+        closeModal(false);
+      }
+    });
 
     document.querySelectorAll('[data-media-open]').forEach(function (link) {
       link.addEventListener('click', function (e) {
@@ -794,6 +915,20 @@
       if (e.key === 'Escape') {
         e.preventDefault();
         closeModal(true);
+      } else if (e.key === 'Tab') {
+        var focusable = Array.from(modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))
+          .filter(function (el) { return el.offsetParent !== null; });
+        if (focusable.length > 0) {
+          var first = focusable[0];
+          var last = focusable[focusable.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       } else if (e.key === 'ArrowLeft' && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) {
         var pid = document.getElementById('bh-media-prev-btn').getAttribute('data-nav-id');
         if (pid) openModalById(pid, true);

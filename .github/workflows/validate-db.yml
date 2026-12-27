@@ -65,6 +65,14 @@ jobs:
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
         run: npx tsx --test tests/mariadb-compatibility.test.ts
 
+      - name: Run Production-Like MariaDB 10.11 Benchmark (Node.js ${{ matrix.node-version }})
+        if: matrix.node-version == '26'
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+        run: |
+          npm run build
+          node tools/benchmark-phase3.mjs
+
   full-suite-and-packaging:
     runs-on: ubuntu-latest
     strategy:

@@ -232,6 +232,50 @@ async function handleMediaUpload(
   }
 }
 
+function sanitizeMediaItemForModal(item: import('./media-service.js').MediaRecord) {
+  return {
+    file_id: item.file_id,
+    original_name: item.original_name,
+    title: item.title,
+    alt_text: item.alt_text,
+    caption: item.caption,
+    description: item.description || '',
+    isDecorative: Boolean(item.isDecorative),
+    needsReview: Boolean(item.needsReview),
+    visibility: item.visibility,
+    mime_type: item.mime_type,
+    size_bytes: item.size_bytes,
+    sizeFormatted: item.sizeFormatted,
+    dimensionsText: item.dimensionsText || null,
+    provider: item.provider,
+    owner_email: item.owner_email,
+    created_at: item.created_at,
+    processing_status: item.processing_status || null,
+    checksum_sha256: item.checksum_sha256,
+    isImage: item.isImage,
+    isVideo: item.isVideo,
+    isAudio: item.isAudio,
+    isPdf: item.isPdf,
+    previewUrl: item.previewUrl,
+    thumbnailUrl: item.thumbnailUrl,
+    thumb150Url: item.thumb150Url,
+    med640Url: item.med640Url,
+    lg1280Url: item.lg1280Url,
+    deliveryUrl: item.deliveryUrl,
+    publicUrl: item.publicUrl,
+    optimizationStatus: item.optimizationStatus,
+    optimizedSizeFormatted: item.optimizedSizeFormatted,
+    savingsPercent: item.savingsPercent,
+    previewVariantKey: item.previewVariantKey,
+    previewVariantLabel: item.previewVariantLabel,
+    previewVariantSizeFormatted: item.previewVariantSizeFormatted,
+    previewSavingsPercent: item.previewSavingsPercent,
+    totalVariantsFormatted: item.totalVariantsFormatted,
+    totalStorageFormatted: item.totalStorageFormatted,
+    variantDetails: item.variantDetails,
+  };
+}
+
 async function handleMediaMetadataUpdate(
   req: FastifyRequest,
   reply: FastifyReply,
@@ -278,7 +322,7 @@ async function handleMediaMetadataUpdate(
   });
 
   if (wantsJson) {
-    return reply.send({ ok: true, item: updated });
+    return reply.send({ ok: true, item: sanitizeMediaItemForModal(updated) });
   }
   return reply.redirect(`${mediaBasePath}?status=updated&selected=${encodeURIComponent(updated.file_id)}`);
 }
@@ -603,7 +647,7 @@ export function registerMediaRoutes(app: FastifyInstance, ctx: AppContext): void
     if (!item) {
       return reply.code(404).send({ ok: false, error: 'Media item not found.' });
     }
-    return reply.send({ ok: true, item });
+    return reply.send({ ok: true, item: sanitizeMediaItemForModal(item) });
   };
   app.get('/super-admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'super_admin'));
   app.get('/admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'tenant_admin'));

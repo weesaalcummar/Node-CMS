@@ -110,6 +110,73 @@ test('Phase 3: Safe caching invalidates on mutation and never caches stale permi
     });
     assert.equal(afterRevoke.statusCode, 302);
     assert.equal(afterRevoke.headers.location, '/login');
+
+    // 5. Account suspension takes immediate effect even with a valid session cookie
+    const freshTenantSession = await ctx.sessions.create({ adminId: tenantAdminRow.id, ipAddress: '127.0.0.1', userAgent: 'test' });
+    await db.query(`UPDATE ${db.table('administrators')} SET status = 'suspended' WHERE id = ?`, [tenantAdminRow.id]);
+    const suspendedRes = await app.inject({
+      method: 'GET',
+      url: '/admin/users',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${freshTenantSession.rawToken}` },
+    });
+    assert.equal(suspendedRes.statusCode, 302);
+    assert.equal(suspendedRes.headers.location, '/login');
+    await db.query(`UPDATE ${db.table('administrators')} SET status = 'active' WHERE id = ?`, [tenantAdminRow.id]);
+
+    // 6. Media JSON endpoint sanitizes internal storage fields & enforces tenant isolation
+    const { MediaService } = await import('../src/enterprise/media-service.js');
+    const mediaSvc = new MediaService(ctx);
+    const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const sec2Item = await mediaSvc.uploadMedia({
+      tenantId: 'tenant-sec-2',
+      ownerEmail: 'sec2@sec.local',
+      originalName: 'sec2-private.png',
+      mimeType: 'image/png',
+      buffer: png1x1,
+      visibility: 'private',
+      title: 'Sec2 Private Asset',
+    });
+
+    // Super admin viewing primary tenant cannot fetch tenant-sec-2 item via primary tenant scope
+    const crossTenantMedia = await app.inject({
+      method: 'GET',
+      url: `/super-admin/media/item/${encodeURIComponent(sec2Item.file_id)}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${superSession.rawToken}` },
+    });
+    assert.equal(crossTenantMedia.statusCode, 404);
+
+    // Switching active tenant to tenant-sec-2 allows fetch and returns sanitized payload (no storage_ref/bucket/endpoint)
+    const ownTenantMedia = await app.inject({
+      method: 'GET',
+      url: `/super-admin/media/item/${encodeURIComponent(sec2Item.file_id)}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${superSession.rawToken}; bh_cms_tenant=tenant-sec-2` },
+    });
+    assert.equal(ownTenantMedia.statusCode, 200);
+    const mediaJson = ownTenantMedia.json() as { ok: boolean; item: Record<string, unknown> };
+    assert.equal(mediaJson.ok, true);
+    assert.equal(mediaJson.item.file_id, sec2Item.file_id);
+    assert.equal('storage_ref' in mediaJson.item, false, 'Internal storage_ref must not be exposed in modal JSON');
+    assert.equal('bucket' in mediaJson.item, false, 'Internal bucket must not be exposed in modal JSON');
+
+    // 7. Signed URLs: valid token works, wrong fileId rejected with 403
+    const { signStorageDownloadToken } = await import('../src/enterprise/s3-storage-service.js');
+    const signedToken = signStorageDownloadToken(ctx, sec2Item.file_id, 'tenant-sec-2', 60);
+    const signedOk = await app.inject({ method: 'GET', url: `/media/signed/${encodeURIComponent(sec2Item.file_id)}?token=${encodeURIComponent(signedToken)}` });
+    assert.equal(signedOk.statusCode, 200);
+    const signedMismatch = await app.inject({ method: 'GET', url: `/media/signed/fil_wrong_id?token=${encodeURIComponent(signedToken)}` });
+    assert.equal(signedMismatch.statusCode, 403);
+
+    // 8. CSRF enforcement rejects POST without token
+    const csrfReject = await app.inject({
+      method: 'POST',
+      url: `/super-admin/media/${encodeURIComponent(sec2Item.file_id)}/update`,
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${superSession.rawToken}; bh_cms_tenant=tenant-sec-2`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: 'title=Hacked',
+    });
+    assert.equal(csrfReject.statusCode, 403);
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });
