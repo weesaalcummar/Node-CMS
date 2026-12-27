@@ -10,6 +10,14 @@ import {
   getStorageState,
   uploadObjectToCloud,
 } from './s3-storage-service.js';
+import {
+  formatDimensions,
+  generateLayeredMediaMetadata,
+  getMediaExtendedMeta,
+  getMediaOptimizationPolicy,
+  saveMediaExtendedMeta,
+  type MediaExtendedMeta,
+} from './media-metadata.js';
 
 export type MediaSourceContext = 'library' | 'branding' | 'avatar' | 'storage' | 'api';
 export type MediaVisibility = 'private' | 'public';
@@ -54,6 +62,13 @@ export interface MediaRecord {
   previewUrl: string;
   deliveryUrl: string;
   publicUrl: string | null;
+  width?: number | null;
+  height?: number | null;
+  dimensionsText?: string | null;
+  description?: string;
+  isDecorative?: boolean;
+  needsReview?: boolean;
+  metadataSource?: string;
 }
 
 export interface MediaListFilter {
@@ -225,7 +240,7 @@ interface RawMediaRow {
   processing_status?: string | null;
 }
 
-function mapMediaRow(row: RawMediaRow): MediaRecord {
+function mapMediaRow(row: RawMediaRow, extMeta?: MediaExtendedMeta): MediaRecord {
   const mime = String(row.mime_type || 'application/octet-stream').toLowerCase();
   const cat = (row.category || categorizeMimeAndExt(mime, row.original_name)) as MediaCategory;
   const isImage = cat === 'image' || mime.startsWith('image/');
@@ -233,6 +248,11 @@ function mapMediaRow(row: RawMediaRow): MediaRecord {
   const isAudio = mime.startsWith('audio/');
   const isPdf = mime === 'application/pdf' || row.original_name.toLowerCase().endsWith('.pdf');
   const visibility: MediaVisibility = row.visibility === 'public' ? 'public' : 'private';
+  const width = extMeta?.width ?? null;
+  const height = extMeta?.height ?? null;
+  const dimensionsText = extMeta ? formatDimensions(extMeta) : null;
+  const isDecorative = Boolean(extMeta?.isDecorative);
+  const needsReview = Boolean(extMeta?.needsReview && !row.alt_text && !isDecorative);
 
   return {
     id: Number(row.id),
@@ -258,6 +278,13 @@ function mapMediaRow(row: RawMediaRow): MediaRecord {
     created_at: row.created_at,
     updated_at: row.updated_at || row.created_at,
     media_id: row.media_id || null,
+    width,
+    height,
+    dimensionsText,
+    description: extMeta?.description || '',
+    isDecorative,
+    needsReview,
+    metadataSource: extMeta?.metadataSource || (row.alt_text ? 'manual' : undefined),
     processing_status: row.processing_status || null,
     isImage,
     isVideo,
@@ -344,6 +371,12 @@ export class MediaService {
       }
     }
 
+    const policy = await getMediaOptimizationPolicy(this.ctx);
+    const maxBytes = policy.maxUploadMb * 1024 * 1024;
+    if (buf.length > maxBytes) {
+      throw new Error(`Uploaded file exceeds configured maximum size (${policy.maxUploadMb} MB).`);
+    }
+
     const fileId = `fil_${crypto.randomBytes(8).toString('hex')}`;
     const safeFilePart = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const storedName = `${fileId}_${safeFilePart}`;
@@ -351,9 +384,19 @@ export class MediaService {
     const category = categorizeMimeAndExt(finalMime, originalName);
     const visibility: MediaVisibility = params.visibility === 'public' ? 'public' : 'private';
     const sourceContext: MediaSourceContext = params.sourceContext || 'library';
-    const title = (params.title || '').trim().slice(0, 220) || defaultTitleFromFilename(originalName);
-    const altText = (params.altText || '').trim().slice(0, 240);
-    const caption = (params.caption || '').trim().slice(0, 1000);
+    const generated = await generateLayeredMediaMetadata({
+      ctx: this.ctx,
+      filename: originalName,
+      mimeType: finalMime,
+      buffer: buf,
+      sourceContext,
+      userTitle: params.title,
+      userAltText: params.altText,
+      userCaption: params.caption,
+    });
+    const title = generated.title;
+    const altText = generated.altText;
+    const caption = generated.caption;
     const appId = params.appId || DEFAULT_APP_ID;
     const now = new Date().toISOString();
 
@@ -463,6 +506,8 @@ export class MediaService {
       ]
     );
 
+    await saveMediaExtendedMeta(this.ctx, fileId, generated.meta);
+
     return (await this.getMediaItem(fileId, params.tenantId))!;
   }
 
@@ -481,7 +526,9 @@ export class MediaService {
     sql += ` LIMIT 1`;
     const res = await db.query<RawMediaRow>(sql, params);
     const row = res.rows[0];
-    return row ? mapMediaRow(row) : null;
+    if (!row) return null;
+    const extMeta = await getMediaExtendedMeta(this.ctx, row.file_id);
+    return mapMediaRow(row, extMeta);
   }
 
   public async listTenantMedia(filter: MediaListFilter): Promise<MediaRecord[]> {
@@ -522,7 +569,21 @@ export class MediaService {
        LIMIT ${limit} OFFSET ${offset}`;
 
     const res = await db.query<RawMediaRow>(sql, params);
-    return res.rows.map(mapMediaRow);
+    const metaRows = await db.query<{ setting_key: string; setting_value: string }>(
+      `SELECT setting_key, setting_value FROM ${db.table('settings')} WHERE setting_group = ?`,
+      ['media_item_meta']
+    );
+    const metaMap = new Map<string, MediaExtendedMeta>();
+    for (const mr of metaRows.rows) {
+      if (mr.setting_key.startsWith('media_meta:')) {
+        try {
+          metaMap.set(mr.setting_key.slice('media_meta:'.length), JSON.parse(mr.setting_value) as MediaExtendedMeta);
+        } catch {
+          // ignore malformed meta
+        }
+      }
+    }
+    return res.rows.map((r) => mapMediaRow(r, metaMap.get(r.file_id)));
   }
 
   public async getTenantMediaStats(tenantId: string): Promise<MediaStats> {
@@ -609,6 +670,8 @@ export class MediaService {
     title?: string;
     altText?: string;
     caption?: string;
+    description?: string;
+    isDecorative?: boolean;
     visibility?: MediaVisibility;
   }): Promise<MediaRecord | null> {
     const db = this.ctx.dbManager.get();
@@ -616,8 +679,10 @@ export class MediaService {
     if (!existing) return null;
 
     const title = (params.title ?? existing.title).trim().slice(0, 220) || existing.original_name;
-    const altText = (params.altText ?? existing.alt_text).trim().slice(0, 240);
+    const isDecorative = params.isDecorative ?? existing.isDecorative ?? false;
+    const altText = isDecorative ? '' : (params.altText ?? existing.alt_text).trim().slice(0, 240);
     const caption = (params.caption ?? existing.caption).trim().slice(0, 1000);
+    const description = (params.description ?? existing.description ?? '').trim().slice(0, 2000);
     const visibility: MediaVisibility = params.visibility === 'public' ? 'public' : params.visibility === 'private' ? 'private' : (existing.visibility as MediaVisibility);
     const now = new Date().toISOString();
 
@@ -627,7 +692,44 @@ export class MediaService {
         WHERE file_id = ? AND tenant_id = ?`,
       [title, altText || null, caption || null, visibility, now, params.fileId, params.tenantId]
     );
+    const prevMeta = await getMediaExtendedMeta(this.ctx, params.fileId);
+    await saveMediaExtendedMeta(this.ctx, params.fileId, {
+      ...prevMeta,
+      description,
+      isDecorative,
+      needsReview: !isDecorative && !altText && existing.isImage ? true : false,
+      metadataSource: isDecorative ? 'decorative' : altText ? 'manual' : prevMeta.metadataSource,
+    });
     return this.getMediaItem(params.fileId, params.tenantId);
+  }
+
+  public async regenerateMediaMetadata(fileId: string, tenantId: string): Promise<MediaRecord | null> {
+    const existing = await this.getMediaItem(fileId, tenantId);
+    if (!existing) return null;
+    const data = await this.readMediaBytes(existing);
+    if (!data) return existing;
+
+    const generated = await generateLayeredMediaMetadata({
+      ctx: this.ctx,
+      filename: existing.original_name,
+      mimeType: existing.mime_type,
+      buffer: data.buffer,
+      sourceContext: existing.source_context,
+      userCaption: existing.caption,
+      userDescription: existing.description,
+      isDecorative: existing.isDecorative,
+    });
+
+    const db = this.ctx.dbManager.get();
+    const now = new Date().toISOString();
+    await db.query(
+      `UPDATE ${db.table('storage_files')}
+          SET title = ?, alt_text = ?, updated_at = ?
+        WHERE file_id = ? AND tenant_id = ?`,
+      [generated.title, generated.altText || null, now, fileId, tenantId]
+    );
+    await saveMediaExtendedMeta(this.ctx, fileId, generated.meta);
+    return this.getMediaItem(fileId, tenantId);
   }
 
   public async deleteMediaItem(params: {

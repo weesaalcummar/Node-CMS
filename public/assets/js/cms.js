@@ -95,21 +95,45 @@
     }
   });
 
+  function resolveGroupFromPath(path) {
+    path = path || '/';
+    if (path === '/modules' || path.startsWith('/modules/')) return 'modules';
+    if (path.startsWith('/tenants') || path.startsWith('/public')) return 'tenants';
+    if (path.startsWith('/themes') || path.startsWith('/design')) return 'design';
+    if (path.startsWith('/security') || path.startsWith('/profile')) return 'identity';
+    if (path.startsWith('/audit')) return 'telemetry';
+    if (path.startsWith('/media')) return 'services';
+    if (path.startsWith('/admin') || path.startsWith('/app/')) return 'tenant';
+    return 'core';
+  }
+
+  function syncSidebarLinks(path) {
+    try {
+      var links = document.querySelectorAll('.bh-sidebar .bh-nav-link[href]');
+      var best = null;
+      var bestLen = -1;
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        if (href && (path === href || (href !== '/' && path.startsWith(href + '/'))) && href.length > bestLen) {
+          best = links[i];
+          bestLen = href.length;
+        }
+      }
+      if (best) {
+        for (var j = 0; j < links.length; j++) links[j].classList.remove('active');
+        best.classList.add('active');
+      }
+    } catch (e) {}
+  }
+
   document.addEventListener('alpine:init', function () {
     if (!window.Alpine) return;
 
     window.Alpine.data('cmsShell', function () {
       var initialGroup = 'core';
       try {
-        var path = window.location.pathname || '/';
-        if (path.startsWith('/modules')) initialGroup = 'modules';
-        else if (path.startsWith('/tenants') || path.startsWith('/public')) initialGroup = 'tenants';
-        else if (path.startsWith('/themes') || path.startsWith('/design')) initialGroup = 'design';
-        else if (path.startsWith('/security') || path.startsWith('/profile')) initialGroup = 'identity';
-        else if (path.startsWith('/modules/search') || path.startsWith('/audit')) initialGroup = 'telemetry';
-        else if (path.startsWith('/media')) initialGroup = 'services';
-        else if (path.startsWith('/developer') || path.startsWith('/operations') || path.startsWith('/settings')) initialGroup = 'ops';
-        else if (path.startsWith('/admin') || path.startsWith('/app/')) initialGroup = 'tenant';
+        var shellEl = document.querySelector('.bh-shell[data-open-group]');
+        initialGroup = (shellEl && shellEl.dataset.openGroup) || resolveGroupFromPath(window.location.pathname);
       } catch (e) {}
 
       var initialCollapsed = false;
@@ -118,6 +142,17 @@
       } catch (e) {}
 
       return {
+        init: function () {
+          var self = this;
+          var sync = function () {
+            var p = window.location.pathname || '/';
+            self.openGroup = resolveGroupFromPath(p);
+            syncSidebarLinks(p);
+          };
+          document.addEventListener('htmx:afterSettle', sync);
+          document.addEventListener('htmx:pushedIntoHistory', sync);
+          window.addEventListener('popstate', sync);
+        },
         sidebarOpen: false,
         sidebarCollapsed: initialCollapsed,
         openGroup: initialGroup,

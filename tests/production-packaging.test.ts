@@ -354,7 +354,7 @@ test('Existing completed installation refuses silent overwrite (409), authorizes
         confirmPassword: 'OwnerPassword123',
       },
     });
-    assert.equal(relinkRes.version, '1.1.1');
+    assert.equal(relinkRes.version, '1.1.2');
     assert.equal(configStore2.isInstalled(), true);
 
     // 3. Reboot createCmsApp and verify customer tenant and installed state persist across restarts

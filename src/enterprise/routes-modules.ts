@@ -7,6 +7,7 @@ import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { formatBytes } from '../utilities/format.js';
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from './bootstrap.js';
+import { getMediaOptimizationPolicy, saveMediaOptimizationPolicy } from './media-metadata.js';
 import { DETACHABLE_MODULE_MAP, DETACHABLE_MODULE_SPECS, MODULE_STATUS_LABELS } from './module-contracts.js';
 import { assertTenantAccess, buildEnterpriseViewData, getOperatingMode, requireSuperAdmin } from './enterprise-context.js';
 import { parseIpRuleInput } from './ip-policy.js';
@@ -190,8 +191,16 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       extra.entries = (await db.query(sql, params)).rows;
       extra.searchQuery = searchQ;
     } else if (moduleKey === 'media') {
-      extra.assets = (await db.query(`SELECT * FROM ${db.table('media_assets')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId])).rows;
-      extra.files = (await db.query(`SELECT file_id, original_name, mime_type FROM ${db.table('storage_files')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId])).rows;
+      const [assetsRes, filesRes, mediaPolicy, storageState] = await Promise.all([
+        db.query(`SELECT * FROM ${db.table('media_assets')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId]),
+        db.query(`SELECT file_id, original_name, mime_type FROM ${db.table('storage_files')} WHERE tenant_id = ? ORDER BY id DESC LIMIT 40`, [activeTenantId]),
+        getMediaOptimizationPolicy(ctx),
+        getStorageState(ctx),
+      ]);
+      extra.assets = assetsRes.rows;
+      extra.files = filesRes.rows;
+      extra.mediaPolicy = mediaPolicy;
+      extra.storageState = storageState;
     } else if (moduleKey === 'quota') {
       const period = new Date().toISOString().slice(0, 7);
       const [entitlements, quotas, usage] = await Promise.all([
@@ -952,6 +961,40 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
   });
 
   // --- Module 5: Media Optimization (NO local video transcoding!) ---
+  app.post('/modules/media/policy', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const saved = await saveMediaOptimizationPolicy(
+      ctx,
+      {
+        webpEnabled: body.webp_enabled === 'on' || body.webp_enabled === 'true' || body.webp_enabled === '1',
+        compressionQuality: Number(body.compression_quality || 82),
+        thumbnailEnabled: body.thumbnail_enabled === 'on' || body.thumbnail_enabled === 'true' || body.thumbnail_enabled === '1',
+        maxUploadMb: Number(body.max_upload_mb || 25),
+        autoCleanFilenames: body.auto_clean_filenames === 'on' || body.auto_clean_filenames === 'true' || body.auto_clean_filenames === '1',
+        autoGenerateTitle: body.auto_generate_title === 'on' || body.auto_generate_title === 'true' || body.auto_generate_title === '1',
+        autoGenerateAltText: body.auto_generate_alt_text === 'on' || body.auto_generate_alt_text === 'true' || body.auto_generate_alt_text === '1',
+        visionProviderEnabled: body.vision_provider_enabled === 'on' || body.vision_provider_enabled === 'true' || body.vision_provider_enabled === '1',
+        visionEndpoint: body.vision_endpoint || '',
+        visionModel: body.vision_model || 'gpt-4o-mini',
+        visionApiKey: body.vision_api_key || '',
+        clearVisionKey: body.clear_vision_key === '1',
+      },
+      session.email
+    );
+    await ctx.audit.log({
+      eventType: 'module.media_policy_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Updated Media & Optimization policy (WebP=${saved.webpEnabled}, Quality=${saved.compressionQuality}%, MaxUpload=${saved.maxUploadMb}MB, VisionAI=${saved.visionProviderEnabled})`,
+    });
+    return reply.redirect('/modules/media?msg=' + encodeURIComponent('Media optimization and metadata automation settings saved.'));
+  });
+
   app.post('/modules/media/register', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;

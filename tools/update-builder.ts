@@ -69,7 +69,7 @@ export async function buildSignedUpdatePackage(opts: {
   changelogPath?: string;
   changelogText?: string;
   outputZip: string;
-  privateKeyPem: string;
+  privateKeyPem?: string;
   packageType?: 'core-update' | 'security-patch' | 'bootstrap-update';
   product?: string;
   supportedDrivers?: Array<'mariadb' | 'sqlite'>;
@@ -137,8 +137,9 @@ export async function buildSignedUpdatePackage(opts: {
   };
 
   const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  const signatureB64 = signManifestBytes(manifestBuf, opts.privateKeyPem);
-  const sigBuf = Buffer.from(signatureB64 + '\n', 'utf8');
+  const sigBuf = opts.privateKeyPem
+    ? Buffer.from(signManifestBytes(manifestBuf, opts.privateKeyPem) + '\n', 'utf8')
+    : null;
 
   fs.mkdirSync(path.dirname(path.resolve(opts.outputZip)), { recursive: true });
   await new Promise<void>((resolve, reject) => {
@@ -150,7 +151,9 @@ export async function buildSignedUpdatePackage(opts: {
     archive.pipe(out);
 
     archive.append(manifestBuf, { name: 'manifest.json' });
-    archive.append(sigBuf, { name: 'manifest.sig' });
+    if (sigBuf) {
+      archive.append(sigBuf, { name: 'manifest.sig' });
+    }
     archive.append(checksumsBuf, { name: 'checksums.json' });
     for (const item of entriesToPack) {
       archive.append(item.data, { name: item.zipName });
@@ -161,8 +164,80 @@ export async function buildSignedUpdatePackage(opts: {
   return {
     outputZip: path.resolve(opts.outputZip),
     manifest,
-    fileCount: entriesToPack.length + 3,
+    fileCount: entriesToPack.length + (sigBuf ? 3 : 2),
   };
+}
+
+export async function signExistingUpdateZip(
+  inputZipPath: string,
+  privateKeyPem: string,
+  outputZipPath?: string
+): Promise<{ outputZip: string; manifest: UpdateManifest; keyId: string; sha256: string }> {
+  const entries: Array<{ name: string; data: Buffer; mode: number }> = [];
+  let manifestBuf: Buffer | null = null;
+
+  await new Promise<void>((resolve, reject) => {
+    yauzl.open(inputZipPath, { lazyEntries: true }, (err, zip) => {
+      if (err || !zip) return reject(err || new Error('Unable to open ZIP'));
+      zip.on('error', reject);
+      zip.on('entry', (entry) => {
+        if (entry.fileName.endsWith('/')) {
+          zip.readEntry();
+          return;
+        }
+        zip.openReadStream(entry, (sErr, stream) => {
+          if (sErr || !stream) return reject(sErr || new Error('Stream error'));
+          const chunks: Buffer[] = [];
+          stream.on('data', (c: Buffer) => chunks.push(c));
+          stream.on('error', reject);
+          stream.on('end', () => {
+            const buf = Buffer.concat(chunks);
+            if (entry.fileName === 'manifest.json') {
+              manifestBuf = buf;
+            }
+            if (entry.fileName !== 'manifest.sig') {
+              const mode = (entry.externalFileAttributes >>> 16) & 0o777;
+              entries.push({ name: entry.fileName, data: buf, mode: mode || 0o644 });
+            }
+            zip.readEntry();
+          });
+        });
+      });
+      zip.on('end', () => resolve());
+      zip.readEntry();
+    });
+  });
+
+  if (!manifestBuf) {
+    throw new Error('Update ZIP is missing manifest.json');
+  }
+  const manifest = manifestSchema.parse(JSON.parse(Buffer.from(manifestBuf).toString('utf8')));
+  const sigBuf = Buffer.from(signManifestBytes(manifestBuf, privateKeyPem) + '\n', 'utf8');
+  const pubPem = crypto.createPublicKey(crypto.createPrivateKey(privateKeyPem)).export({ type: 'spki', format: 'pem' }).toString();
+  const parsedPub = parseAndValidateEd25519PublicKey(pubPem);
+
+  const destZip = path.resolve(outputZipPath || inputZipPath);
+  const tmpOut = `${destZip}.signing.tmp`;
+  fs.mkdirSync(path.dirname(destZip), { recursive: true });
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(tmpOut, { mode: 0o644 });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
+    out.on('close', () => resolve());
+    out.on('error', reject);
+    archive.on('error', reject);
+    archive.pipe(out);
+    for (const e of entries) {
+      archive.append(e.data, { name: e.name, mode: e.mode });
+    }
+    archive.append(sigBuf, { name: 'manifest.sig', mode: 0o644 });
+    void archive.finalize();
+  });
+  fs.renameSync(tmpOut, destZip);
+
+  const zipSha = sha256Buffer(fs.readFileSync(destZip));
+  fs.writeFileSync(`${destZip}.sha256`, `${zipSha}  ${path.basename(destZip)}\n`, { mode: 0o644 });
+
+  return { outputZip: destZip, manifest, keyId: parsedPub.keyId, sha256: zipSha };
 }
 
 export async function validatePackageZip(zipPath: string, publicKeyPem: string): Promise<{
@@ -334,6 +409,19 @@ async function main() {
       privateKeyPem: fs.readFileSync(keyPath, 'utf8'),
     });
     console.log(`Built signed package: ${res.outputZip} (${res.fileCount} entries, v${res.manifest.version})`);
+    return;
+  }
+
+  if (cmd === 'sign-zip') {
+    const zipPath = args.zip;
+    const keyPath = args.key;
+    const outPath = args.out;
+    if (!zipPath || !fs.existsSync(zipPath) || !keyPath || !fs.existsSync(keyPath)) {
+      console.error('Usage: sign-zip --zip <update.zip> --key <private.pem> [--out <signed.zip>]');
+      process.exit(1);
+    }
+    const res = await signExistingUpdateZip(zipPath, fs.readFileSync(keyPath, 'utf8'), outPath);
+    console.log(`Signed update ZIP: ${res.outputZip} (keyId=${res.keyId}, sha256=${res.sha256})`);
     return;
   }
 

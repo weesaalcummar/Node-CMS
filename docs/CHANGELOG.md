@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 — 2026-12-27
+
+Refinement release for sidebar ergonomics, navigation persistence, Module Center isolation, Media Library UX, and layered media metadata automation:
+
+- **Compact Enterprise Sidebar**: Reduced primary group row height (`min-height: 36px`) and submenu row height (`min-height: 31px`) across Admin and Super Admin panels while preserving dark theme, orange active accents, icon alignment, and responsive behavior
+- **Route-Aware Navigation State & Persistence**: Server-rendered `data-open-group` and client-side `resolveGroupFromPath()` synchronized on initial load, refresh, HTMX swaps (`htmx:afterSettle`, `htmx:pushedIntoHistory`), and browser back/forward (`popstate`) so active groups (such as Module Center on `/modules` and `/modules/*`) remain expanded reliably
+- **Module Center & Media Configuration Isolation**: Moved Media Optimization, Compression, Upload Limits, and Metadata Automation settings into `Module Center → Media Optimization & Conversion` (`/modules/media` + `POST /modules/media/policy`) with explicit links to Storage Management (`/modules/storage`) and Media Library (`/media`)
+- **Dedicated Operational Media Library**: Removed system-level storage backend configuration links/badges from `/media`; added image dimensions display, uploader/timestamp info, description field, decorative image toggle, `Alt text needs review` flag, and explicit `Regenerate Metadata` action (`POST /media/:fileId/regenerate-metadata`)
+- **Layered Media Metadata Automation**: Pure-Node image dimension parser (PNG/JPEG/GIF/WebP/SVG), human-readable title cleanup, contextual alt-text inference, optional opt-in Vision AI endpoint (with encrypted API key), and review flagging when alt text cannot be reliably inferred
+
 ## 1.1.1 — 2026-12-27
 
 Hotfix release resolving `spawn tar ENOENT` in restricted OLSPanel/Node.js environments:

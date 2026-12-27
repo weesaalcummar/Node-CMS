@@ -90,18 +90,18 @@ jobs:
           npm run build
           npm run release:build
 
-      - name: Build signed update ZIP (when BH_RELEASE_SIGNING_KEY secret is set)
+      - name: Build manual update ZIP (signed when BH_RELEASE_SIGNING_KEY secret is set)
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
           if [ -n "$BH_RELEASE_SIGNING_KEY" ]; then
             printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
             chmod 600 /tmp/ci-release.priv.pem
-            VERSION=$(node -p "require('./package.json').version")
-            npm run update:build -- --version "$VERSION" --min 1.0.0 --max 1.9.9 --release-dir ./dist --migrations-dir ./dist/migrations --key /tmp/ci-release.priv.pem --out "./artifacts/production/baskethunt-cms-${VERSION}-update-${{ github.run_number }}.zip"
+            npm run update:release -- --key /tmp/ci-release.priv.pem
             rm -f /tmp/ci-release.priv.pem
           else
-            echo "BH_RELEASE_SIGNING_KEY secret not set; skipping signed update ZIP build."
+            echo "BH_RELEASE_SIGNING_KEY secret not set; building unsigned manual update ZIP."
+            npm run update:release
           fi
 
       - name: Run automated test suite
@@ -168,3 +168,5 @@ jobs:
             artifacts/production/BasketHunt-CMS-*.zip
             artifacts/production/BasketHunt-CMS-*.zip.sha256
             artifacts/production/release-manifest.json
+            artifacts/updates/BasketHunt-CMS-*-update.zip
+            artifacts/updates/BasketHunt-CMS-*-update.zip.sha256

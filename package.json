@@ -1,7 +1,7 @@
 {
   "name": "baskethunt-cms",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "scripts": {
     "dev": "node tools/copy-assets.mjs && tsx src/server.ts",
@@ -19,7 +19,9 @@
     "update:export-pub": "tsx tools/update-builder.ts export-pub",
     "update:fingerprint": "tsx tools/update-builder.ts fingerprint",
     "update:build": "tsx tools/update-builder.ts build",
+    "update:release": "tsx tools/build-update-release.ts",
     "update:sign": "tsx tools/update-builder.ts sign",
+    "update:sign-zip": "tsx tools/update-builder.ts sign-zip",
     "update:validate": "tsx tools/update-builder.ts validate",
     "artifacts:build": "tsx tools/release-artifacts.ts",
     "release:build": "tsx tools/release-build.ts"

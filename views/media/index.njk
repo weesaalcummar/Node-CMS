@@ -22,20 +22,17 @@
   <div class="bh-page-head">
     <div>
       <div class="bh-hint" style="margin-bottom:2px;">
-        {% if panelMode == 'tenant_admin' %}Application Admin{% else %}<a href="/modules/storage" class="bh-link-orange">Storage &amp; Comms</a>{% endif %}
-        · Isolated Tenant Scope: <strong>{{ activeTenant.name }}</strong>
+        {% if panelMode == 'tenant_admin' %}Application Admin{% else %}Media{% endif %}
+        · Tenant Scope: <strong>{{ activeTenant.name }}</strong>
       </div>
       <h1 class="bh-page-title">Media Library</h1>
-      <p class="bh-page-subtitle">WordPress-style central media repository for images, videos, documents, branding logos, and profile assets served exclusively through protected CMS media routes.</p>
+      <p class="bh-page-subtitle">Operational media library for images, videos, documents, branding logos, and profile assets.</p>
     </div>
     <div class="bh-actions-row">
       <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="showUpload = !showUpload">
         {{ icon('plus') }}
         <span x-text="showUpload ? 'Hide Uploader' : 'Add Media File'">Add Media File</span>
       </button>
-      {% if panelMode != 'tenant_admin' %}
-      <a href="/modules/storage" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('hard-drive') }}<span>Storage Backend</span></a>
-      {% endif %}
     </div>
   </div>
 
@@ -53,17 +50,6 @@
       <strong>{{ stats.videoCount }}</strong> Videos ·
       <strong>{{ stats.documentCount }}</strong> Docs ·
       <strong>{{ stats.archiveCount }}</strong> Archives
-    </span>
-    <span class="bh-meta-sep" aria-hidden="true">·</span>
-    <span class="bh-summary-item">
-      {{ icon('hard-drive') }}
-      Active Backend:
-      <strong>
-        {% if storageState.activeProvider == 'cloudflare_r2' %}Cloudflare R2 ({{ storageState.config.bucket }})
-        {% elif storageState.activeProvider == 'amazon_s3' %}Amazon S3 ({{ storageState.config.bucket }})
-        {% elif storageState.activeProvider == 's3_compatible' %}S3 Compatible ({{ storageState.config.bucket }})
-        {% else %}Local Tenant Storage{% endif %}
-      </strong>
     </span>
   </div>
 
@@ -332,8 +318,12 @@
             <input type="text" name="title" class="bh-input" value="{{ selectedItem.title }}" required />
           </div>
           <div class="bh-field">
-            <label class="bh-label">Alternative Text</label>
+            <label class="bh-label">Alternative Text {% if selectedItem.needsReview %}<span class="bh-pill bh-pill-warn">Alt text needs review</span>{% endif %}</label>
             <input type="text" name="alt_text" class="bh-input" value="{{ selectedItem.alt_text }}" placeholder="Describe image for screen readers" />
+            <label class="bh-hint" style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+              <input type="checkbox" name="is_decorative" {% if selectedItem.isDecorative %}checked{% endif %} />
+              <span>Decorative image (intentionally empty alt text)</span>
+            </label>
           </div>
           <div class="bh-field">
             <label class="bh-label">Visibility</label>
@@ -346,7 +336,17 @@
             <label class="bh-label">Caption</label>
             <textarea name="caption" class="bh-textarea" rows="2">{{ selectedItem.caption }}</textarea>
           </div>
-          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Media Details</span></button>
+          <div class="bh-field">
+            <label class="bh-label">Description</label>
+            <textarea name="description" class="bh-textarea" rows="2">{{ selectedItem.description }}</textarea>
+          </div>
+          <div class="bh-actions-row">
+            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Media Details</span></button>
+          </div>
+        </form>
+        <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/regenerate-metadata" style="margin-bottom:14px;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Regenerate Metadata</span></button>
         </form>
 
         {# Assign Image to Tenant Branding Slot #}
@@ -372,10 +372,13 @@
             <div class="bh-kv-row"><span class="bh-kv-key">File ID</span><span class="bh-kv-val mono">{{ selectedItem.file_id }}</span></div>
             <div class="bh-kv-row"><span class="bh-kv-key">Filename</span><span class="bh-kv-val mono">{{ selectedItem.original_name }}</span></div>
             <div class="bh-kv-row"><span class="bh-kv-key">MIME / Size</span><span class="bh-kv-val mono">{{ selectedItem.mime_type }} · {{ selectedItem.sizeFormatted }}</span></div>
-            <div class="bh-kv-row"><span class="bh-kv-key">Backend</span><span class="bh-kv-val mono">{{ selectedItem.provider }}{% if selectedItem.bucket %} ({{ selectedItem.bucket }}){% endif %}</span></div>
-            <div class="bh-kv-row"><span class="bh-kv-key">Source Context</span><span class="bh-kv-val">{{ selectedItem.source_context }}</span></div>
+            {% if selectedItem.dimensionsText %}
+            <div class="bh-kv-row"><span class="bh-kv-key">Dimensions</span><span class="bh-kv-val mono">{{ selectedItem.dimensionsText }}</span></div>
+            {% endif %}
+            <div class="bh-kv-row"><span class="bh-kv-key">Uploaded By</span><span class="bh-kv-val mono">{{ selectedItem.owner_email }}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">Uploaded</span><span class="bh-kv-val mono">{{ selectedItem.created_at | datefmt(timezone) }}</span></div>
             {% if selectedItem.processing_status %}
-            <div class="bh-kv-row"><span class="bh-kv-key">Optimization Policy</span><span class="bh-kv-val mono">{{ selectedItem.processing_status }}</span></div>
+            <div class="bh-kv-row"><span class="bh-kv-key">Optimization</span><span class="bh-kv-val mono">{{ selectedItem.processing_status }}</span></div>
             {% endif %}
             <div class="bh-kv-row"><span class="bh-kv-key">SHA-256</span><span class="bh-kv-val mono">{{ selectedItem.checksum_sha256 | shortid(18) }}…</span></div>
           </div>
