@@ -29,6 +29,13 @@
       <p class="bh-page-subtitle">Operational media library for images, videos, documents, branding logos, and profile assets.</p>
     </div>
     <div class="bh-actions-row">
+      <form method="post" action="{{ mediaBasePath }}/reoptimize-missing" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
+          {{ icon('refresh') }}
+          <span>Optimize Missing Images</span>
+        </button>
+      </form>
       <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="showUpload = !showUpload">
         {{ icon('plus') }}
         <span x-text="showUpload ? 'Hide Uploader' : 'Add Media File'">Add Media File</span>
@@ -179,7 +186,7 @@
                     <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" class="bh-media-list-asset">
                       <span class="bh-media-list-thumb">
                         {% if item.isImage %}
-                        <img src="{{ item.previewUrl }}" alt="{{ item.alt_text or item.title }}" loading="lazy" />
+                        <img src="{{ item.thumb150Url or item.previewUrl }}" alt="{{ item.alt_text or item.title }}" width="40" height="40" loading="lazy" decoding="async" />
                         {% elif item.isVideo %}
                         {{ icon('video') }}
                         {% elif item.category == 'archive' %}
@@ -224,7 +231,15 @@
           >
             <div class="bh-media-thumb-box">
               {% if item.isImage %}
-              <img src="{{ item.previewUrl }}" alt="{{ item.alt_text or item.title }}" loading="lazy" />
+              <img
+                src="{{ item.thumbnailUrl or item.previewUrl }}"
+                srcset="{{ item.thumb150Url }} 150w, {{ item.thumbnailUrl }} 320w, {{ item.med640Url }} 640w"
+                sizes="(max-width: 768px) 50vw, 240px"
+                alt="{{ item.alt_text or item.title }}"
+                {% if item.width and item.height %}width="{{ item.width }}" height="{{ item.height }}"{% endif %}
+                loading="lazy"
+                decoding="async"
+              />
               {% elif item.isVideo %}
               <div class="bh-media-thumb-icon">{{ icon('video') }}<span>VIDEO</span></div>
               {% elif item.category == 'archive' %}
@@ -271,7 +286,13 @@
         {# Preview Stage #}
         <div class="bh-media-preview-stage">
           {% if selectedItem.isImage %}
-          <img src="{{ selectedItem.previewUrl }}" alt="{{ selectedItem.alt_text or selectedItem.title }}" />
+          <img
+            src="{{ selectedItem.med640Url or selectedItem.previewUrl }}"
+            srcset="{{ selectedItem.thumbnailUrl }} 320w, {{ selectedItem.med640Url }} 640w, {{ selectedItem.lg1280Url }} 1280w"
+            sizes="(max-width: 900px) 100vw, 420px"
+            alt="{{ selectedItem.alt_text or selectedItem.title }}"
+            decoding="async"
+          />
           {% elif selectedItem.isVideo %}
           <video controls preload="metadata" src="{{ selectedItem.previewUrl }}"></video>
           {% elif selectedItem.isAudio %}
@@ -309,6 +330,22 @@
           </div>
           {% endif %}
         </div>
+
+        {% if selectedItem.isImage %}
+        <div class="bh-inspector-section" style="margin-bottom:14px; padding:10px 12px; border:1px solid var(--border-hairline); border-radius:var(--radius-sm); background:var(--bg-subtle, rgba(15,23,42,0.03));">
+          <div class="bh-label" style="margin-bottom:6px;">Image Optimization</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px; margin-bottom:8px;">
+            <div><span style="color:var(--text-muted);">Status:</span> <strong style="text-transform:capitalize;">{{ selectedItem.optimizationStatus | replace('_', ' ') }}</strong></div>
+            <div><span style="color:var(--text-muted);">Original:</span> <strong class="tabular">{{ selectedItem.sizeFormatted }}</strong></div>
+            <div><span style="color:var(--text-muted);">Optimized:</span> <strong class="tabular">{{ selectedItem.optimizedSizeFormatted or 'Pending' }}</strong></div>
+            <div><span style="color:var(--text-muted);">Savings:</span> <strong class="tabular">{{ selectedItem.savingsPercent }}%</strong></div>
+          </div>
+          <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/reoptimize" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Re-optimize Image</span></button>
+          </form>
+        </div>
+        {% endif %}
 
         {# Editable Metadata Form #}
         <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/update" class="bh-form-stack" style="gap:10px; margin-bottom:14px;">

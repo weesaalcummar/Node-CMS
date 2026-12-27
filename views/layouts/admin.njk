@@ -168,7 +168,7 @@
       <div class="bh-sidebar-user">
         <div class="bh-avatar-orange">
           {% if adminAvatarUrl %}
-          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          <img src="{{ adminAvatarUrl | replace('avatar_80', 'avatar_40') }}" alt="{{ session.fullName }}" width="32" height="32" class="bh-avatar-img" />
           {% else %}
           {{ adminInitials or (session.fullName | initials) }}
           {% endif %}
@@ -335,7 +335,7 @@
         >
           <span class="bh-topbar-avatar">
             {% if adminAvatarUrl %}
-            <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+            <img src="{{ adminAvatarUrl | replace('avatar_80', 'avatar_40') }}" alt="{{ session.fullName }}" width="26" height="26" class="bh-avatar-img" />
             {% else %}
             {{ adminInitials or (session.fullName | initials) }}
             {% endif %}
@@ -348,8 +348,11 @@
     </header>
 
     <div class="bh-content-stage">
-      {# Skeleton-First Preloader (Matches Ultra-Wide Dashboard & Governance Layout) #}
+      {# Skeleton-First Preloader with 150ms Delayed Circular Overlay #}
       <div id="bh-page-skeleton" class="bh-skeleton-overlay" aria-hidden="true">
+        <div class="bh-preloader-backdrop" aria-hidden="true">
+          <div class="bh-preloader-spinner" role="status" aria-label="Loading"></div>
+        </div>
         <div class="bh-skel-head">
           <div>
             <div class="bh-skel-bar bh-skel-title"></div>
@@ -411,7 +414,7 @@
       <div class="bh-drawer-user">
         <div class="bh-drawer-avatar">
           {% if adminAvatarUrl %}
-          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" width="42" height="42" loading="lazy" class="bh-avatar-img" />
           {% else %}
           {{ adminInitials or (session.fullName | initials) }}
           {% endif %}

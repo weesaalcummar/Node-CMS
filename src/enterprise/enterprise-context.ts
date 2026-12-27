@@ -97,6 +97,20 @@ export function computeInitials(name: string): string {
 const CONTEXT_CACHE_TTL_MS = 10_000;
 const settingsValueCache = new Map<string, { value: string; expiresAt: number }>();
 const brandingRowCache = new Map<string, { row: BrandingDbRow | undefined; expiresAt: number }>();
+const enterpriseMetaCache = new Map<string, { value: unknown; expiresAt: number }>();
+const requestViewDataCache = new WeakMap<FastifyRequest, Map<string, Promise<EnterpriseLayoutData>>>();
+
+export function invalidateEnterpriseContextCache(prefix?: string): void {
+  if (prefix) {
+    for (const k of Array.from(enterpriseMetaCache.keys())) {
+      if (k.includes(prefix)) {
+        enterpriseMetaCache.delete(k);
+      }
+    }
+  } else {
+    enterpriseMetaCache.clear();
+  }
+}
 
 export function invalidateSettingsCache(key?: string): void {
   if (key) {
@@ -341,8 +355,8 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     header_logo_ref: headerRef,
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
-    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}` : 'https://images.baskethunt.com/web-logo.png',
-    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}` : '/assets/images/logo-mark.svg',
+    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
+    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : '/assets/images/logo-mark.svg',
     faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
@@ -355,34 +369,65 @@ export async function buildEnterpriseViewData(
   ctx: AppContext,
   overridePanel?: PanelMode
 ): Promise<EnterpriseLayoutData> {
+  const effectiveKey = `${overridePanel || 'auto'}:${req.cmsSession?.adminId || 0}:${req.cmsSession?.activeTenantId || ''}`;
+  let perReq = requestViewDataCache.get(req);
+  if (!perReq) {
+    perReq = new Map();
+    requestViewDataCache.set(req, perReq);
+  }
+  const existingPromise = perReq.get(effectiveKey);
+  if (existingPromise) return existingPromise;
+
+  const work = buildEnterpriseViewDataInternal(req, ctx, overridePanel);
+  perReq.set(effectiveKey, work);
+  return work;
+}
+
+async function cachedEnterpriseQuery<T>(cacheKey: string, loader: () => Promise<T>): Promise<T> {
+  const hit = enterpriseMetaCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as T;
+  }
+  const value = await loader();
+  enterpriseMetaCache.set(cacheKey, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  return value;
+}
+
+async function buildEnterpriseViewDataInternal(
+  req: FastifyRequest,
+  ctx: AppContext,
+  overridePanel?: PanelMode
+): Promise<EnterpriseLayoutData> {
   const session = req.cmsSession!;
   const cfg = ctx.configStore.get()!;
   const db = ctx.dbManager.get();
 
-  const [operatingMode, tenantInfo] = await Promise.all([
+  const [operatingMode, tenantInfo, singleApp] = await Promise.all([
     getOperatingMode(ctx),
     resolveActiveTenant(req, ctx),
+    cachedEnterpriseQuery(`${ctx.paths.appRoot}:app:${DEFAULT_APP_ID}`, async () => {
+      const appsRes = await db.query<AppLauncherItem>(
+        `SELECT app_id, slug, name, description, launch_url, theme_slug, status
+           FROM ${db.table('applications')}
+          WHERE app_id = ?
+          LIMIT 1`,
+        [DEFAULT_APP_ID]
+      );
+      return (
+        appsRes.rows[0] || {
+          app_id: DEFAULT_APP_ID,
+          slug: 'central-cms',
+          name: cfg.siteName || 'BasketHunt Application',
+          description: 'Standalone single-application CMS installation.',
+          launch_url: '/admin',
+          theme_slug: 'baskethunt-enterprise',
+          status: 'active',
+        }
+      );
+    }),
   ]);
 
   const activeTenantId = tenantInfo.activeTenant.tenant_id;
-
-  // Each CMS installation independently powers a single application
-  const appsRes = await db.query<AppLauncherItem>(
-    `SELECT app_id, slug, name, description, launch_url, theme_slug, status
-       FROM ${db.table('applications')}
-      WHERE app_id = ?
-      LIMIT 1`,
-    [DEFAULT_APP_ID]
-  );
-  const singleApp: AppLauncherItem = appsRes.rows[0] || {
-    app_id: DEFAULT_APP_ID,
-    slug: 'central-cms',
-    name: cfg.siteName || 'BasketHunt Application',
-    description: 'Standalone single-application CMS installation.',
-    launch_url: '/admin',
-    theme_slug: 'baskethunt-enterprise',
-    status: 'active',
-  };
 
   const brandingRow = await resolveTenantBrandingRow(ctx, activeTenantId);
   const versionTag = encodeURIComponent(brandingRow?.updated_at || '1');
@@ -403,10 +448,10 @@ export async function buildEnterpriseViewData(
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader
-      ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}`
+      ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}&variant=header_logo`
       : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse
-      ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}`
+      ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
       : '/assets/images/logo-mark.svg',
     faviconUrl: hasFavicon
       ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
@@ -500,12 +545,12 @@ export async function buildEnterpriseViewData(
         }
       }
       if (meta.avatar_file_id || (meta.avatar_ref && meta.avatar_ref.startsWith('fil_'))) {
-        adminAvatarUrl = `/profile/avatar/${session.adminId}?v=${encodeURIComponent(meta.updated_at || '1')}`;
+        adminAvatarUrl = `/profile/avatar/${session.adminId}?v=${encodeURIComponent(meta.updated_at || '1')}&variant=avatar_80`;
       } else if (meta.avatar_ref) {
         const avatarRoot = path.resolve(ctx.paths.storageDir, 'avatars', String(session.adminId));
         const avatarFile = path.resolve(avatarRoot, path.basename(meta.avatar_ref));
         if (avatarFile.startsWith(avatarRoot + path.sep) && fs.existsSync(avatarFile)) {
-          adminAvatarUrl = `/profile/avatar/${session.adminId}?v=${encodeURIComponent(meta.updated_at || '1')}`;
+          adminAvatarUrl = `/profile/avatar/${session.adminId}?v=${encodeURIComponent(meta.updated_at || '1')}&variant=avatar_80`;
         }
       }
     }
@@ -515,29 +560,41 @@ export async function buildEnterpriseViewData(
 
   let tenantAppMenus: TenantAppMenuItem[] = [];
   try {
-    const plugRes = await db.query<{
-      plugin_id: string;
-      name: string;
-      version: string;
-      description: string | null;
-    }>(
-      `SELECT plugin_id, name, version, description
-         FROM ${db.table('plugins')}
-        WHERE status = 'active' AND compliance_status = 'verified'
-        ORDER BY name ASC`
-    );
-    tenantAppMenus = plugRes.rows.map((p) => ({
-      pluginId: p.plugin_id,
-      name: p.name,
-      version: p.version,
-      description: p.description,
-    }));
+    tenantAppMenus = await cachedEnterpriseQuery(`${ctx.paths.appRoot}:plugins:active`, async () => {
+      const plugRes = await db.query<{
+        plugin_id: string;
+        name: string;
+        version: string;
+        description: string | null;
+      }>(
+        `SELECT plugin_id, name, version, description
+           FROM ${db.table('plugins')}
+          WHERE status = 'active' AND compliance_status = 'verified'
+          ORDER BY name ASC`
+      );
+      return plugRes.rows.map((p) => ({
+        pluginId: p.plugin_id,
+        name: p.name,
+        version: p.version,
+        description: p.description,
+      }));
+    });
   } catch {
     tenantAppMenus = [];
   }
 
   const effectivePanelMode: PanelMode =
     session.role === 'super_admin' ? (overridePanel || resolvePanelMode(req)) : 'tenant_admin';
+
+  const moduleLinks =
+    effectivePanelMode === 'super_admin' && session.role === 'super_admin'
+      ? await cachedEnterpriseQuery(`${ctx.paths.appRoot}:modules:links`, async () => {
+          const res = await db.query<{ module_key: string; name: string }>(
+            `SELECT module_key, name FROM ${db.table('detachable_modules')} ORDER BY module_number`
+          );
+          return res.rows;
+        })
+      : [];
 
   return {
     operatingMode,
@@ -546,10 +603,7 @@ export async function buildEnterpriseViewData(
     authorizedTenants: tenantInfo.authorizedTenants,
     authorizedApps: [singleApp],
     directoryApps,
-    moduleLinks: effectivePanelMode === 'super_admin' && session.role === 'super_admin'
-      ? (await db.query<{module_key: string; name: string}>(
-          `SELECT module_key, name FROM ${db.table('detachable_modules')} ORDER BY module_number`
-        )).rows : [],
+    moduleLinks,
     tenantAppMenus,
     activeApp: singleApp,
     activeBranding,

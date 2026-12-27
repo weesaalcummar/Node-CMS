@@ -18,6 +18,12 @@ import {
   saveMediaExtendedMeta,
   type MediaExtendedMeta,
 } from './media-metadata.js';
+import {
+  parseDerivativesJson,
+  removeMediaVariantsFromDisk,
+  scheduleMediaOptimization,
+  type MediaDerivativesMetadata,
+} from './image-optimizer.js';
 
 export type MediaSourceContext = 'library' | 'branding' | 'avatar' | 'storage' | 'api';
 export type MediaVisibility = 'private' | 'public';
@@ -61,8 +67,17 @@ export interface MediaRecord {
   isAudio: boolean;
   isPdf: boolean;
   previewUrl: string;
+  thumbnailUrl: string;
+  thumb150Url: string;
+  med640Url: string;
+  lg1280Url: string;
   deliveryUrl: string;
   publicUrl: string | null;
+  optimizationStatus: 'optimized' | 'processing' | 'failed' | 'original_only';
+  optimizedSizeBytes: number | null;
+  optimizedSizeFormatted: string | null;
+  savingsPercent: number;
+  derivatives: MediaDerivativesMetadata | null;
   width?: number | null;
   height?: number | null;
   dimensionsText?: string | null;
@@ -240,6 +255,7 @@ interface RawMediaRow {
   updated_at?: string | null;
   media_id?: string | null;
   processing_status?: string | null;
+  derivatives_json?: string | null;
 }
 
 function mapMediaRow(row: RawMediaRow, extMeta?: MediaExtendedMeta): MediaRecord {
@@ -255,6 +271,14 @@ function mapMediaRow(row: RawMediaRow, extMeta?: MediaExtendedMeta): MediaRecord
   const dimensionsText = extMeta ? formatDimensions(extMeta) : null;
   const isDecorative = Boolean(extMeta?.isDecorative);
   const needsReview = Boolean(extMeta?.needsReview && !row.alt_text && !isDecorative);
+  const derivatives = isImage ? parseDerivativesJson(row.derivatives_json) : null;
+  const versionTag = encodeURIComponent(derivatives?.updatedAt || row.updated_at || row.created_at || '1');
+  const encodedFileId = encodeURIComponent(row.file_id);
+  const basePreview = `/media/preview/${encodedFileId}`;
+  const optimizationStatus = derivatives?.status || (isImage ? 'processing' : 'original_only');
+  const optimizedSizeBytes = derivatives?.primaryOptimizedBytes && derivatives.primaryOptimizedBytes > 0
+    ? derivatives.primaryOptimizedBytes
+    : null;
 
   return {
     id: Number(row.id),
@@ -293,9 +317,18 @@ function mapMediaRow(row: RawMediaRow, extMeta?: MediaExtendedMeta): MediaRecord
     isVideo,
     isAudio,
     isPdf,
-    previewUrl: `/media/preview/${encodeURIComponent(row.file_id)}`,
-    deliveryUrl: `/media/file/${encodeURIComponent(row.file_id)}`,
-    publicUrl: visibility === 'public' ? `/media/public/${encodeURIComponent(row.file_id)}` : null,
+    previewUrl: basePreview,
+    thumbnailUrl: isImage ? `${basePreview}?variant=grid_320&v=${versionTag}` : basePreview,
+    thumb150Url: isImage ? `${basePreview}?variant=thumb_150&v=${versionTag}` : basePreview,
+    med640Url: isImage ? `${basePreview}?variant=med_640&v=${versionTag}` : basePreview,
+    lg1280Url: isImage ? `${basePreview}?variant=lg_1280&v=${versionTag}` : basePreview,
+    deliveryUrl: `/media/file/${encodedFileId}`,
+    publicUrl: visibility === 'public' ? `/media/public/${encodedFileId}` : null,
+    optimizationStatus,
+    optimizedSizeBytes,
+    optimizedSizeFormatted: optimizedSizeBytes !== null ? formatBytes(optimizedSizeBytes) : null,
+    savingsPercent: derivatives?.savingsPercent ?? 0,
+    derivatives,
   };
 }
 
@@ -514,6 +547,10 @@ export class MediaService {
 
     await saveMediaExtendedMeta(this.ctx, fileId, generated.meta);
 
+    if (category === 'image') {
+      scheduleMediaOptimization(this.ctx, fileId, params.tenantId);
+    }
+
     return (await this.getMediaItem(fileId, params.tenantId))!;
   }
 
@@ -521,7 +558,7 @@ export class MediaService {
     const db = this.ctx.dbManager.get();
     const params: unknown[] = [fileId];
     let sql = `
-      SELECT sf.*, ma.media_id AS media_id, ma.processing_status AS processing_status
+      SELECT sf.*, ma.media_id AS media_id, ma.processing_status AS processing_status, ma.derivatives_json AS derivatives_json
         FROM ${db.table('storage_files')} sf
         LEFT JOIN ${db.table('media_assets')} ma ON ma.file_id = sf.file_id AND ma.tenant_id = sf.tenant_id
        WHERE sf.file_id = ?`;
@@ -567,7 +604,7 @@ export class MediaService {
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
 
     const sql = `
-      SELECT sf.*, ma.media_id AS media_id, ma.processing_status AS processing_status
+      SELECT sf.*, ma.media_id AS media_id, ma.processing_status AS processing_status, ma.derivatives_json AS derivatives_json
         FROM ${db.table('storage_files')} sf
         LEFT JOIN ${db.table('media_assets')} ma ON ma.file_id = sf.file_id AND ma.tenant_id = sf.tenant_id
        WHERE ${where.join(' AND ')}
@@ -817,6 +854,7 @@ export class MediaService {
       `DELETE FROM ${db.table('storage_files')} WHERE file_id = ? AND tenant_id = ?`,
       [params.fileId, params.tenantId]
     );
+    removeMediaVariantsFromDisk(this.ctx, params.tenantId, params.fileId);
 
     return { deleted: true, item: existing };
   }

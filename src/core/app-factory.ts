@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyCompress from '@fastify/compress';
 import fastifyHelmet from '@fastify/helmet';
 import nunjucks from 'nunjucks';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import type { AppPaths } from './paths.js';
 import { createAppPaths, ensurePrivateDirectories } from './paths.js';
@@ -41,6 +42,7 @@ import { WebhookService } from '../enterprise/webhook-service.js';
 import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
 import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
+import { regenerateMissingVariants } from '../enterprise/image-optimizer.js';
 import { ACTIVE_PANEL_COOKIE } from '../enterprise/enterprise-context.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
@@ -230,6 +232,23 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     throwOnUndefined: false,
     noCache: process.env.NODE_ENV !== 'production',
   });
+  const hashAsset = (relPath: string): string => {
+    try {
+      const full = path.join(paths.publicDir, relPath);
+      if (fs.existsSync(full)) {
+        return crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex').slice(0, 12);
+      }
+    } catch {
+      // fallback to CMS_VERSION
+    }
+    return ctx.configStore.get()?.version || '1.1.7';
+  };
+  env.addGlobal('assetVersions', {
+    css: hashAsset('assets/css/baskethunt.css'),
+    cmsJs: hashAsset('assets/js/cms.js'),
+    htmxJs: hashAsset('assets/js/htmx.min.js'),
+    alpineJs: hashAsset('assets/js/alpine.min.js'),
+  });
   env.addFilter('datefmt', (val: string | Date | null | undefined, tz = 'UTC') => formatDateTime(val, tz));
   env.addFilter('shortid', (val: string | null | undefined, len = 12) => (val ? String(val).slice(0, len) : '—'));
   env.addFilter('initials', (val: string | null | undefined) => {
@@ -293,8 +312,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     prefixAvoidTrailingSlash: true,
     wildcard: false,
     decorateReply: false,
-    maxAge: process.env.NODE_ENV === 'production' ? '7d' : 0,
-    immutable: false,
+    maxAge: process.env.NODE_ENV === 'production' ? '30d' : '1d',
+    setHeaders: (res, filePath) => {
+      if (/\.(css|js|svg|png|webp|woff2?)$/i.test(filePath)) {
+        res.header('Cache-Control', 'public, max-age=604800');
+      }
+    },
   });
 
   // Global request lifecycle: block private paths, handle maintenance, attach session
@@ -498,10 +521,17 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
       void ctx.jobsCache.processNextBatch(5).catch(() => {});
     }
-  }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '250'));
+  }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '2000'));
   jobWorkerTimer.unref?.();
+  const imageBackfillTimer = setTimeout(() => {
+    if (process.env.BH_DISABLE_IMAGE_BACKFILL !== 'true' && ctx.configStore.isInstalled() && dbManager.isConnected()) {
+      void regenerateMissingVariants(ctx, { batchSize: 10 }).catch(() => {});
+    }
+  }, 8000);
+  imageBackfillTimer.unref?.();
   app.addHook('onClose', async () => {
     clearInterval(jobWorkerTimer);
+    clearTimeout(imageBackfillTimer);
     autoUpdateScheduler.stop();
   });
 

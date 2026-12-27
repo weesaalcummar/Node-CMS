@@ -48,7 +48,7 @@
       <div class="bh-profile-photo-row">
         <div class="bh-profile-avatar-lg">
           {% if adminAvatarUrl %}
-          <img src="{{ adminAvatarUrl }}" alt="{{ session.fullName }}" class="bh-avatar-img" />
+          <img src="{{ adminAvatarUrl | replace('avatar_80', 'avatar_320') }}" alt="{{ session.fullName }}" width="72" height="72" class="bh-avatar-img" />
           {% else %}
           {{ adminInitials or (session.fullName | initials) }}
           {% endif %}

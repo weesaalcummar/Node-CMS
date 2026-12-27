@@ -59,34 +59,73 @@
     }
   });
 
-  // Skeleton-Based Preloader Controller
+  // Combined Skeleton + 150ms Delayed Circular Preloader Controller
   var skelTimer = null;
+  var spinnerDelayTimer = null;
+  function setContentBusy(busy) {
+    var stage = document.querySelector('.bh-content-stage');
+    if (stage) {
+      if (busy) stage.setAttribute('aria-busy', 'true');
+      else stage.removeAttribute('aria-busy');
+    }
+  }
   function showSkeleton() {
     if (!document.getElementById('bh-page-skeleton')) return;
     document.documentElement.classList.add('bh-skel-active');
+    setContentBusy(true);
+    if (spinnerDelayTimer) clearTimeout(spinnerDelayTimer);
+    spinnerDelayTimer = setTimeout(function () {
+      if (document.documentElement.classList.contains('bh-skel-active')) {
+        document.documentElement.classList.add('bh-spinner-active');
+      }
+    }, 150);
     if (skelTimer) clearTimeout(skelTimer);
-    skelTimer = setTimeout(hideSkeleton, 1800);
+    skelTimer = setTimeout(hideSkeleton, 6000);
   }
   function hideSkeleton() {
     if (skelTimer) {
       clearTimeout(skelTimer);
       skelTimer = null;
     }
+    if (spinnerDelayTimer) {
+      clearTimeout(spinnerDelayTimer);
+      spinnerDelayTimer = null;
+    }
     document.documentElement.classList.remove('bh-skel-active');
+    document.documentElement.classList.remove('bh-spinner-active');
+    setContentBusy(false);
+  }
+  function isSilentHtmxRequest(evt) {
+    var elt = evt && evt.detail && evt.detail.elt ? evt.detail.elt : null;
+    var path = evt && evt.detail && evt.detail.requestConfig ? String(evt.detail.requestConfig.path || '') : '';
+    if (path.indexOf('/jobs/') !== -1 || path.indexOf('/health') !== -1 || path.indexOf('/livez') !== -1 || path.indexOf('/check') !== -1) {
+      return true;
+    }
+    if (elt) {
+      if (elt.hasAttribute('data-no-preloader')) return true;
+      var trigger = elt.getAttribute('hx-trigger') || '';
+      if (trigger.indexOf('every ') !== -1) return true;
+      if (elt.hasAttribute('hx-indicator')) return true;
+    }
+    return false;
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
-    setTimeout(hideSkeleton, 140);
-  });
+  document.addEventListener('DOMContentLoaded', hideSkeleton);
   window.addEventListener('pageshow', hideSkeleton);
-  document.addEventListener('htmx:beforeRequest', showSkeleton);
+  window.addEventListener('popstate', hideSkeleton);
+  document.addEventListener('htmx:beforeRequest', function (evt) {
+    if (!isSilentHtmxRequest(evt)) showSkeleton();
+  });
   document.addEventListener('htmx:afterRequest', hideSkeleton);
   document.addEventListener('htmx:afterSettle', hideSkeleton);
   document.addEventListener('htmx:responseError', hideSkeleton);
+  document.addEventListener('htmx:sendError', hideSkeleton);
+  document.addEventListener('htmx:abort', hideSkeleton);
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (a.hasAttribute('data-no-preloader')) return;
     var href = a.getAttribute('href') || '';
     var target = a.getAttribute('target') || '';
     if (!href || href.charAt(0) === '#' || target === '_blank' || a.hasAttribute('download')) return;

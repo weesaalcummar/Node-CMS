@@ -162,13 +162,14 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       preparing_migrations: 'compatibility',
       creating_backup: 'backup',
       backup: 'backup',
-      ready_for_activation: 'backup',
+      ready_for_activation: 'ready_for_activation',
       activating: 'installing',
       installing: 'installing',
       database: 'database',
       restarting: 'restarting',
       verifying_health: 'health',
       health: 'health',
+      activated: 'completed',
       completed: 'completed',
     };
     const actState = queue.read();
@@ -181,25 +182,57 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const mappedCurrent = stageAliases[rawCurrentStage] || '';
     const mappedFailed = stageAliases[gitState.failedStage || ''] || '';
     const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
-    const currentIdx = STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
+    const isHealthyRunning =
+      !ctx.updateEngine.isUpdateLocked() &&
+      !ctx.maintenance.getState()?.active &&
+      pendingMigrations.pendingCount === 0;
+    const matchesIntendedRelease =
+      !gitState.availableVersion || gitState.availableVersion === CMS_VERSION || gitBuild?.version === CMS_VERSION;
+    const isVerifiedComplete =
+      !mappedFailed &&
+      (mappedCurrent === 'completed' || actState?.status === 'completed') &&
+      isHealthyRunning &&
+      matchesIntendedRelease;
+
+    const currentIdx = isVerifiedComplete
+      ? STAGE_DEFS.length - 1
+      : STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
     const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
+
+    // Auto-hide the progress panel once installation is verified complete; keep visible for active, staged, or failed states
     const showProgressTracker = Boolean(
-      (gitState.downloadStage && gitState.downloadStage !== 'idle') || actState?.status === 'running'
+      !isVerifiedComplete &&
+        ((gitState.downloadStage && gitState.downloadStage !== 'idle') ||
+          actState?.status === 'running' ||
+          Boolean(gitState.failedStage))
     );
+
     const progressStages = STAGE_DEFS.map((s, idx) => {
-      let status: 'completed' | 'current' | 'failed' | 'pending' = 'pending';
+      let status: 'completed' | 'current' | 'failed' | 'skipped' | 'pending' = 'pending';
       if (mappedFailed && s.key === mappedFailed) {
         status = 'failed';
-      } else if (mappedCurrent === 'ready_for_activation' && idx <= 4) {
-        status = 'completed';
+      } else if (isVerifiedComplete) {
+        status = s.key === 'database' && pendingMigrations.pendingCount === 0 ? 'skipped' : 'completed';
+      } else if (mappedCurrent === 'ready_for_activation') {
+        status = idx <= 4 ? 'completed' : 'pending';
       } else if (currentIdx >= 0) {
-        if (idx < currentIdx) status = 'completed';
-        else if (idx === currentIdx) status = mappedFailed ? 'failed' : 'current';
+        if (idx < currentIdx) {
+          status = s.key === 'database' && pendingMigrations.pendingCount === 0 ? 'skipped' : 'completed';
+        } else if (idx === currentIdx) {
+          status = mappedFailed ? 'failed' : 'current';
+        }
       } else if (lastOkIdx >= 0 && idx <= lastOkIdx) {
         status = 'completed';
       }
       return { ...s, status };
     });
+
+    const displayProgressPercent =
+      mappedCurrent === 'ready_for_activation'
+        ? Math.min(50, gitState.downloadProgress || 50)
+        : isVerifiedComplete
+          ? 100
+          : gitState.downloadProgress;
 
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
     const enrichedRegistry = releaseRegistry
@@ -263,8 +296,10 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       canDirectCumulativeUpgrade,
       latestAvailableVersion,
       updateStatusText,
-      showProgressTracker,
       progressStages,
+      showProgressTracker,
+      displayProgressPercent,
+      isVerifiedComplete,
       releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
