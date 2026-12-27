@@ -109,7 +109,7 @@ export async function runUpdateReleaseBuild(options?: {
     console.log('[update:release] 2/4 Staging isolated Linux x64 production node_modules (including tar-stream)...');
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(releaseStage, 'package.json'));
     fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(releaseStage, 'package-lock.json'));
-    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], releaseStage);
+    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=x64'], releaseStage);
     const pruned = pruneNonLinuxPrebuilds(path.join(releaseStage, 'node_modules'));
     if (pruned > 0) {
       console.log(`[update:release]     Pruned ${pruned} non-Linux/forbidden files from node_modules.`);

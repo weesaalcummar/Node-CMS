@@ -43,7 +43,7 @@ function sendErrorResponse(
   if (respondsWithJson(req)) {
     return reply.code(statusCode).send({ ok: false, error: message });
   }
-  return reply.redirect('/settings/update-security?error=' + encodeURIComponent(message));
+  return reply.redirect('/super-admin/settings/update-security?error=' + encodeURIComponent(message));
 }
 
 async function verifySuperAdminReauthAndMfa(
@@ -294,7 +294,7 @@ export function registerUpdateSecurityRoutes(app: FastifyInstance, ctx: AppConte
       if (respondsWithJson(req)) {
         return reply.send({ ok: true, key: record });
       }
-      return reply.redirect('/settings/update-security?status=key_added');
+      return reply.redirect('/super-admin/settings/update-security?status=key_added');
     } catch (err) {
       const status = err instanceof ConflictError ? 409 : err instanceof ValidationError ? 400 : 400;
       const msg = err instanceof Error ? err.message : 'Unable to save trusted public key.';
@@ -363,7 +363,7 @@ export function registerUpdateSecurityRoutes(app: FastifyInstance, ctx: AppConte
       if (respondsWithJson(req)) {
         return reply.send({ ok: true, ...result });
       }
-      return reply.redirect('/settings/update-security?status=key_rotated');
+      return reply.redirect('/super-admin/settings/update-security?status=key_rotated');
     } catch (err) {
       const status = err instanceof ConflictError ? 409 : 400;
       return sendErrorResponse(req, reply, status, err instanceof Error ? err.message : 'Key rotation failed.');
@@ -413,7 +413,7 @@ export function registerUpdateSecurityRoutes(app: FastifyInstance, ctx: AppConte
       if (respondsWithJson(req)) {
         return reply.send({ ok: true, key: revoked });
       }
-      return reply.redirect('/settings/update-security?status=key_revoked');
+      return reply.redirect('/super-admin/settings/update-security?status=key_revoked');
     } catch (err) {
       const status = err instanceof ConflictError ? 409 : 400;
       return sendErrorResponse(req, reply, status, err instanceof Error ? err.message : 'Unable to revoke key.');
@@ -472,7 +472,7 @@ export function registerUpdateSecurityRoutes(app: FastifyInstance, ctx: AppConte
       if (respondsWithJson(req)) {
         return reply.send({ ok: true, key: revoked });
       }
-      return reply.redirect('/settings/update-security?status=key_recovered');
+      return reply.redirect('/super-admin/settings/update-security?status=key_recovered');
     } catch (err) {
       return sendErrorResponse(req, reply, 400, err instanceof Error ? err.message : 'Recovery revocation failed.');
     }

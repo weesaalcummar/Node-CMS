@@ -261,9 +261,9 @@ test('Real v1.0.0 (v14-build) upgrades to current release via manual signed ZIP 
     // 8. Verify v1.1.1 routes & preserved data
     const homeRes = await fetch(`${baseUrl}/`);
     assert.equal(homeRes.status, 200);
-    const modRes = await fetch(`${baseUrl}/modules`, { headers: { cookie: cookieHeader(jar) } });
+    const modRes = await fetch(`${baseUrl}/super-admin/modules`, { headers: { cookie: cookieHeader(jar) } });
     assert.equal(modRes.status, 200);
-    const updRes = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } });
+    const updRes = await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } });
     assert.equal(updRes.status, 200);
     const saRes = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) } });
     const saHtml = await saRes.text();
@@ -275,14 +275,14 @@ test('Real v1.0.0 (v14-build) upgrades to current release via manual signed ZIP 
     assert.equal(fs.existsSync(path.join(v100AppRoot, 'releases', targetVersion, 'node_modules', 'tar-stream', 'package.json')), true);
 
     // 9. Roll back to v1.0.0 via backup
-    const updHtml2 = await (await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
+    const updHtml2 = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     const csrf2 = updHtml2.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1];
     assert.ok(csrf2);
     const backupMatch = updHtml2.match(/openRollback\('([^']+)'/);
     assert.ok(backupMatch, 'Expected backup ID in Update Center');
     const backupId = backupMatch[1]!;
 
-    const rbkRes = await fetch(`${baseUrl}/updates/rollback`, {
+    const rbkRes = await fetch(`${baseUrl}/super-admin/updates/rollback`, {
       method: 'POST',
       redirect: 'manual',
       headers: {

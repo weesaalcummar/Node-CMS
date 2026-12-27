@@ -164,49 +164,49 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     // 4. Every Super Admin page + tab + module detail + public gateway
     const superAdminRoutes = [
       '/super-admin',
-      '/organization-profile',
-      '/operating-mode',
-      '/updates',
-      '/migrations',
-      '/modules',
-      '/modules/identity',
-      '/modules/tenants',
-      '/modules/storage',
-      '/modules/search',
-      '/modules/media',
-      '/modules/analytics',
-      '/modules/communication',
-      '/modules/communication?tab=overview',
-      '/modules/communication?tab=providers',
-      '/modules/communication?tab=identity',
-      '/modules/communication?tab=sms',
-      '/modules/communication?tab=whatsapp',
-      '/modules/communication?tab=voice',
-      '/modules/communication?tab=central',
-      '/modules/communication?tab=outbox',
-      '/modules/quota',
-      '/modules/ip-security',
-      '/plugins?tab=overview',
-      '/plugins?tab=installed',
-      '/plugins?tab=catalog',
-      '/plugins?tab=upload',
-      '/plugins?tab=details',
-      '/plugins?tab=api',
-      '/plugins?tab=compliance',
-      '/plugins?tab=updates',
-      '/plugins?tab=logs',
-      '/tenants',
-      '/themes',
-      '/design',
-      '/security',
-      '/audit',
-      '/media',
-      '/media?view=list',
-      '/developer/api',
-      '/operations/jobs',
-      '/settings/secrets',
-      '/settings',
-      '/profile',
+      '/super-admin/organization-profile',
+      '/super-admin/operating-mode',
+      '/super-admin/updates',
+      '/super-admin/migrations',
+      '/super-admin/modules',
+      '/super-admin/modules/identity',
+      '/super-admin/modules/tenants',
+      '/super-admin/modules/storage',
+      '/super-admin/modules/search',
+      '/super-admin/modules/media',
+      '/super-admin/modules/analytics',
+      '/super-admin/modules/communication',
+      '/super-admin/modules/communication?tab=overview',
+      '/super-admin/modules/communication?tab=providers',
+      '/super-admin/modules/communication?tab=identity',
+      '/super-admin/modules/communication?tab=sms',
+      '/super-admin/modules/communication?tab=whatsapp',
+      '/super-admin/modules/communication?tab=voice',
+      '/super-admin/modules/communication?tab=central',
+      '/super-admin/modules/communication?tab=outbox',
+      '/super-admin/modules/quota',
+      '/super-admin/modules/ip-security',
+      '/super-admin/plugins?tab=overview',
+      '/super-admin/plugins?tab=installed',
+      '/super-admin/plugins?tab=catalog',
+      '/super-admin/plugins?tab=upload',
+      '/super-admin/plugins?tab=details',
+      '/super-admin/plugins?tab=api',
+      '/super-admin/plugins?tab=compliance',
+      '/super-admin/plugins?tab=updates',
+      '/super-admin/plugins?tab=logs',
+      '/super-admin/tenants',
+      '/super-admin/themes',
+      '/super-admin/design',
+      '/super-admin/security',
+      '/super-admin/audit',
+      '/super-admin/media',
+      '/super-admin/media?view=list',
+      '/super-admin/developer/api',
+      '/super-admin/operations/jobs',
+      '/super-admin/settings/secrets',
+      '/super-admin/settings',
+      '/super-admin/profile',
     ];
 
     let activeCsrf = '';
@@ -225,7 +225,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     // Install a verified catalog application so dynamic Tenant Admin app menus can be audited
     const installAppRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/plugins/catalog/install',
+      url: '/super-admin/plugins/catalog/install',
       headers: {
         cookie: buildCookieHeader(jar),
         'content-type': 'application/x-www-form-urlencoded',
@@ -335,13 +335,13 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       let list = [commit(head,source), commit('e'.repeat(40),'f'.repeat(40)), installed];
       globalThis.fetch = async url => Response.json(String(url).includes('/branches/') ? {commit:{sha:list[0]!.sha}} : list);
       assert.equal((await updater.checkForUpdates()).incoming?.length, 2);
-      const updates = await app.inject({url:'/updates',headers});
+      const updates = await app.inject({url:'/super-admin/updates',headers});
       assert.match(updates.body, /Available updates \(2\)/);
       assert.match(updates.body, /v1.2.3/);
       assert.match(updates.body, /Included in latest/);
       list = [installed];
       assert.equal((await updater.checkForUpdates()).lastCheckStatus, 'up_to_date');
-      assert.doesNotMatch((await app.inject({url:'/updates',headers})).body, /action="\/updates\/git\/download"/);
+      assert.doesNotMatch((await app.inject({url:'/super-admin/updates',headers})).body, /action="\/updates\/git\/download"/);
     } finally {
       updater.resolveRemoteConfig = resolve;
       globalThis.fetch = originalFetch;

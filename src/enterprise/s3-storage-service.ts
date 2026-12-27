@@ -691,7 +691,18 @@ export async function migrateLocalTenantFilesToCloud(
         data: buf,
         contentType: row.mime_type,
       });
-      // Preserve local original file on disk (PDF Sec 8.2), update DB provider + cloud ref metadata
+      // Independent remote integrity verification before marking migration successful
+      const verifiedObj = await downloadObjectFromCloud({
+        ctx,
+        tenantId: row.tenant_id,
+        storageRef: up.objectKey,
+        provider: cfg.providerType,
+      });
+      if (!verifiedObj || crypto.createHash('sha256').update(verifiedObj.body).digest('hex') !== localChecksum) {
+        failed++;
+        continue;
+      }
+      // Preserve local original file on disk, update DB provider + cloud ref metadata
       await db.query(
         `UPDATE ${db.table('storage_files')}
             SET provider = ?, bucket = ?, etag = ?
@@ -724,4 +735,105 @@ export async function migrateLocalTenantFilesToCloud(
   });
 
   return { total: filesRes.rows.length, migrated, skipped, failed };
+}
+
+export function signStorageDownloadToken(
+  ctx: AppContext,
+  fileId: string,
+  tenantId: string,
+  ttlSeconds = 300
+): string {
+  const exp = Math.floor(Date.now() / 1000) + Math.min(3600, Math.max(30, ttlSeconds));
+  const payload = Buffer.from(JSON.stringify({ fileId, tenantId, exp }), 'utf8').toString('base64url');
+  const secret = ctx.configStore.getSessionSecret();
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyStorageDownloadToken(
+  ctx: AppContext,
+  token: string
+): { valid: true; fileId: string; tenantId: string } | { valid: false; reason: string } {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return { valid: false, reason: 'Malformed download token.' };
+  const [payload, sig] = parts;
+  if (!payload || !sig) return { valid: false, reason: 'Malformed download token.' };
+  const secret = ctx.configStore.getSessionSecret();
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { valid: false, reason: 'Invalid download token signature.' };
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      fileId?: string;
+      tenantId?: string;
+      exp?: number;
+    };
+    if (!parsed.fileId || !parsed.tenantId || !parsed.exp) {
+      return { valid: false, reason: 'Incomplete token payload.' };
+    }
+    if (Math.floor(Date.now() / 1000) > parsed.exp) {
+      return { valid: false, reason: 'Download token has expired.' };
+    }
+    return { valid: true, fileId: parsed.fileId, tenantId: parsed.tenantId };
+  } catch {
+    return { valid: false, reason: 'Invalid token encoding.' };
+  }
+}
+
+export async function reconcileTenantStorage(
+  ctx: AppContext,
+  tenantId: string
+): Promise<{ total: number; verified: number; missing: number; mismatches: number }> {
+  const db = ctx.dbManager.get();
+  const rows = await db.query<{
+    file_id: string;
+    storage_ref: string;
+    provider: string;
+    checksum_sha256: string;
+  }>(
+    `SELECT file_id, storage_ref, provider, checksum_sha256 FROM ${db.table('storage_files')} WHERE tenant_id = ?`,
+    [tenantId]
+  );
+
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let verified = 0;
+  let missing = 0;
+  let mismatches = 0;
+
+  for (const r of rows.rows) {
+    if (r.provider === 'local') {
+      const localPath = path.resolve(mediaRoot, r.storage_ref);
+      if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) {
+        missing++;
+        continue;
+      }
+      const sum = await sha256File(localPath);
+      if (r.checksum_sha256 && sum !== r.checksum_sha256) {
+        mismatches++;
+      } else {
+        verified++;
+      }
+    } else {
+      try {
+        const obj = await downloadObjectFromCloud({ ctx, tenantId, storageRef: r.storage_ref, provider: r.provider });
+        if (!obj) {
+          missing++;
+          continue;
+        }
+        const sum = crypto.createHash('sha256').update(obj.body).digest('hex');
+        if (r.checksum_sha256 && sum !== r.checksum_sha256) {
+          mismatches++;
+        } else {
+          verified++;
+        }
+      } catch {
+        missing++;
+      }
+    }
+  }
+
+  return { total: rows.rows.length, verified, missing, mismatches };
 }

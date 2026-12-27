@@ -388,7 +388,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       const mp = buildMultipart('asset', `${slot}.png`, 'image/png', PNG_1X1);
       const up = await appInstance.app.inject({
         method: 'POST',
-        url: `/design/branding-asset?_csrf=${encodeURIComponent(csrf)}&slot=${slot}`,
+        url: `/super-admin/design/branding-asset?_csrf=${encodeURIComponent(csrf)}&slot=${slot}`,
         headers: { cookie: buildCookieHeader(jar), 'content-type': mp.contentType },
         payload: mp.body,
       });
@@ -398,7 +398,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     // Transition to Multi-Tenant Mode first, then create a second tenant via /tenants/create
     const modeRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/operating-mode/transition',
+      url: '/super-admin/operating-mode/transition',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target_mode: 'multi_tenant' }).toString(),
     });
@@ -406,7 +406,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const tenantRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/tenants/create',
+      url: '/super-admin/tenants/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, name: 'Acme Retail Group', slug: 'acme-retail' }).toString(),
     });
@@ -453,7 +453,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     // 5. Module 1: Configure, Test Discovery/JWKS, Activate & Sign In with Real OIDC
     const oidcCfgRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/identity/oidc/configure',
+      url: '/super-admin/modules/identity/oidc/configure',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -476,7 +476,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const oidcTestRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/identity/oidc/test',
+      url: '/super-admin/modules/identity/oidc/test',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -485,7 +485,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const oidcActivateRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/identity/oidc/activate',
+      url: '/super-admin/modules/identity/oidc/activate',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -526,14 +526,14 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     const avatarMp = buildMultipart('avatar', 'me.png', 'image/png', PNG_1X1);
     const avatarUp = await appInstance.app.inject({
       method: 'POST',
-      url: `/profile/avatar?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/profile/avatar?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(jar), 'content-type': avatarMp.contentType },
       payload: avatarMp.body,
     });
     assert.equal(avatarUp.statusCode, 302);
     const avatarFetch = await appInstance.app.inject({
       method: 'GET',
-      url: '/profile/avatar/1',
+      url: '/super-admin/profile/avatar/1',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(avatarFetch.statusCode, 200);
@@ -541,7 +541,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const mfaBegin = await appInstance.app.inject({
       method: 'POST',
-      url: '/profile/mfa/begin',
+      url: '/super-admin/profile/mfa/begin',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -550,7 +550,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const profilePage = await appInstance.app.inject({
       method: 'GET',
-      url: '/profile',
+      url: '/super-admin/profile',
       headers: { cookie: buildCookieHeader(jar) },
     });
     const secretMatch = profilePage.body.match(/Manual Base32 Secret<\/span>\s*<span class="bh-kv-val mono">([A-Z2-7]+)<\/span>/);
@@ -559,7 +559,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const mfaConfirm = await appInstance.app.inject({
       method: 'POST',
-      url: '/profile/mfa/confirm',
+      url: '/super-admin/profile/mfa/confirm',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, totp_code: totpCode }).toString(),
     });
@@ -568,7 +568,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const profileWithCodes = await appInstance.app.inject({
       method: 'GET',
-      url: '/profile',
+      url: '/super-admin/profile',
       headers: { cookie: buildCookieHeader(jar) },
     });
     const codeMatches = [...profileWithCodes.body.matchAll(/class="bh-recovery-code mono">([0-9A-F]{4}-[0-9A-F]{4})<\/code>/g)];
@@ -628,7 +628,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     const localFileMp = buildMultipart('file', 'local-doc.txt', 'text/plain', Buffer.from('local-before-cloud-bytes'));
     const upLocal = await appInstance.app.inject({
       method: 'POST',
-      url: `/modules/storage/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/modules/storage/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': localFileMp.contentType },
       payload: localFileMp.body,
     });
@@ -636,7 +636,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const s3Cfg = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/configure',
+      url: '/super-admin/modules/storage/provider/configure',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -655,7 +655,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const s3Test = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/test',
+      url: '/super-admin/modules/storage/provider/test',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -664,7 +664,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const s3Activate = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/provider/activate',
+      url: '/super-admin/modules/storage/provider/activate',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -673,7 +673,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const migrateRes = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/storage/migrate-local',
+      url: '/super-admin/modules/storage/migrate-local',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -686,7 +686,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     const cloudMp = buildMultipart('file', 'cloud-image.png', 'image/png', PNG_1X1);
     const upCloud = await appInstance.app.inject({
       method: 'POST',
-      url: `/modules/storage/upload?_csrf=${encodeURIComponent(csrf)}`,
+      url: `/super-admin/modules/storage/upload?_csrf=${encodeURIComponent(csrf)}`,
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': cloudMp.contentType },
       payload: cloudMp.body,
     });
@@ -700,7 +700,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const dlCloud = await appInstance.app.inject({
       method: 'GET',
-      url: `/modules/storage/files/${cloudRow.rows[0]!.file_id}`,
+      url: `/super-admin/modules/storage/files/${cloudRow.rows[0]!.file_id}`,
       headers: { cookie: buildCookieHeader(mfaLoginJar) },
     });
     assert.equal(dlCloud.statusCode, 200);
@@ -709,7 +709,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     // 8. Module 8: Real Local SMTP Delivery + Real Central Amazon SESv2 Delivery
     const smtpCfg = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/email/configure',
+      url: '/super-admin/modules/communication/email/configure',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -727,7 +727,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const smtpTest = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/email/test',
+      url: '/super-admin/modules/communication/email/test',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target: 'local' }).toString(),
     });
@@ -736,7 +736,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const sendLocal = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/send',
+      url: '/super-admin/modules/communication/send',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -753,7 +753,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     // Central Amazon SESv2
     const sesCfg = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/email/configure',
+      url: '/super-admin/modules/communication/email/configure',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -771,7 +771,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const sesTest = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/email/test',
+      url: '/super-admin/modules/communication/email/test',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target: 'central' }).toString(),
     });
@@ -780,7 +780,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const sesAct = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/email/activate',
+      url: '/super-admin/modules/communication/email/activate',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, mode: 'central' }).toString(),
     });
@@ -788,7 +788,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
 
     const sendSes = await appInstance.app.inject({
       method: 'POST',
-      url: '/modules/communication/send',
+      url: '/super-admin/modules/communication/send',
       headers: { cookie: buildCookieHeader(mfaLoginJar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,

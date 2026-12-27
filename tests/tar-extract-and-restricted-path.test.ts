@@ -200,7 +200,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test' });
     const diagRes = await app.inject({
       method: 'GET',
-      url: '/updates/git/diagnostics',
+      url: '/super-admin/updates/git/diagnostics',
       headers: { cookie: `bh_cms_session=${session.rawToken}` },
     });
     assert.equal(diagRes.statusCode, 200);
@@ -208,7 +208,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
 
     const clearRes = await app.inject({
       method: 'POST',
-      url: '/updates/git/clear-failed',
+      url: '/super-admin/updates/git/clear-failed',
       headers: { cookie: `bh_cms_session=${session.rawToken}`, 'content-type': 'application/x-www-form-urlencoded' },
       payload: `_csrf=${session.csrfToken}`,
     });

@@ -297,7 +297,7 @@ export async function runReleaseBuild(): Promise<{
   try {
     fs.copyFileSync(pkgPath, path.join(stageDir, 'package.json'));
     fs.copyFileSync(lockPath, path.join(stageDir, 'package-lock.json'));
-    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], stageDir);
+    runStep('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=x64'], stageDir);
 
     const prodNodeModules = path.join(stageDir, 'node_modules');
     const prunedCount = pruneNonLinuxPrebuilds(prodNodeModules);

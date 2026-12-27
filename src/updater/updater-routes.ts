@@ -216,9 +216,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const { stagedId } = req.params as { stagedId: string };
     try {
       ctx.updateEngine.clearStagedPackage(stagedId);
-      return reply.redirect('/updates?status=staged_removed');
+      return reply.redirect('/super-admin/updates?status=staged_removed');
     } catch (err) {
-      return reply.redirect('/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Failed to remove package.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Failed to remove package.'));
     }
   });
 
@@ -312,10 +312,10 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
         ipAddress: getClientIp(req),
         summary: `Created manual backup ${backup.backup_id} (v${backup.version})`,
       });
-      return reply.redirect('/updates?status=backup_created');
+      return reply.redirect('/super-admin/updates?status=backup_created');
     } catch (err) {
       return reply.redirect(
-        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
       );
     }
   });
@@ -338,15 +338,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(confirmPassword, adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
     }
 
     try {
       await ctx.updateEngine.rollbackToBackup(backupId, session.email);
-      return reply.redirect('/updates?status=rollback_done');
+      return reply.redirect('/super-admin/updates?status=rollback_done');
     } catch (err) {
       return reply.redirect(
-        '/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Rollback failed.')
       );
     }
   });
@@ -370,9 +370,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       return reply.send({ ok: state.lastCheckStatus !== 'error', state });
     }
     if (state.lastCheckStatus === 'error') {
-      return reply.redirect('/updates?error=' + encodeURIComponent(state.lastError || 'Update check failed.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(state.lastError || 'Update check failed.'));
     }
-    return reply.redirect('/updates?status=git_checked');
+    return reply.redirect('/super-admin/updates?status=git_checked');
   });
 
   app.post('/updates/git/download', async (req, reply) => {
@@ -386,13 +386,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, release: entry });
       }
-      return reply.redirect('/updates?status=git_downloaded');
+      return reply.redirect('/super-admin/updates?status=git_downloaded');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to download staged release.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -402,7 +402,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
     ctx.gitReleaseService.clearFailedStaging();
-    return reply.redirect('/updates?status=git_cleared');
+    return reply.redirect('/super-admin/updates?status=git_cleared');
   });
 
   app.get('/updates/git/diagnostics', async (req, reply) => {
@@ -441,7 +441,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     const body = (req.body || {}) as Record<string, string>;
     const confirmed = body.confirm_activate === 'yes' || body.confirm_activate === 'on' || body.confirm_activate === 'true';
     if (!confirmed) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Confirm release activation before proceeding.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Confirm release activation before proceeding.'));
     }
 
     const db = ctx.dbManager.get();
@@ -451,7 +451,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Activation aborted.'));
     }
 
     try {
@@ -469,13 +469,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(202).send({ok:true, plan});
       }
-      return reply.redirect('/updates');
+      return reply.redirect('/super-admin/updates');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Release activation failed.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -493,7 +493,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. Rollback aborted.'));
     }
 
     try {
@@ -504,13 +504,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, pointer });
       }
-      return reply.redirect('/updates?status=rollback_done');
+      return reply.redirect('/super-admin/updates?status=rollback_done');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Release rollback failed.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -529,7 +529,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     );
     const pwdOk = adminRes.rows[0] ? await verifyPassword(String(body.confirm_password || ''), adminRes.rows[0].password_hash) : false;
     if (!pwdOk) {
-      return reply.redirect('/updates?error=' + encodeURIComponent('Password verification failed. GitHub authorization not modified.'));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent('Password verification failed. GitHub authorization not modified.'));
     }
 
     try {
@@ -551,13 +551,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, auth: saved });
       }
-      return reply.redirect('/updates?status=git_auth_saved');
+      return reply.redirect('/super-admin/updates?status=git_auth_saved');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save GitHub authorization.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -583,7 +583,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (String(req.headers.accept || '').includes('application/json')) {
       return reply.send({ ok: true, policy });
     }
-    return reply.redirect('/updates?status=auto_policy_saved');
+    return reply.redirect('/super-admin/updates?status=auto_policy_saved');
   });
 
   // Schedule or reschedule a staged update installation
@@ -610,13 +610,13 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.send({ ok: true, policy });
       }
-      return reply.redirect('/updates?status=git_scheduled');
+      return reply.redirect('/super-admin/updates?status=git_scheduled');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to schedule update.';
       if (String(req.headers.accept || '').includes('application/json')) {
         return reply.code(400).send({ ok: false, error: msg });
       }
-      return reply.redirect('/updates?error=' + encodeURIComponent(msg));
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
     }
   });
 
@@ -637,6 +637,6 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (String(req.headers.accept || '').includes('application/json')) {
       return reply.send({ ok: true, policy });
     }
-    return reply.redirect('/updates?status=git_schedule_cancelled');
+    return reply.redirect('/super-admin/updates?status=git_schedule_cancelled');
   });
 }

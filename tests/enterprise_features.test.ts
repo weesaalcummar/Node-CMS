@@ -256,7 +256,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // 3. Communication Center: 8 tabs & Amazon SESv2 send-only IAM fix
     const commPage = await app.inject({
       method: 'GET',
-      url: '/modules/communication',
+      url: '/super-admin/modules/communication',
       headers: { cookie: buildCookieHeader(jar) },
     });
     assert.equal(commPage.statusCode, 200);
@@ -267,7 +267,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // 3a) Invalid IAM signature must fail cleanly and NOT mark verified
     const sesBadCfg = await app.inject({
       method: 'POST',
-      url: '/modules/communication/email/configure',
+      url: '/super-admin/modules/communication/email/configure',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -286,7 +286,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const sesBadTest = await app.inject({
       method: 'POST',
-      url: '/modules/communication/email/test',
+      url: '/super-admin/modules/communication/email/test',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target: 'local', tab: 'providers' }).toString(),
     });
@@ -296,7 +296,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // 3b) Valid send-only IAM key accepts HTTP 403 ses:GetAccount & sends live test email with ConfigurationSetName + ap-south-1 scope
     const sesGoodCfg = await app.inject({
       method: 'POST',
-      url: '/modules/communication/email/configure',
+      url: '/super-admin/modules/communication/email/configure',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -316,7 +316,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const sesGoodTest = await app.inject({
       method: 'POST',
-      url: '/modules/communication/email/test',
+      url: '/super-admin/modules/communication/email/test',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -337,7 +337,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const samlCfgRes = await app.inject({
       method: 'POST',
-      url: '/modules/identity/saml/configure',
+      url: '/super-admin/modules/identity/saml/configure',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -354,7 +354,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const samlTestRes = await app.inject({
       method: 'POST',
-      url: '/modules/identity/saml/test',
+      url: '/super-admin/modules/identity/saml/test',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -461,13 +461,13 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // 5. Multi-tenant sessions.active_tenant_id persistence (DB persists active tenant even without cookie)
     await app.inject({
       method: 'POST',
-      url: '/operating-mode/transition',
+      url: '/super-admin/operating-mode/transition',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, target_mode: 'multi_tenant' }).toString(),
     });
     await app.inject({
       method: 'POST',
-      url: '/tenants/create',
+      url: '/super-admin/tenants/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, name: 'Gamma Division', slug: 'gamma-division' }).toString(),
     });
@@ -486,7 +486,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Intentionally send ONLY session cookie (omit ACTIVE_TENANT_COOKIE) and verify activeTenant resolves from DB session!
     const orgWithoutTenantCookie = await app.inject({
       method: 'GET',
-      url: '/organization-profile',
+      url: '/super-admin/organization-profile',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${jar[SESSION_COOKIE_NAME]}` },
     });
     assert.equal(orgWithoutTenantCookie.statusCode, 200);
@@ -498,7 +498,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // 6. Granular RBAC custom roles, privilege-escalation blocks, server-side /updates block, and role deletion
     const badCustomRole = await app.inject({
       method: 'POST',
-      url: '/security/roles/create',
+      url: '/super-admin/security/roles/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -512,7 +512,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const goodCustomRole = await app.inject({
       method: 'POST',
-      url: '/security/roles/create',
+      url: '/super-admin/security/roles/create',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -532,7 +532,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Assign custom role `brand_editor` to `saml-lead@baskethunt.test`
     const assignRes = await app.inject({
       method: 'POST',
-      url: '/security/users/assign',
+      url: '/super-admin/security/users/assign',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -551,7 +551,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Non-super-admin lacks `platform:update:execute` -> /updates returns 403
     const updatesBlocked = await app.inject({
       method: 'GET',
-      url: '/updates',
+      url: '/super-admin/updates',
       headers: { cookie: buildCookieHeader(samlJar) },
     });
     assert.equal(updatesBlocked.statusCode, 403);
@@ -559,7 +559,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Delete custom role moves assigned user cleanly to `viewer`
     const delRole = await app.inject({
       method: 'POST',
-      url: '/security/roles/brand_editor/delete',
+      url: '/super-admin/security/roles/brand_editor/delete',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
@@ -581,7 +581,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Reject non-compliant plugin
     const badPluginRes = await app.inject({
       method: 'POST',
-      url: '/plugins/validate-install',
+      url: '/super-admin/plugins/validate-install',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({
         _csrf: csrf,
@@ -598,7 +598,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Install approved catalog plugin `bh-content-blocks`
     const catInstall = await app.inject({
       method: 'POST',
-      url: '/plugins/catalog/install',
+      url: '/super-admin/plugins/catalog/install',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, plugin_id: 'bh-content-blocks' }).toString(),
     });
@@ -612,7 +612,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Create two scoped API keys: one WITH bh_content_blocks:read, one WITHOUT
     const createReadKey = await app.inject({
       method: 'POST',
-      url: '/developer/api-keys/create',
+      url: '/super-admin/developer/api-keys/create',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${jar[SESSION_COOKIE_NAME]}; ${ACTIVE_TENANT_COOKIE}=${PRIMARY_TENANT_ID}`, 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, name: 'Blocks Reader', scopes: 'bh_content_blocks:read' }).toString(),
     });
@@ -621,7 +621,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
 
     const createNarrowKey = await app.inject({
       method: 'POST',
-      url: '/developer/api-keys/create',
+      url: '/super-admin/developer/api-keys/create',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${jar[SESSION_COOKIE_NAME]}; ${ACTIVE_TENANT_COOKIE}=${PRIMARY_TENANT_ID}`, 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, name: 'Narrow Key', scopes: 'analytics:write' }).toString(),
     });
@@ -646,7 +646,7 @@ test('SESv2 send-only IAM fix, SAML 2.0 + App Switcher, DB tenant persistence, R
     // Deactivate plugin -> operations automatically disabled and gateway returns 403
     await app.inject({
       method: 'POST',
-      url: '/plugins/bh-content-blocks/toggle',
+      url: '/super-admin/plugins/bh-content-blocks/toggle',
       headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
       payload: new URLSearchParams({ _csrf: csrf, status: 'inactive' }).toString(),
     });

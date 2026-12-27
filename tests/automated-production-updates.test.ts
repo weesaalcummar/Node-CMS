@@ -286,7 +286,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
     const session = await ctx.sessions.create({adminId:1,ipAddress:'127.0.0.1',userAgent:'test'});
     const headers = {cookie:'bh_cms_session=' + session.rawToken,accept:'application/json'};
     const request = (action:string, at='', id=release, pass=password) => instance.app.inject({
-      method:'POST',url:'/updates/git/activate',headers,
+      method:'POST',url:'/super-admin/updates/git/activate',headers,
       payload:{action,at,release_id:id,confirm_activate:'yes',confirm_password:pass,_csrf:session.csrfToken}
     });
     const later = new Date(Date.now()+3600000).toISOString();
@@ -300,7 +300,7 @@ test('Super Admin can cancel, schedule across a restart, and bring a staged buil
     assert.equal(ctx.maintenance.isActive(),false);
     await instance.app.close();
     instance = await open();
-    const page = await instance.app.inject({url:'/updates',headers});
+    const page = await instance.app.inject({url:'/super-admin/updates',headers});
     assert.equal(page.statusCode,200,page.body.slice(0,150));
     assert.match(page.body,/Update now or reschedule/);
     assert.equal((await request('now')).statusCode,202);

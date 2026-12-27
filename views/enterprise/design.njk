@@ -144,7 +144,14 @@
           <img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Site Favicon Preview" style="max-width:36px; max-height:36px;" />
         </div>
         <form method="post" action="/design/branding-asset?slot=favicon&_csrf={{ csrfToken }}" enctype="multipart/form-data">
-          {{ uploadDropzone(name='file', accept='image/png,image/x-icon,image/svg+xml,.ico,.png,.svg', prompt='Drop .ico / .png / .svg', hint='Recommended: 32×32 px ICO or PNG', submitLabel='Update Site Favicon', compact=true) }}
+          <div style="margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+            <label class="bh-hint" style="margin:0;">Fit:</label>
+            <select name="fit_mode" class="bh-select bh-select-compact" style="width:auto;">
+              <option value="contain" selected>Contain (Transparent)</option>
+              <option value="cover">Square Crop</option>
+            </select>
+          </div>
+          {{ uploadDropzone(name='file', accept='image/jpeg,image/png,image/webp,image/x-icon,image/svg+xml,.jpg,.jpeg,.png,.webp,.ico,.svg', prompt='Drop .jpg / .png / .webp / .ico / .svg', hint='Auto-converts to 16–512px PNG favicons', submitLabel='Update Site Favicon', compact=true) }}
         </form>
         <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" style="width:100%;" @click="openFor('favicon', 'Site Icon (Favicon)')">{{ icon('image') }}<span>Choose from Media Library</span></button>
       </div>

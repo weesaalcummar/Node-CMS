@@ -6,7 +6,14 @@
   <meta name="robots" content="noindex,nofollow" />
   <title>{{ title or productName }}</title>
   <meta name="description" content="BasketHunt Enterprise CMS — standalone modular Node.js administration console." />
+  {% if activeBranding and activeBranding.faviconRef %}
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ activeBranding.faviconUrl }}&size=32" />
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ activeBranding.faviconUrl }}&size=16" />
+  <link rel="icon" type="image/png" sizes="48x48" href="{{ activeBranding.faviconUrl }}&size=48" />
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ activeBranding.faviconUrl }}&size=180" />
+  {% else %}
   <link rel="icon" href="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/site-icon.svg' }}" />
+  {% endif %}
   {% if csrfToken %}<meta name="csrf-token" content="{{ csrfToken }}" />{% endif %}
   {% if session %}
   <script>

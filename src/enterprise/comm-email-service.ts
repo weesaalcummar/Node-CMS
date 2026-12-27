@@ -1246,16 +1246,41 @@ export async function testAndVerifySubChannel(
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
     const apiKey = cfg.apiKeySecretId ? await ctx.vault.getPlaintextForService(cfg.apiKeySecretId) : null;
+    if (!apiKey) {
+      await db.query(
+        `UPDATE ${db.table('comm_channels')} SET status = 'authentication_failed', last_test_at = ?, last_test_result = ?, updated_at = ? WHERE channel_key = ?`,
+        [now, 'Missing API key / credentials for gateway verification.', now, channelKey]
+      );
+      throw new Error(`Missing API key for ${channelKey.toUpperCase()} gateway verification.`);
+    }
     const res = await fetch(targetUrl, {
-      method: 'HEAD',
-      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
       signal: controller.signal,
     }).catch(() => null);
     if (!res) {
+      await db.query(
+        `UPDATE ${db.table('comm_channels')} SET status = 'degraded', last_test_at = ?, last_test_result = ?, updated_at = ? WHERE channel_key = ?`,
+        [now, `Unable to reach ${targetUrl}.`, now, channelKey]
+      );
       throw new Error(`Unable to reach ${targetUrl}.`);
     }
-    if (res.status >= 500) {
-      throw new Error(`Gateway returned HTTP ${res.status}.`);
+    if (res.status === 401 || res.status === 403) {
+      await db.query(
+        `UPDATE ${db.table('comm_channels')} SET status = 'authentication_failed', last_test_at = ?, last_test_result = ?, updated_at = ? WHERE channel_key = ?`,
+        [now, `Gateway authentication failed (HTTP ${res.status}).`, now, channelKey]
+      );
+      throw new Error(`Gateway authentication failed (HTTP ${res.status}).`);
+    }
+    if (!res.ok) {
+      await db.query(
+        `UPDATE ${db.table('comm_channels')} SET status = 'degraded', last_test_at = ?, last_test_result = ?, updated_at = ? WHERE channel_key = ?`,
+        [now, `Gateway verification failed (HTTP ${res.status}).`, now, channelKey]
+      );
+      throw new Error(`Gateway verification failed (HTTP ${res.status}).`);
     }
   } finally {
     clearTimeout(timer);
@@ -1279,4 +1304,135 @@ export async function testAndVerifySubChannel(
     summary: msg,
   });
   return msg;
+}
+
+export async function dispatchSubChannelMessage(
+  ctx: AppContext,
+  params: {
+    tenantId: string;
+    channelKey: 'sms' | 'whatsapp' | 'voice';
+    recipient: string;
+    body: string;
+    idempotencyKey?: string;
+    actorEmail?: string;
+    maxAttempts?: number;
+  }
+): Promise<{ messageId: string; status: string; providerMessageId: string | null; deduplicated: boolean }> {
+  const db = ctx.dbManager.get();
+  const idempotencyKey = (params.idempotencyKey || '').trim() || `comm_${crypto.randomBytes(10).toString('hex')}`;
+
+  // Idempotency check (stored in settings table under comm_idem:<tenantId>:<key>)
+  const idemSettingKey = `comm_idem:${params.tenantId}:${idempotencyKey}`;
+  const existingIdem = await db.query<{ setting_value: string }>(
+    `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
+    [idemSettingKey]
+  );
+  if (existingIdem.rows[0]?.setting_value) {
+    try {
+      const prev = JSON.parse(existingIdem.rows[0].setting_value) as {
+        messageId: string;
+        status: string;
+        providerMessageId: string | null;
+      };
+      return { ...prev, deduplicated: true };
+    } catch {
+      // proceed
+    }
+  }
+
+  const chRes = await db.query<{ config_json: string | null }>(
+    `SELECT config_json FROM ${db.table('comm_channels')} WHERE channel_key = ? LIMIT 1`,
+    [params.channelKey]
+  );
+  const cfg = chRes.rows[0]?.config_json
+    ? (JSON.parse(chRes.rows[0].config_json) as {
+        centralProviderUrl?: string;
+        endpointUrl?: string;
+        senderId?: string;
+        apiKeySecretId?: string | null;
+      })
+    : {};
+  const targetUrl = cfg.centralProviderUrl || cfg.endpointUrl;
+  if (!targetUrl) {
+    throw new Error(`${params.channelKey.toUpperCase()} gateway endpoint is not configured.`);
+  }
+  const apiKey = cfg.apiKeySecretId ? await ctx.vault.getPlaintextForService(cfg.apiKeySecretId) : null;
+  if (!apiKey) {
+    throw new Error(`${params.channelKey.toUpperCase()} gateway API key is not configured.`);
+  }
+
+  const messageId = `msg_${crypto.randomBytes(8).toString('hex')}`;
+  const now = new Date().toISOString();
+  await db.query(
+    `INSERT INTO ${db.table('comm_messages')}
+      (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?, ?)`,
+    [messageId, idempotencyKey, params.tenantId, params.channelKey, params.recipient, params.body.slice(0, 120), cfg.centralProviderUrl ? 'central' : 'local', null, now]
+  );
+
+  const maxAttempts = Math.min(5, Math.max(1, params.maxAttempts ?? 3));
+  let finalStatus = 'failed';
+  let providerMessageId: string | null = null;
+  let lastError: string | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          to: params.recipient,
+          body: params.body,
+          senderId: cfg.senderId || undefined,
+          channel: params.channelKey,
+          messageId,
+        }),
+        signal: controller.signal,
+      });
+
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { messageId?: string; id?: string; status?: string };
+        providerMessageId = data.messageId || data.id || null;
+        finalStatus = data.status === 'delivered' ? 'delivered' : 'submitted';
+        lastError = null;
+        break;
+      }
+
+      lastError = `Provider returned HTTP ${res.status}`;
+      if (res.status >= 400 && res.status < 500) {
+        finalStatus = 'failed';
+        break;
+      }
+      finalStatus = attempt < maxAttempts ? 'retrying' : 'failed';
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network dispatch failure';
+      finalStatus = attempt < maxAttempts ? 'retrying' : 'failed';
+    } finally {
+      clearTimeout(timer);
+    }
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 50 * attempt));
+    }
+  }
+
+  await db.query(
+    `UPDATE ${db.table('comm_messages')} SET status = ?, error_message = ? WHERE message_id = ? AND tenant_id = ?`,
+    [finalStatus === 'retrying' ? 'failed' : finalStatus, lastError, messageId, params.tenantId]
+  );
+
+  const result = { messageId, status: finalStatus === 'retrying' ? 'failed' : finalStatus, providerMessageId };
+  if (result.status === 'submitted' || result.status === 'delivered') {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, ?, ?)`,
+      [idemSettingKey, JSON.stringify(result), 'comm_idempotency', new Date().toISOString()]
+    );
+  }
+
+  return { ...result, deduplicated: false };
 }
