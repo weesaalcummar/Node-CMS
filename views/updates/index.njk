@@ -91,7 +91,7 @@
           {{ icon('key') }}
           <span>Configure Update Keys</span>
         </a>
-        <form method="post" action="/updates/backups/create">
+        <form method="post" action="/super-admin/updates/backups/create">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
             {{ icon('archive') }}
@@ -131,7 +131,7 @@
         <h2 class="bh-panel-title">GitHub updates</h2>
       </div>
       <div class="bh-actions-row">
-        <form method="post" action="/updates/git/check">
+        <form method="post" action="/super-admin/updates/git/check">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
             {{ icon('refresh') }}
@@ -197,9 +197,9 @@
         </div>
         {% if session.role == 'super_admin' %}
         <div class="bh-actions-row" style="flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-          <form method="post" action="/updates/git/download" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Retry</button></form>
-          <form method="post" action="/updates/git/check" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Check for a newer release</button></form>
-          <form method="post" action="/updates/git/clear-failed" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Clear failed staging files</button></form>
+          <form method="post" action="/super-admin/updates/git/download" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Retry</button></form>
+          <form method="post" action="/super-admin/updates/git/check" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Check for a newer release</button></form>
+          <form method="post" action="/super-admin/updates/git/clear-failed" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Clear failed staging files</button></form>
           <a href="/updates/git/diagnostics" class="bh-btn bh-btn-soft bh-btn-sm">Download sanitized diagnostic logs</a>
         </div>
         {% endif %}
@@ -225,7 +225,7 @@
             <td>{% if not loop.first %}Included in latest
             {% elif build.staged %}Downloaded
             {% elif session.role == 'super_admin' %}
-              <form method="post" action="/updates/git/download">
+              <form method="post" action="/super-admin/updates/git/download">
                 <input type="hidden" name="_csrf" value="{{ csrfToken }}">
                 <button class="bh-btn bh-btn-primary bh-btn-sm">{{ 'Retry download' if gitState.downloadStage == 'failed' else 'Download update' }}</button>
               </form>
@@ -247,14 +247,14 @@
           <span>{% if autoPolicy.scheduledAt %}Reschedule Update ({{ autoPolicy.scheduledAt | datefmt(timezone) }}){% else %}Schedule Update{% endif %}</span>
         </button>
         {% if autoPolicy.scheduledAt %}
-        <form method="post" action="/updates/git/schedule/cancel" style="display:inline;">
+        <form method="post" action="/super-admin/updates/git/schedule/cancel" style="display:inline;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Cancel Schedule</button>
         </form>
         {% endif %}
       </div>
 
-      <form method="post" action="/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(255,255,255,0.08)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
+      <form method="post" action="/super-admin/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(255,255,255,0.08)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_check" value="yes" {% if autoPolicy.autoCheckEnabled %}checked{% endif %} />
@@ -287,7 +287,7 @@
         </div>
         {% if activation.status == 'queued' and session.role == 'super_admin' %}
         <button type="button" class="bh-btn bh-btn-primary" @click="openActivateGit('{{ activation.release }}')">Update now or reschedule</button>
-        <form method="post" action="/updates/git/activate" class="bh-actions-row">
+        <form method="post" action="/super-admin/updates/git/activate" class="bh-actions-row">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}">
           <input type="hidden" name="release_id" value="{{ activation.id }}">
           <input type="hidden" name="confirm_activate" value="yes">
@@ -329,7 +329,7 @@
         <span class="bh-panel-meta">Signed ZIP only · Max {{ maxUploadLabel }}</span>
       </div>
       <div class="bh-panel-body">
-        <form hx-post="/updates/upload"
+        <form hx-post="/super-admin/updates/upload"
               hx-encoding="multipart/form-data"
               hx-target="#update-stage-area"
               hx-swap="innerHTML"
@@ -552,7 +552,7 @@
         <strong class="mono" x-text="'v' + rollbackVersion"></strong>
         using backup <span class="mono" x-text="rollbackBackupId"></span>.
       </p>
-      <form method="post" action="/updates/rollback" style="display:flex; flex-direction:column; gap:14px;">
+      <form method="post" action="/super-admin/updates/rollback" style="display:flex; flex-direction:column; gap:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="backup_id" :value="rollbackBackupId" />
         <div class="bh-field">
@@ -576,7 +576,7 @@
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
         Authorize this CMS installation to check and download compiled updates from your private GitHub repository. Credentials are encrypted locally and never included in distribution packages.
       </p>
-      <form method="post" action="/updates/git/auth" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/auth" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">GitHub Repository (owner/repo)</label>
@@ -623,7 +623,7 @@
   <div class="bh-modal-overlay" x-show="scheduleModalOpen" x-cloak @keydown.escape.window="scheduleModalOpen = false">
     <div class="bh-modal" role="dialog" aria-modal="true">
       <h2 class="bh-page-title" style="font-size:17px; margin-bottom:8px;">Schedule Update Installation</h2>
-      <form method="post" action="/updates/git/schedule" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/schedule" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Staged Release ID</label>
@@ -654,7 +654,7 @@
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
         Activating <strong class="mono" x-text="activateReleaseId"></strong> will create a verified backup, run approved migrations, switch <span class="mono">current-release.json</span> atomically, and gracefully reload the application.
       </p>
-      <form method="post" action="/updates/git/activate" x-data="{ later:false }" @submit="if (later) $refs.iso.value = new Date($refs.local.value).toISOString()" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/activate" x-data="{ later:false }" @submit="if (later) $refs.iso.value = new Date($refs.local.value).toISOString()" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="release_id" :value="activateReleaseId" />
         {% if not pendingMigrations.riskyCount %}
@@ -698,7 +698,7 @@
       <p style="color:var(--text-secondary); margin:0 0 14px; font-size:13px;">
         Switch active release pointer back to <strong class="mono" x-text="rollbackGitReleaseId"></strong>. Note: database schema migrations are preserved and are not automatically reversed.
       </p>
-      <form method="post" action="/updates/git/rollback" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" action="/super-admin/updates/git/rollback" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="release_id" :value="rollbackGitReleaseId" />
         <div class="bh-field">

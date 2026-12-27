@@ -54,7 +54,12 @@ function pruneNonLinuxPrebuilds(nodeModulesDir: string): number {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (/^(darwin|win32)-(arm64|x64|ia32)$/i.test(entry.name) || entry.name === 'darwin' || entry.name === 'win32') {
+        if (
+          /^(darwin|win32)-(arm64|x64|ia32)$/i.test(entry.name) ||
+          entry.name === 'darwin' ||
+          entry.name === 'win32' ||
+          /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name)
+        ) {
           fs.rmSync(full, { recursive: true, force: true });
           removed++;
           continue;

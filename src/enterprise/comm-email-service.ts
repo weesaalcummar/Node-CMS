@@ -1436,3 +1436,281 @@ export async function dispatchSubChannelMessage(
 
   return { ...result, deduplicated: false };
 }
+
+export async function setCommPreference(
+  ctx: AppContext,
+  tenantId: string,
+  recipient: string,
+  opts: { optedOut: boolean; reason?: string }
+): Promise<void> {
+  const db = ctx.dbManager.get();
+  const key = `comm_pref:${tenantId}:${recipient.trim().toLowerCase()}`;
+  const val = JSON.stringify({ optedOut: opts.optedOut, reason: opts.reason || null, updatedAt: new Date().toISOString() });
+  const now = new Date().toISOString();
+  const ex = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
+  if (ex.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [val, now, key]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'comm_preferences', ?)`,
+      [key, val, now]
+    );
+  }
+}
+
+export async function isCommRecipientSuppressed(ctx: AppContext, tenantId: string, recipient: string): Promise<boolean> {
+  const db = ctx.dbManager.get();
+  const key = `comm_pref:${tenantId}:${recipient.trim().toLowerCase()}`;
+  const res = await db.query<{ setting_value: string }>(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
+  if (!res.rows[0]?.setting_value) return false;
+  try {
+    return Boolean((JSON.parse(res.rows[0].setting_value) as { optedOut?: boolean }).optedOut);
+  } catch {
+    return false;
+  }
+}
+
+export async function saveCommTemplate(
+  ctx: AppContext,
+  template: { templateKey: string; subject: string; body: string }
+): Promise<void> {
+  const db = ctx.dbManager.get();
+  const key = `comm_tpl:${template.templateKey.trim()}`;
+  const val = JSON.stringify({ subject: template.subject, body: template.body, updatedAt: new Date().toISOString() });
+  const now = new Date().toISOString();
+  const ex = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
+  if (ex.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [val, now, key]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'comm_templates', ?)`,
+      [key, val, now]
+    );
+  }
+}
+
+export async function renderCommTemplate(
+  ctx: AppContext,
+  templateKey: string,
+  vars: Record<string, string | number | boolean>
+): Promise<{ subject: string; body: string }> {
+  const db = ctx.dbManager.get();
+  const res = await db.query<{ setting_value: string }>(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [
+    `comm_tpl:${templateKey.trim()}`,
+  ]);
+  if (!res.rows[0]?.setting_value) {
+    throw new Error(`Communication template "${templateKey}" not found.`);
+  }
+  const tpl = JSON.parse(res.rows[0].setting_value) as { subject: string; body: string };
+  const sub = (str: string) =>
+    str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
+  return { subject: sub(tpl.subject), body: sub(tpl.body) };
+}
+
+export async function enqueueCommMessage(
+  ctx: AppContext,
+  params: {
+    tenantId: string;
+    channelKey: 'email' | 'sms' | 'whatsapp' | 'push' | 'voice';
+    recipient: string;
+    subject?: string;
+    body: string;
+    idempotencyKey?: string;
+    maxAttempts?: number;
+  }
+): Promise<{ messageId: string; status: string; jobId: string | null; deduplicated: boolean }> {
+  const db = ctx.dbManager.get();
+  const idempotencyKey = (params.idempotencyKey || crypto.randomUUID()).trim();
+  const existing = await db.query<{ message_id: string; status: string }>(
+    `SELECT message_id, status FROM ${db.table('comm_messages')} WHERE idempotency_key = ? LIMIT 1`,
+    [idempotencyKey]
+  );
+  if (existing.rows[0]) {
+    return { messageId: existing.rows[0].message_id, status: existing.rows[0].status, jobId: null, deduplicated: true };
+  }
+
+  if (await isCommRecipientSuppressed(ctx, params.tenantId, params.recipient)) {
+    const messageId = `msg_${crypto.randomBytes(8).toString('hex')}`;
+    await db.query(
+      `INSERT INTO ${db.table('comm_messages')}
+        (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'suppressed', 'suppression_list', 0, 'Recipient opted out', ?)`,
+      [messageId, idempotencyKey, params.tenantId, params.channelKey, params.recipient, (params.subject || params.body).slice(0, 120), new Date().toISOString()]
+    );
+    return { messageId, status: 'suppressed', jobId: null, deduplicated: false };
+  }
+
+  const quotaRes = await db.query<{ policy_mode: string; limit_value: number | null; exhaustion_action: string }>(
+    `SELECT policy_mode, limit_value, exhaustion_action FROM ${db.table('quota_policies')}
+      WHERE tenant_id = ? AND resource_key IN ('email_messages', 'comm_messages') LIMIT 1`,
+    [params.tenantId]
+  );
+  const quota = quotaRes.rows[0];
+  if (quota && quota.policy_mode === 'restricted' && quota.exhaustion_action === 'block' && quota.limit_value && quota.limit_value > 0) {
+    const cntRes = await db.query<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt FROM ${db.table('comm_messages')} WHERE tenant_id = ? AND status IN ('queued', 'processing', 'submitted', 'delivered')`,
+      [params.tenantId]
+    );
+    if (Number(cntRes.rows[0]?.cnt || 0) >= Number(quota.limit_value)) {
+      throw new Error(`Tenant communication quota (${quota.limit_value} messages) exceeded.`);
+    }
+  }
+
+  const messageId = `msg_${crypto.randomBytes(8).toString('hex')}`;
+  await db.query(
+    `INSERT INTO ${db.table('comm_messages')}
+      (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 0, ?, ?)`,
+    [
+      messageId,
+      idempotencyKey,
+      params.tenantId,
+      params.channelKey,
+      params.recipient,
+      (params.subject || params.body).slice(0, 120),
+      params.channelKey,
+      null,
+      new Date().toISOString(),
+    ]
+  );
+
+  const job = await ctx.jobsCache.enqueue({
+    queueName: 'communication',
+    jobType: 'comm_dispatch',
+    tenantId: params.tenantId,
+    idempotencyKey: `comm:${idempotencyKey}`,
+    maxAttempts: Math.min(5, Math.max(1, params.maxAttempts ?? 3)),
+    payload: {
+      messageId,
+      channelKey: params.channelKey,
+      recipient: params.recipient,
+      subject: params.subject || '',
+      body: params.body,
+      idempotencyKey,
+    },
+  });
+
+  return { messageId, status: 'queued', jobId: job.jobId, deduplicated: false };
+}
+
+export function registerCommWorkerHandler(ctx: AppContext): void {
+  ctx.jobsCache.registerHandler('comm_dispatch', async (job) => {
+    const db = ctx.dbManager.get();
+    const payload = JSON.parse(job.payload_json || '{}') as {
+      messageId: string;
+      channelKey: 'email' | 'sms' | 'whatsapp' | 'push' | 'voice';
+      recipient: string;
+      subject?: string;
+      body: string;
+      idempotencyKey: string;
+    };
+
+    // Concurrent worker locking: only one worker can claim a queued/retrying row
+    const claim = await db.query(
+      `UPDATE ${db.table('comm_messages')}
+          SET status = 'processing', attempts = attempts + 1
+        WHERE message_id = ? AND tenant_id = ? AND status IN ('queued', 'retrying')`,
+      [payload.messageId, job.tenant_id]
+    );
+    if (claim.affectedRows === 0) {
+      return { skipped: true, reason: 'Already claimed or terminal' };
+    }
+
+    try {
+      if (payload.channelKey === 'email') {
+        const res = await dispatchRealEmail(ctx, {
+          to: payload.recipient,
+          subject: payload.subject || 'Notification',
+          body: payload.body,
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'Email delivery failed.');
+        }
+        await db.query(
+          `UPDATE ${db.table('comm_messages')} SET status = 'submitted', provider_used = ?, error_message = NULL WHERE message_id = ?`,
+          [res.providerUsed, payload.messageId]
+        );
+        return { messageId: payload.messageId, status: 'submitted', provider: res.providerUsed };
+      }
+
+      if (payload.channelKey === 'push') {
+        throw new Error('Push gateway channel is not configured.');
+      }
+
+      // Sub-channel dispatch with automatic central->local failover under same idempotencyKey
+      const res = await dispatchSubChannelMessage(ctx, {
+        tenantId: job.tenant_id,
+        channelKey: payload.channelKey,
+        recipient: payload.recipient,
+        body: payload.body,
+        idempotencyKey: payload.idempotencyKey,
+        maxAttempts: 1,
+      });
+      if (res.status !== 'submitted' && res.status !== 'delivered') {
+        throw new Error(`Provider returned status ${res.status}`);
+      }
+      await db.query(
+        `UPDATE ${db.table('comm_messages')} SET status = ?, error_message = NULL WHERE message_id = ?`,
+        [res.status, payload.messageId]
+      );
+      return { messageId: payload.messageId, status: res.status };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isLastAttempt = Number(job.attempts) + 1 >= Number(job.max_attempts);
+      await db.query(
+        `UPDATE ${db.table('comm_messages')} SET status = ?, error_message = ? WHERE message_id = ?`,
+        [isLastAttempt ? 'dead_letter' : 'retrying', msg.slice(0, 500), payload.messageId]
+      );
+      throw err;
+    }
+  });
+}
+
+export async function handleCommDeliveryWebhook(
+  ctx: AppContext,
+  params: {
+    provider: string;
+    rawBody: string;
+    signatureHex: string;
+    timestampSec: string;
+    secret: string;
+  }
+): Promise<{ accepted: boolean; messageId: string; status: string }> {
+  const ts = Number(params.timestampSec);
+  if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+    throw new Error('Webhook timestamp is outside the 5-minute replay window.');
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', params.secret)
+    .update(`${params.timestampSec}.${params.rawBody}`)
+    .digest('hex');
+  const providedBuf = Buffer.from(params.signatureHex.trim(), 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    throw new Error('Invalid communication webhook signature.');
+  }
+
+  const parsed = JSON.parse(params.rawBody) as { eventId?: string; messageId?: string; status?: string; detail?: string };
+  if (!parsed.eventId || !parsed.messageId || !parsed.status) {
+    throw new Error('Webhook payload requires eventId, messageId, and status.');
+  }
+
+  const db = ctx.dbManager.get();
+  const replayKey = `comm_wh_replay:${parsed.eventId}`;
+  const seen = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [replayKey]);
+  if (seen.rows[0]) {
+    throw new Error('Duplicate webhook eventId rejected (replay protection).');
+  }
+  await db.query(
+    `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'comm_webhook_replay', ?)`,
+    [replayKey, params.provider, new Date().toISOString()]
+  );
+
+  const allowedStatus = ['delivered', 'bounced', 'complained', 'failed'].includes(parsed.status) ? parsed.status : 'delivered';
+  await db.query(
+    `UPDATE ${db.table('comm_messages')} SET status = ?, error_message = ? WHERE message_id = ?`,
+    [allowedStatus, parsed.detail || null, parsed.messageId]
+  );
+
+  return { accepted: true, messageId: parsed.messageId, status: allowedStatus };
+}

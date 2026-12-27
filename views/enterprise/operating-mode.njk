@@ -53,7 +53,7 @@
       <p class="bh-backup-copy" style="margin-bottom:16px;">
         In <strong>Single-Tenant Mode</strong>, Central Tenant Management connection is intentionally unavailable. Transition to <strong>Multi-Tenant Mode</strong> to provision multiple isolated organizations and unlock Central Tenant Management (Module 2).
       </p>
-      <form method="post" action="/operating-mode/transition">
+      <form method="post" action="/super-admin/operating-mode/transition">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="target_mode" value="multi_tenant" />
         <button type="submit" class="bh-btn bh-btn-primary" {% if not allChecksPass %}disabled{% endif %}>
@@ -64,7 +64,7 @@
       <p class="bh-backup-copy" style="margin-bottom:16px;">
         <strong>Multi-Tenant Mode</strong> is active. Multiple isolated organizations can be created, and Module 2 Central Tenant Management connection is unlocked.
       </p>
-      <form method="post" action="/operating-mode/transition" class="bh-actions-row">
+      <form method="post" action="/super-admin/operating-mode/transition" class="bh-actions-row">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="target_mode" value="single_tenant" />
         <button type="submit" class="bh-btn bh-btn-secondary">Return to Single-Tenant Mode</button>

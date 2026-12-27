@@ -6,7 +6,7 @@ import { resolveActiveTenant } from './enterprise-context.js';
 import { probeFullHealth } from '../core/health-service.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
-import { dispatchSubChannelMessage } from './comm-email-service.js';
+import { dispatchSubChannelMessage, handleCommDeliveryWebhook } from './comm-email-service.js';
 import { reconcileTenantStorage, signStorageDownloadToken } from './s3-storage-service.js';
 import { hasPermission } from './rbac-service.js';
 
@@ -501,5 +501,34 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     const report = await reconcileTenantStorage(ctx, caller.tenantId);
     return reply.send({ ok: true, tenantId: caller.tenantId, ...report });
+  });
+
+  app.post('/api/v1/communication/webhook/:provider', async (req, reply) => {
+    const { provider } = req.params as { provider: string };
+    const sig = String(req.headers['x-comm-signature'] || '');
+    const ts = String(req.headers['x-comm-timestamp'] || '');
+    const db = ctx.dbManager.get();
+    const secretRow = await db.query<{ setting_value: string }>(
+      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = 'comm_webhook_secret_id' LIMIT 1`
+    );
+    const secretId = secretRow.rows[0]?.setting_value || '';
+    const webhookSecret = secretId ? await ctx.vault.getPlaintextForService(secretId).catch(() => null) : null;
+    const secret = webhookSecret || process.env.BH_COMM_WEBHOOK_SECRET || '';
+    if (!secret) {
+      return reply.code(503).send({ error: 'Communication webhook secret is not configured.' });
+    }
+    try {
+      const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+      const out = await handleCommDeliveryWebhook(ctx, {
+        provider,
+        rawBody,
+        signatureHex: sig,
+        timestampSec: ts,
+        secret,
+      });
+      return reply.send(out);
+    } catch (err) {
+      return reply.code(401).send({ error: err instanceof Error ? err.message : 'Webhook rejected.' });
+    }
   });
 }

@@ -39,7 +39,7 @@
           <div class="bh-actions-row" style="justify-content:flex-end;">
             <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="editingSlug = (editingSlug === '{{ r.slug }}' ? '' : '{{ r.slug }}')">Edit Permissions</button>
             {% if not r.is_system %}
-            <form method="post" action="/security/roles/{{ r.slug }}/delete" style="margin:0;" onsubmit="return confirm('Delete custom role {{ r.name }}? Existing members will move to viewer.');">
+            <form method="post" action="/super-admin/security/roles/{{ r.slug }}/delete" style="margin:0;" onsubmit="return confirm('Delete custom role {{ r.name }}? Existing members will move to viewer.');">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
               <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button>
             </form>
@@ -49,7 +49,7 @@
       </tr>
       <tr x-show="editingSlug === '{{ r.slug }}'" x-cloak>
         <td colspan="4" class="bh-perm-edit-cell">
-          <form method="post" action="/security/roles/{{ r.slug }}/permissions">
+          <form method="post" action="/super-admin/security/roles/{{ r.slug }}/permissions">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <div style="font-weight:600; font-size:12.5px; margin-bottom:10px;">
               Permissions for <strong>{{ r.name }}</strong> (<span class="mono">{{ r.slug }}</span>, scope: {{ r.scope }})
@@ -83,7 +83,7 @@
       <span class="bh-chip-subtle">Granular RBAC</span>
     </div>
     <div class="bh-panel-body">
-      <form method="post" action="/security/roles/create" class="bh-form-grid">
+      <form method="post" action="/super-admin/security/roles/create" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label" for="role_name">Role Name</label>
@@ -124,7 +124,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Administrators &amp; Users</h2><span class="bh-panel-meta tabular">{{ users.length }} accounts</span></div>
     <div class="bh-panel-body">
-      <form method="post" action="/security/users/assign" class="bh-form-grid" style="margin-bottom:14px;">
+      <form method="post" action="/super-admin/security/users/assign" class="bh-form-grid" style="margin-bottom:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label" for="assign_user">Account</label>

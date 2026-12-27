@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
 import type { AppContext } from '../core/app-context.js';
 import { sanitizeSvgContent } from './media-service.js';
 
@@ -97,6 +96,7 @@ export async function convertAndStoreFaviconVariants(params: {
 
   try {
     if (sourceForSharp) {
+      const { default: sharp } = await import('sharp');
       const probe = sharp(sourceForSharp, {
         limitInputPixels: MAX_FAVICON_INPUT_PIXELS,
         failOn: 'error',

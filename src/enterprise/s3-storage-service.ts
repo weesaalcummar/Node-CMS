@@ -837,3 +837,227 @@ export async function reconcileTenantStorage(
 
   return { total: rows.rows.length, verified, missing, mismatches };
 }
+
+export interface StorageMigrationCheckpoint {
+  migrationId: string;
+  status: 'running' | 'paused' | 'cancelled' | 'completed' | 'rolled_back';
+  total: number;
+  completed: number;
+  failed: number;
+  lastFileId: string | null;
+  migratedFileIds: string[];
+  updatedAt: string;
+}
+
+function migrationCheckpointKey(tenantId: string): string {
+  return `storage_migration:${tenantId}`;
+}
+
+export async function getStorageMigrationCheckpoint(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const db = ctx.dbManager.get();
+  const res = await db.query<{ setting_value: string }>(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [
+    migrationCheckpointKey(tenantId),
+  ]);
+  if (!res.rows[0]?.setting_value) return null;
+  try {
+    return JSON.parse(res.rows[0].setting_value) as StorageMigrationCheckpoint;
+  } catch {
+    return null;
+  }
+}
+
+async function saveStorageMigrationCheckpoint(ctx: AppContext, tenantId: string, state: StorageMigrationCheckpoint): Promise<void> {
+  const db = ctx.dbManager.get();
+  const key = migrationCheckpointKey(tenantId);
+  const val = JSON.stringify(state);
+  const now = new Date().toISOString();
+  const ex = await db.query<{ setting_key: string }>(`SELECT setting_key FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
+  if (ex.rows[0]) {
+    await db.query(`UPDATE ${db.table('settings')} SET setting_value = ?, updated_at = ? WHERE setting_key = ?`, [val, now, key]);
+  } else {
+    await db.query(
+      `INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, 'storage_migration', ?)`,
+      [key, val, now]
+    );
+  }
+}
+
+export async function pauseCloudMigration(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const cur = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cur) return null;
+  cur.status = 'paused';
+  cur.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cur);
+  return cur;
+}
+
+export async function cancelCloudMigration(ctx: AppContext, tenantId: string): Promise<StorageMigrationCheckpoint | null> {
+  const cur = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cur) return null;
+  cur.status = 'cancelled';
+  cur.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cur);
+  return cur;
+}
+
+export async function runCheckpointedCloudMigration(
+  ctx: AppContext,
+  tenantId: string,
+  opts?: { maxFilesPerStep?: number; resume?: boolean }
+): Promise<StorageMigrationCheckpoint> {
+  const db = ctx.dbManager.get();
+  const existing = opts?.resume ? await getStorageMigrationCheckpoint(ctx, tenantId) : null;
+  if (existing && existing.status === 'cancelled') {
+    return existing;
+  }
+
+  const localRows = await db.query<{
+    file_id: string;
+    storage_ref: string;
+    mime_type: string;
+    original_name: string;
+    size_bytes: number;
+  }>(
+    `SELECT file_id, storage_ref, mime_type, original_name, size_bytes FROM ${db.table('storage_files')} WHERE tenant_id = ? AND provider = 'local' ORDER BY id ASC`,
+    [tenantId]
+  );
+
+  const state: StorageMigrationCheckpoint = existing && existing.status === 'paused'
+    ? { ...existing, status: 'running', updatedAt: new Date().toISOString() }
+    : {
+        migrationId: `mig_${crypto.randomBytes(6).toString('hex')}`,
+        status: 'running',
+        total: localRows.rows.length,
+        completed: 0,
+        failed: 0,
+        lastFileId: null,
+        migratedFileIds: [],
+        updatedAt: new Date().toISOString(),
+      };
+  await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+
+  const limit = opts?.maxFilesPerStep ?? localRows.rows.length;
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let processed = 0;
+
+  for (const row of localRows.rows) {
+    if (processed >= limit) {
+      state.status = 'paused';
+      state.updatedAt = new Date().toISOString();
+      await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+      return state;
+    }
+    const latest = await getStorageMigrationCheckpoint(ctx, tenantId);
+    if (latest && (latest.status === 'paused' || latest.status === 'cancelled')) {
+      return latest;
+    }
+
+    const localPath = path.resolve(mediaRoot, row.storage_ref);
+    if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) {
+      state.failed++;
+      state.lastFileId = row.file_id;
+      continue;
+    }
+    try {
+      const buf = fs.readFileSync(localPath);
+      const localSha = crypto.createHash('sha256').update(buf).digest('hex');
+      const stateCfg = await getStorageState(ctx);
+      if (stateCfg.activeProvider === 'local') {
+        state.failed++;
+        continue;
+      }
+      const uploaded = await uploadObjectToCloud({
+        ctx,
+        tenantId,
+        storedRef: row.storage_ref,
+        data: buf,
+        contentType: row.mime_type,
+      });
+      const remoteObj = await downloadObjectFromCloud({ ctx, tenantId, storageRef: uploaded.objectKey, provider: stateCfg.activeProvider });
+      const remoteSha = remoteObj ? crypto.createHash('sha256').update(remoteObj.body).digest('hex') : '';
+      if (!remoteObj || remoteSha !== localSha) {
+        state.failed++;
+        continue;
+      }
+      await db.query(
+        `UPDATE ${db.table('storage_files')} SET storage_ref = ?, provider = ?, bucket = ?, etag = ?, checksum_sha256 = ? WHERE file_id = ? AND tenant_id = ?`,
+        [uploaded.objectKey, stateCfg.activeProvider, uploaded.bucket, uploaded.etag, localSha, row.file_id, tenantId]
+      );
+      state.completed++;
+      state.lastFileId = row.file_id;
+      state.migratedFileIds.push(row.file_id);
+      processed++;
+      state.updatedAt = new Date().toISOString();
+      await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+    } catch {
+      state.failed++;
+      state.lastFileId = row.file_id;
+    }
+  }
+
+  state.status = 'completed';
+  state.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, state);
+  return state;
+}
+
+export async function rollbackCloudMigration(ctx: AppContext, tenantId: string): Promise<{ reverted: number }> {
+  const cp = await getStorageMigrationCheckpoint(ctx, tenantId);
+  if (!cp || cp.migratedFileIds.length === 0) return { reverted: 0 };
+  const db = ctx.dbManager.get();
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  let reverted = 0;
+  for (const fileId of cp.migratedFileIds) {
+    const r = await db.query<{ original_name: string }>(
+      `SELECT original_name FROM ${db.table('storage_files')} WHERE file_id = ? AND tenant_id = ? LIMIT 1`,
+      [fileId, tenantId]
+    );
+    const tenantDir = path.join(mediaRoot, tenantId);
+    if (!fs.existsSync(tenantDir) || !r.rows[0]) continue;
+    const match = fs.readdirSync(tenantDir).find((f) => f.startsWith(fileId) || f.includes(fileId));
+    if (match) {
+      await db.query(
+        `UPDATE ${db.table('storage_files')} SET provider = 'local', storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
+        [path.join(tenantId, match), fileId, tenantId]
+      );
+      reverted++;
+    }
+  }
+  cp.status = 'rolled_back';
+  cp.updatedAt = new Date().toISOString();
+  await saveStorageMigrationCheckpoint(ctx, tenantId, cp);
+  return { reverted };
+}
+
+export async function detectOrphanedStorageFiles(
+  ctx: AppContext,
+  tenantId: string
+): Promise<{ diskOrphans: string[]; missingDiskFiles: string[] }> {
+  const db = ctx.dbManager.get();
+  const rows = await db.query<{ file_id: string; storage_ref: string; provider: string }>(
+    `SELECT file_id, storage_ref, provider FROM ${db.table('storage_files')} WHERE tenant_id = ?`,
+    [tenantId]
+  );
+  const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
+  const tenantDir = path.join(mediaRoot, tenantId);
+  const trackedBasenames = new Set(rows.rows.map((r) => path.basename(r.storage_ref)));
+
+  const diskOrphans: string[] = [];
+  if (fs.existsSync(tenantDir)) {
+    for (const entry of fs.readdirSync(tenantDir)) {
+      if (!trackedBasenames.has(entry) && !entry.startsWith('favicon-')) {
+        diskOrphans.push(entry);
+      }
+    }
+  }
+
+  const missingDiskFiles: string[] = [];
+  for (const r of rows.rows) {
+    if (r.provider === 'local') {
+      const p = path.resolve(mediaRoot, r.storage_ref);
+      if (!fs.existsSync(p)) missingDiskFiles.push(r.file_id);
+    }
+  }
+
+  return { diskOrphans, missingDiskFiles };
+}

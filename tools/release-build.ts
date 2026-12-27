@@ -120,7 +120,10 @@ function pruneNonLinuxPrebuilds(nodeModulesDir: string): number {
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (/^(win32|darwin|android|ios)-/i.test(entry.name)) {
+        if (
+          /^(win32|darwin|android|ios)-/i.test(entry.name) ||
+          /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name)
+        ) {
           fs.rmSync(full, { recursive: true, force: true });
           removed += 1;
           continue;

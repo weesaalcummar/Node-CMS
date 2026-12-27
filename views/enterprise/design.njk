@@ -21,7 +21,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Permitted Tenant Theme &amp; Colors</h2></div>
     <div class="bh-panel-body">
-      <form method="post" action="/design/save" class="bh-form-grid">
+      <form method="post" action="/super-admin/design/save" class="bh-form-grid">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field bh-field-full">
           <label class="bh-label">Selected Approved Theme</label>
@@ -85,7 +85,7 @@
             <div class="bh-hint">Shown when sidebar is expanded</div>
           </div>
           {% if activeBranding and activeBranding.hasCustomHeaderLogo %}
-          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+          <form method="post" action="/super-admin/design/branding-asset/reset" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="slot" value="header_logo" />
             <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
@@ -95,7 +95,7 @@
         <div class="bh-brand-preview-box">
           <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" />
         </div>
-        <form method="post" action="/design/branding-asset?slot=header_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        <form method="post" action="/super-admin/design/branding-asset?slot=header_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop wide logo or click', hint='Recommended: 180×36 px PNG/SVG', submitLabel='Update Header Logo', compact=true) }}
         </form>
         <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" style="width:100%;" @click="openFor('header_logo', 'Top-Left Header Logo')">{{ icon('image') }}<span>Choose from Media Library</span></button>
@@ -109,7 +109,7 @@
             <div class="bh-hint">Shown when sidebar is collapsed</div>
           </div>
           {% if activeBranding and activeBranding.hasCustomCollapseLogo %}
-          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+          <form method="post" action="/super-admin/design/branding-asset/reset" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="slot" value="collapse_logo" />
             <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
@@ -119,7 +119,7 @@
         <div class="bh-brand-preview-box">
           <img src="{{ activeBranding.collapseLogoUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Collapsed Icon Preview" style="max-width:44px; max-height:44px;" />
         </div>
-        <form method="post" action="/design/branding-asset?slot=collapse_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        <form method="post" action="/super-admin/design/branding-asset?slot=collapse_logo&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop square mark or click', hint='Recommended: 64×64 px square', submitLabel='Update Collapsed Icon', compact=true) }}
         </form>
         <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" style="width:100%;" @click="openFor('collapse_logo', 'Collapsed Sidebar Icon')">{{ icon('image') }}<span>Choose from Media Library</span></button>
@@ -133,7 +133,7 @@
             <div class="bh-hint">Rendered in browser tab</div>
           </div>
           {% if activeBranding and activeBranding.hasCustomFavicon %}
-          <form method="post" action="/design/branding-asset/reset" style="margin:0;">
+          <form method="post" action="/super-admin/design/branding-asset/reset" style="margin:0;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <input type="hidden" name="slot" value="favicon" />
             <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button>
@@ -143,7 +143,7 @@
         <div class="bh-brand-preview-box">
           <img src="{{ activeBranding.faviconUrl if activeBranding else '/assets/images/logo-mark.svg' }}" alt="Site Favicon Preview" style="max-width:36px; max-height:36px;" />
         </div>
-        <form method="post" action="/design/branding-asset?slot=favicon&_csrf={{ csrfToken }}" enctype="multipart/form-data">
+        <form method="post" action="/super-admin/design/branding-asset?slot=favicon&_csrf={{ csrfToken }}" enctype="multipart/form-data">
           <div style="margin-bottom:6px; display:flex; align-items:center; gap:6px;">
             <label class="bh-hint" style="margin:0;">Fit:</label>
             <select name="fit_mode" class="bh-select bh-select-compact" style="width:auto;">

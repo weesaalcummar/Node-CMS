@@ -40,6 +40,7 @@ import { JobsAndCacheService } from '../enterprise/jobs-cache.js';
 import { WebhookService } from '../enterprise/webhook-service.js';
 import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
+import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
 import { registerGovernanceRoutes } from '../enterprise/routes-governance.js';
@@ -458,6 +459,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   app.get('/favicon.ico', async (_req, reply) => reply.redirect('/assets/images/site-icon.svg'));
 
   // Register modular route groups
+  registerCommWorkerHandler(ctx);
   registerInstallerRoutes(app, ctx);
   registerAuthRoutes(app, ctx);
   registerProfileRoutes(app, ctx);

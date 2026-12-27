@@ -24,7 +24,7 @@
     <span class="mono bh-chip-subtle">ID: {{ activeTenant.tenant_id }}</span>
   </div>
   <div class="bh-panel-body">
-    <form method="post" action="/organization-profile" class="bh-form-grid">
+    <form method="post" action="/super-admin/organization-profile" class="bh-form-grid">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <input type="hidden" name="tenant_id" value="{{ activeTenant.tenant_id }}" />
       <div class="bh-field">

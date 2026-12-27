@@ -133,7 +133,7 @@
         Your CMS collects complete database tables, tenant records, active themes, plugins, and encrypted configuration into a verified ZIP archive ready to move to any compatible server.
       </p>
 
-      <form method="post" action="/migrations/create" class="bh-backup-form">
+      <form method="post" action="/super-admin/migrations/create" class="bh-backup-form">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="consistency_mode" value="offline" />
         <select name="mode" class="bh-select" aria-label="Migration archive mode">

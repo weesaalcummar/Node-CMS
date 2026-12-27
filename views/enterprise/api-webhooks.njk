@@ -27,7 +27,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Scoped API Keys</h2><span class="bh-panel-meta tabular">{{ apiKeys.length }} key(s)</span></div>
     <div class="bh-panel-body">
-      <form method="post" action="/developer/api-keys/create" class="bh-form-grid" style="margin-bottom:14px;">
+      <form method="post" action="/super-admin/developer/api-keys/create" class="bh-form-grid" style="margin-bottom:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field"><input name="name" class="bh-input" placeholder="Key label (e.g., Partner Sync)" required /></div>
         <div class="bh-field"><input name="scopes" class="bh-input mono" value="tenant:app:read,analytics:write" placeholder="Comma-separated scopes" /></div>
@@ -42,7 +42,7 @@
           <td><span class="bh-pill {% if k.status == 'active' %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ k.status }}</span></td>
           <td class="num">
             {% if k.status == 'active' %}
-            <form method="post" action="/developer/api-keys/{{ k.key_id }}/revoke" style="margin:0;">
+            <form method="post" action="/super-admin/developer/api-keys/{{ k.key_id }}/revoke" style="margin:0;">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
               <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Revoke</button>
             </form>
@@ -60,7 +60,7 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Signed Webhooks (HMAC-SHA256)</h2><span class="bh-panel-meta tabular">{{ webhooks.length }} endpoint(s)</span></div>
     <div class="bh-panel-body">
-      <form method="post" action="/developer/webhooks/create" class="bh-form-grid" style="margin-bottom:14px;">
+      <form method="post" action="/super-admin/developer/webhooks/create" class="bh-form-grid" style="margin-bottom:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field bh-field-full"><label class="bh-label">Target HTTPS URL (SSRF-protected — blocks private/loopback IPs)</label><input name="target_url" type="url" class="bh-input mono" placeholder="https://example.com/webhooks/baskethunt" required /></div>
         <div class="bh-field bh-field-full"><label class="bh-label">Events (comma-separated)</label><input name="events" class="bh-input mono" value="tenant.updated,plugin.installed" /></div>
@@ -73,7 +73,7 @@
           <td class="mono" style="font-size:12px;">{{ w.target_url }}</td>
           <td class="bh-hint mono">{{ w.events_json }}</td>
           <td class="num">
-            <form method="post" action="/developer/webhooks/{{ w.webhook_id }}/test" style="margin:0;">
+            <form method="post" action="/super-admin/developer/webhooks/{{ w.webhook_id }}/test" style="margin:0;">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
               <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Send Signed Ping</button>
             </form>
