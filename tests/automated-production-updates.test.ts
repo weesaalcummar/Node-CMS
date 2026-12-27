@@ -340,6 +340,9 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     execFileSync('git', ['config', 'user.name', 'BasketHunt CI'], { cwd: workDir });
 
     const writeBuild = (version: string, withMissingRuntimeFile = false) => {
+      fs.writeFileSync(path.join(workDir, 'release-metadata.json'), JSON.stringify({
+        version, minCompatibleVersion: '1.0.0', cumulativeUpgradeSupported: true,
+      }));
       fs.writeFileSync(
         path.join(workDir, 'package.json'),
         JSON.stringify({ name: 'baskethunt-cms', version, engines: { node: '>=20.0.0' } }, null, 2)
@@ -409,6 +412,18 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
 
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' });
     assert.equal(staged.version, '1.2.0');
+    const manifestPath = path.join(ctx.paths.releasesRoot, staged.releaseId, 'release-metadata.json');
+    const savedManifest = fs.readFileSync(manifestPath, 'utf8');
+    fs.unlinkSync(manifestPath);
+    const recheck = () => ctx.gitReleaseService.validateReleaseCompatibilityOrThrow(staged.releaseId);
+    assert.throws(recheck, /metadata/);
+    for (const bad of ['{', '{}', JSON.stringify({ ...JSON.parse(savedManifest), version: '2.0.0' }),
+      JSON.stringify({ ...JSON.parse(savedManifest), minCompatibleVersion: '1.1.0', cumulativeUpgradeSupported: false })]) {
+      fs.writeFileSync(manifestPath, bad);
+      assert.throws(recheck, /metadata|Sequential/);
+    }
+    fs.writeFileSync(manifestPath, savedManifest);
+    assert.doesNotThrow(recheck);
     assert.equal(ctx.gitReleaseService.getState().downloadError, null);
 
     await ctx.gitReleaseService.activateRelease({ releaseId: staged.releaseId, actor: 'owner@upgrade.test', skipRestart: true });

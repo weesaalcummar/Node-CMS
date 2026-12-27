@@ -20,7 +20,7 @@ function updateJar(jar: Map<string, string>, setCookie: string | string[] | unde
   }
 }
 
-test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production tree via Git updater (with npm ci), converts JPEG favicon, rolls back & reinstalls', async () => {
+test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.6 production tree via Git updater (with npm ci), converts JPEG favicon, rolls back & reinstalls', async () => {
   const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-v114-gh-up-'));
   const v114Root = path.join(workRoot, 'app');
   const bareRepo = path.join(workRoot, 'remote.git');
@@ -39,7 +39,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
   });
   execFileSync(process.execPath, [path.join(v114Root, 'tools', 'copy-assets.mjs')], { cwd: v114Root });
 
-  // 2. Prepare candidate v1.1.5 production tree and push to isolated bare git repo on branch 'production'
+  // 2. Prepare candidate v1.1.6 production tree and push to isolated bare git repo on branch 'production'
   execFileSync(process.execPath, ['tools/prepare-production-tree.mjs', '--out', prodStage], { cwd: process.cwd() });
   execFileSync('git', ['init', '--bare', bareRepo]);
   execFileSync('git', ['clone', bareRepo, repoWork], { stdio: 'ignore' });
@@ -49,7 +49,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
   execFileSync('git', ['-C', repoWork, 'config', 'user.name', 'CI']);
   execFileSync('git', ['-C', repoWork, 'add', '-A']);
   const srcSha = execFileSync('git', ['rev-parse', 'HEAD']).toString().trim();
-  execFileSync('git', ['-C', repoWork, 'commit', '-m', `chore(production): publish v1.1.5 from ${srcSha}`]);
+  execFileSync('git', ['-C', repoWork, 'commit', '-m', `chore(production): publish v1.1.6 from ${srcSha}`]);
   execFileSync('git', ['-C', repoWork, 'push', 'origin', 'production'], { stdio: 'ignore' });
 
   // 3. Boot v1.1.4 via app.cjs
@@ -183,12 +183,12 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
       }),
     });
 
-    // 6. Wait for v1.1.5 to reload and answer /livez & /super-admin
+    // 6. Wait for v1.1.6 to reload and answer /livez & /super-admin
     let upgraded = false;
     for (let i = 0; i < 60; i++) {
       try {
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
-        if (sa.status === 200 && (await sa.text()).includes('v1.1.5')) {
+        if (sa.status === 200 && (await sa.text()).includes('v1.1.6')) {
           upgraded = true;
           break;
         }
@@ -197,9 +197,9 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    assert.equal(upgraded, true, `Supervisor did not reload into v1.1.5 via Git updater.\nSTDOUT:${stdout}\nSTDERR:${stderr}`);
+    assert.equal(upgraded, true, `Supervisor did not reload into v1.1.6 via Git updater.\nSTDOUT:${stdout}\nSTDERR:${stderr}`);
 
-    // 7. Verify Sharp JPEG favicon upload works inside the Git-upgraded v1.1.5 release
+    // 7. Verify Sharp JPEG favicon upload works inside the Git-upgraded v1.1.6 release
     const designRes = await fetch(`${baseUrl}/super-admin/design`, { headers: { cookie: cookieHeader(jar) } });
     assert.equal(designRes.status, 200);
     const designCsrf = (await designRes.text()).match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
@@ -219,7 +219,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
     const updV115Html = await (await fetch(`${baseUrl}/super-admin/updates`, { headers: { cookie: cookieHeader(jar) } })).text();
     const csrfV115 = updV115Html.match(/name="csrf-token"\s+content="([a-f0-9]+)"/)?.[1] || '';
     const backupId = updV115Html.match(/openRollback\('([^']+)'/)?.[1];
-    assert.ok(backupId, 'Expected backup snapshot ID after Git-based v1.1.5 upgrade');
+    assert.ok(backupId, 'Expected backup snapshot ID after Git-based v1.1.6 upgrade');
 
     const rbkRes = await fetch(`${baseUrl}/super-admin/updates/rollback`, {
       method: 'POST',
@@ -249,7 +249,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
     }
     assert.equal(rolledBack, true, 'Failed to roll back to v1.1.4 after Git upgrade');
 
-    // 9. Git-based reinstallation of v1.1.5 from v1.1.4 + data preservation check
+    // 9. Git-based reinstallation of v1.1.6 from v1.1.4 + data preservation check
     let updReHtml = '';
     for (let i = 0; i < 40; i++) {
       const r = await fetch(`${baseUrl}/updates`, { headers: { cookie: cookieHeader(jar) } });
@@ -286,7 +286,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
         const sa = await fetch(`${baseUrl}/super-admin`, { headers: { cookie: cookieHeader(jar) }, redirect: 'manual' });
         if (sa.status === 200) {
           const body = await sa.text();
-          if (body.includes('v1.1.5') && body.includes('GitHub Upgrade Org') && body.includes('owner@gh.test')) {
+          if (body.includes('v1.1.6') && body.includes('GitHub Upgrade Org') && body.includes('owner@gh.test')) {
             reinstalled = true;
             break;
           }
@@ -296,7 +296,7 @@ test('Priority 8: Real v1.1.4 (6142f6e) upgrades to candidate v1.1.5 production 
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    assert.equal(reinstalled, true, 'Failed to reinstall v1.1.5 via Git updater after rollback');
+    assert.equal(reinstalled, true, 'Failed to reinstall v1.1.6 via Git updater after rollback');
   } finally {
     child.kill('SIGTERM');
     await new Promise<void>((resolve) => {

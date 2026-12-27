@@ -18,7 +18,7 @@ function copyTemplateDirs(root: string): void {
   }
 }
 
-test('v1.1.5 Update Center UX: CMS_VERSION source of truth (even with stale config), sequential upgrade enforcement, & verified completion', async () => {
+test('v1.1.6 Update Center UX: CMS_VERSION source of truth (even with stale config), sequential upgrade enforcement, & verified completion', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   const root = createTempDir('bh-v115-ux-');
   copyTemplateDirs(root);
@@ -41,26 +41,26 @@ test('v1.1.5 Update Center UX: CMS_VERSION source of truth (even with stale conf
       fs.writeFileSync(stateFile, JSON.stringify({ ...base, ...patch }, null, 2));
     };
 
-    // Simulate stale persisted config version ('1.0.0') while running compiled CMS_VERSION ('1.1.5')
+    // Simulate stale persisted config version ('1.0.0') while running compiled CMS_VERSION ('1.1.6')
     const cfg = ctx.configStore.get()!;
     (cfg as unknown as { version: string }).version = '1.0.0';
     ctx.configStore.save(cfg);
 
-    // 1. Running 1.1.5 + remote 1.1.5 -> 0 updates (ignores stale config 1.0.0!)
+    // 1. Running 1.1.6 + remote 1.1.6 -> 0 updates (ignores stale config 1.0.0!)
     const sha115 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
       availableCommitSha: sha115,
-      availableVersion: '1.1.5',
-      incoming: [{ sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'v1.1.5' }],
+      availableVersion: '1.1.6',
+      incoming: [{ sha: sha115, version: '1.1.6', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'v1.1.6' }],
     });
     const rSame = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rSame.statusCode, 200);
     assert.match(rSame.body, new RegExp(`v${CMS_VERSION}`));
     assert.match(rSame.body, /Your BasketHunt CMS is up to date\./);
 
-    // 2. Running 1.1.5 + remote older 1.1.4 -> 0 updates
+    // 2. Running 1.1.6 + remote older 1.1.4 -> 0 updates
     const sha114 = 'cccccccccccccccccccccccccccccccccccccccc';
     writeState({
       lastCheckAt: new Date().toISOString(),
@@ -73,7 +73,7 @@ test('v1.1.5 Update Center UX: CMS_VERSION source of truth (even with stale conf
     assert.equal(rOlder.statusCode, 200);
     assert.match(rOlder.body, /Your BasketHunt CMS is up to date\./);
 
-    // 3. Running 1.1.5 + genuinely newer 1.2.0 and 1.2.1 -> 2 updates + sequential enforcement
+    // 3. Running 1.1.6 + genuinely newer 1.2.0 and 1.2.1 -> 2 updates + sequential enforcement
     const sha120 = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
     const sha121 = '1111111111111111111111111111111111111111';
     writeState({
