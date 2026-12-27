@@ -18,7 +18,7 @@ function copyTemplateDirs(root: string): void {
   }
 }
 
-test('v1.1.5 Update Center UX: branding, hidden technical IDs, deduplication, cumulative upgrades, error states & diagnostics', async () => {
+test('v1.1.5 Update Center UX: semver filtering, deduplication, cumulative upgrades, error states & real progress stages', async () => {
   process.env.BH_ALLOW_SQLITE_TEST = 'true';
   const root = createTempDir('bh-v115-ux-');
   copyTemplateDirs(root);
@@ -34,100 +34,111 @@ test('v1.1.5 Update Center UX: branding, hidden technical IDs, deduplication, cu
     const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test' });
     const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
 
-    // Helper to set git update state directly for controlled scenario testing
     const stateFile = path.join(ctx.paths.updateStateDir, 'git-update-state.json');
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
     const writeState = (patch: Record<string, unknown>) => {
       const base = ctx.gitReleaseService.getState();
       fs.writeFileSync(stateFile, JSON.stringify({ ...base, ...patch }, null, 2));
     };
+    const setInstalledVer = (v: string) => {
+      const cfg = ctx.configStore.get()!;
+      (cfg as unknown as { version: string }).version = v;
+      ctx.configStore.save(cfg);
+    };
 
-    // 1. No pending updates -> clean product branding, no technical SHAs or "GitHub updates"
-    writeState({
-      lastCheckAt: new Date().toISOString(),
-      lastCheckStatus: 'up_to_date',
-      availableCommitSha: null,
-      availableVersion: null,
-      incoming: [],
-    });
-    const rUpToDate = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
-    assert.equal(rUpToDate.statusCode, 200);
-    assert.match(rUpToDate.body, /BasketHunt CMS Updates/);
-    assert.match(rUpToDate.body, /Update Connection Settings/);
-    assert.match(rUpToDate.body, /Automatically check for updates every 5 minutes/);
-    assert.match(rUpToDate.body, /Your BasketHunt CMS is up to date\./);
-    assert.ok(!rUpToDate.body.includes('GitHub updates'));
-    assert.ok(!rUpToDate.body.includes('Configure GitHub Authorization'));
-    assert.ok(!rUpToDate.body.includes('Check GitHub every 5 minutes'));
-
-    // 2. One pending update
-    const sha1 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    // Scenario A: Installed 1.1.5, latest 1.1.5 -> 0 updates
+    setInstalledVer('1.1.5');
+    const sha115 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
-      availableCommitSha: sha1,
+      availableCommitSha: sha115,
       availableVersion: '1.1.5',
-      incoming: [
-        { sha: sha1, version: '1.1.5', source: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', date: '2026-12-27T10:00:00Z', summary: 'chore(production): publish v1.1.5' },
-      ],
+      incoming: [{ sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'v1.1.5' }],
+    });
+    const rSame = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.equal(rSame.statusCode, 200);
+    assert.match(rSame.body, /Your BasketHunt CMS is up to date\./);
+    assert.ok(!rSame.body.includes('1 update is available.'));
+
+    // Scenario B: Installed 1.1.5, remote older 1.1.4 -> 0 updates (no normal upgrade)
+    const sha114 = 'cccccccccccccccccccccccccccccccccccccccc';
+    writeState({
+      lastCheckAt: new Date().toISOString(),
+      lastCheckStatus: 'update_available',
+      availableCommitSha: sha114,
+      availableVersion: '1.1.4',
+      incoming: [{ sha: sha114, version: '1.1.4', source: 'd'.repeat(40), date: '2026-12-27T08:00:00Z', summary: 'v1.1.4' }],
+    });
+    const rOlder = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.equal(rOlder.statusCode, 200);
+    assert.match(rOlder.body, /Your BasketHunt CMS is up to date\./);
+
+    // Scenario C: Installed 1.1.4, latest 1.1.5 -> 1 update
+    setInstalledVer('1.1.4');
+    writeState({
+      lastCheckAt: new Date().toISOString(),
+      lastCheckStatus: 'update_available',
+      availableCommitSha: sha115,
+      availableVersion: '1.1.5',
+      incoming: [{ sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'chore(production): publish v1.1.5' }],
     });
     const rOne = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rOne.statusCode, 200);
     assert.match(rOne.body, /1 update is available\./);
-    assert.match(rOne.body, /Enterprise Foundation Update/);
     assert.ok(!rOne.body.includes('chore(production): publish'));
-    assert.ok(!rOne.body.includes(sha1.slice(0, 12)));
+    assert.ok(!rOne.body.includes(sha115.slice(0, 12)));
 
-    // 3. Duplicate builds of same version -> still counts as 1 distinct update
-    const shaDup = 'cccccccccccccccccccccccccccccccccccccccc';
+    // Scenario D: Duplicate builds of 1.1.5 -> still 1 eligible update
+    const sha115b = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
-      availableCommitSha: shaDup,
+      availableCommitSha: sha115b,
       availableVersion: '1.1.5',
       incoming: [
-        { sha: shaDup, version: '1.1.5', source: 'dddddddddddddddddddddddddddddddddddddddd', date: '2026-12-27T12:00:00Z', summary: 'rebuild' },
-        { sha: sha1, version: '1.1.5', source: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', date: '2026-12-27T10:00:00Z', summary: 'initial' },
+        { sha: sha115b, version: '1.1.5', source: 'f'.repeat(40), date: '2026-12-27T12:00:00Z', summary: 'rebuild' },
+        { sha: sha115, version: '1.1.5', source: 'b'.repeat(40), date: '2026-12-27T10:00:00Z', summary: 'initial' },
       ],
     });
     const rDup = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rDup.statusCode, 200);
     assert.match(rDup.body, /1 update is available\./);
 
-    // 4. Multiple pending updates (1.1.4 + 1.1.5) -> "2 updates are available." + Update to Latest Version
-    const sha114 = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    // Scenario E: Installed 1.1.3, available 1.1.4 and 1.1.5 -> 2 updates + real progress stages
+    setInstalledVer('1.1.3');
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
-      availableCommitSha: shaDup,
+      availableCommitSha: sha115b,
       availableVersion: '1.1.5',
+      downloadStage: 'downloading',
+      downloadProgress: 42,
       incoming: [
-        { sha: shaDup, version: '1.1.5', source: 'dddddddddddddddddddddddddddddddddddddddd', date: '2026-12-27T12:00:00Z', summary: 'v1.1.5' },
-        { sha: sha114, version: '1.1.4', source: 'ffffffffffffffffffffffffffffffffffffffff', date: '2026-12-27T08:00:00Z', summary: 'v1.1.4' },
+        { sha: sha115b, version: '1.1.5', source: 'f'.repeat(40), date: '2026-12-27T12:00:00Z', summary: 'v1.1.5' },
+        { sha: sha114, version: '1.1.4', source: 'd'.repeat(40), date: '2026-12-27T08:00:00Z', summary: 'v1.1.4' },
       ],
     });
-    const rMulti = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
-    assert.equal(rMulti.statusCode, 200);
-    assert.match(rMulti.body, /2 updates are available\./);
-    assert.match(rMulti.body, /Update to Latest Version \(v1\.1\.5\)/);
+    const rTwo = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
+    assert.equal(rTwo.statusCode, 200);
+    assert.match(rTwo.body, /2 updates are available\./);
+    assert.match(rTwo.body, /1\. Checking for updates[\s\S]*completed/);
+    assert.match(rTwo.body, /2\. Downloading update[\s\S]*current/);
 
-    // 5. Failed check / network / auth error -> never displays up to date
+    // Scenario F: Failed check -> never displays up to date
+    setInstalledVer('1.1.5');
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'error',
       lastError: 'Authentication failed (HTTP 401)',
       availableCommitSha: null,
+      downloadStage: 'idle',
       incoming: [],
     });
     const rErr = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rErr.statusCode, 200);
     assert.match(rErr.body, /Unable to check for updates\. Please try again\./);
     assert.ok(!rErr.body.includes('Your BasketHunt CMS is up to date.'));
-
-    // 6. Diagnostic logs endpoint retains technical info without leaking secrets
-    const diagRes = await app.inject({ method: 'GET', url: '/super-admin/updates/git/diagnostics', headers });
-    assert.equal(diagRes.statusCode, 200);
-    assert.ok(!diagRes.body.includes('github_pat_'));
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

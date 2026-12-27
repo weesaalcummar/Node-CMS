@@ -41,6 +41,7 @@ import { WebhookService } from '../enterprise/webhook-service.js';
 import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
 import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
+import { ACTIVE_PANEL_COOKIE } from '../enterprise/enterprise-context.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
 import { registerGovernanceRoutes } from '../enterprise/routes-governance.js';
@@ -394,6 +395,17 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
           message: 'Super Administrator authorization is required to access /super-admin.',
         });
       }
+      if (req.cookies?.[ACTIVE_PANEL_COOKIE] === 'tenant_admin') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return reply.code(403).send({
+            error: 'Super Admin actions are blocked while operating in Tenant Admin panel. Switch back to Super Admin panel first.',
+          });
+        }
+        if (String(req.headers.accept || '').includes('application/json')) {
+          return reply.code(403).send({ error: 'Active panel is Tenant Admin. Switch to Super Admin panel to access /super-admin.' });
+        }
+        return reply.redirect('/admin/users');
+      }
     }
 
     const isSharedMediaDelivery =
@@ -482,7 +494,14 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
     autoUpdateScheduler.start();
   }
+  const jobWorkerTimer = setInterval(() => {
+    if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
+      void ctx.jobsCache.processNextBatch(5).catch(() => {});
+    }
+  }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '250'));
+  jobWorkerTimer.unref?.();
   app.addHook('onClose', async () => {
+    clearInterval(jobWorkerTimer);
     autoUpdateScheduler.stop();
   });
 

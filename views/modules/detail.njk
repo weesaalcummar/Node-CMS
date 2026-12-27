@@ -512,9 +512,32 @@
         <span class="bh-chip-subtle">{{ extra.localFileCount }} local object(s)</span>
       </div>
       <div class="bh-panel-body">
-        <p class="bh-hint" style="margin:0 0 10px;">Copies local tenant files to the verified R2/S3 bucket and checks SHA-256 sizes while <strong>preserving local originals</strong>.</p>
-        <div class="bh-actions-row">
-          <form method="post" action="/super-admin/modules/storage/migrate-local" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Copy Local Files to Cloud</button></form>
+        <p class="bh-hint" style="margin:0 0 10px;">Copies local tenant files to the verified R2/S3 bucket with SHA-256 verification and checkpointed pause/resume/rollback while <strong>preserving local originals</strong>.</p>
+        {% if extra.migrationCheckpoint %}
+        <div class="bh-summary-bar" style="margin-bottom:10px;">
+          <span class="bh-summary-item">Status: <strong>{{ extra.migrationCheckpoint.status }}</strong></span>
+          <span class="bh-meta-sep">·</span>
+          <span class="bh-summary-item">Progress: <strong>{{ extra.migrationCheckpoint.completed }} / {{ extra.migrationCheckpoint.total }}</strong></span>
+          {% if extra.migrationCheckpoint.failed > 0 %}
+          <span class="bh-meta-sep">·</span>
+          <span class="bh-summary-item">Failed: <strong>{{ extra.migrationCheckpoint.failed }}</strong></span>
+          {% endif %}
+        </div>
+        {% endif %}
+        <div class="bh-actions-row" style="flex-wrap:wrap; gap:8px;">
+          <form method="post" action="/super-admin/modules/storage/migrate-local" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Start / Retry Cloud Migration</button></form>
+          {% if extra.migrationCheckpoint and extra.migrationCheckpoint.status == 'running' %}
+          <form method="post" action="/super-admin/modules/storage/migration/pause" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Pause</button></form>
+          {% elif extra.migrationCheckpoint and extra.migrationCheckpoint.status == 'paused' %}
+          <form method="post" action="/super-admin/modules/storage/migration/resume" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Resume</button></form>
+          {% endif %}
+          {% if extra.migrationCheckpoint and (extra.migrationCheckpoint.status == 'running' or extra.migrationCheckpoint.status == 'paused') %}
+          <form method="post" action="/super-admin/modules/storage/migration/cancel" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Cancel</button></form>
+          {% endif %}
+          {% if extra.migrationCheckpoint and extra.migrationCheckpoint.migratedFiles and extra.migrationCheckpoint.migratedFiles.length > 0 %}
+          <form method="post" action="/super-admin/modules/storage/migration/rollback" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Roll Back Migration</button></form>
+          {% endif %}
+          <form method="post" action="/super-admin/modules/storage/reconcile" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reconcile Storage</button></form>
           <form method="post" action="/super-admin/modules/storage/lifecycle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local</span></button></form>
         </div>
       </div>

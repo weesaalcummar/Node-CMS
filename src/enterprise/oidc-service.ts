@@ -773,9 +773,9 @@ export async function handleOidcCallback(
   const issuerKey = (cfg.issuerUrl || cfg.preset || '').trim().replace(/\/+$/, '');
   const fullName = String(claims.name || email.split('@')[0] || 'CMS User').trim().slice(0, 120);
   const rawMappedRole = mapClaimsToCmsRole(claims, cfg);
-  // Prevent unintended Super Admin privilege escalation unless explicitly permitted
+  // Prevent unintended Super Admin privilege escalation: downgrade disallowed super_admin claims to least-privileged 'viewer'
   const mappedRole =
-    rawMappedRole === 'super_admin' && !cfg.allowSuperAdminMapping ? 'tenant_admin' : rawMappedRole;
+    rawMappedRole === 'super_admin' && !cfg.allowSuperAdminMapping ? 'viewer' : rawMappedRole;
 
   const rawAppsClaim = claims.apps ?? claims.applications ?? claims.authorized_apps ?? [];
   const directoryApps: DirectoryAppItem[] = [];
@@ -802,7 +802,8 @@ export async function handleOidcCallback(
   const db = ctx.dbManager.get();
   const now = new Date().toISOString();
 
-  // 1. Match strictly by stable external identity (issuer/preset + subject)
+  // 1. Match strictly by validated issuer + subject; one-time controlled migration for legacy preset-linked identities
+  const primaryProvider = issuerKey || cfg.preset;
   const existingBySub = await db.query<{
     id: number;
     email: string;
@@ -813,12 +814,35 @@ export async function handleOidcCallback(
   }>(
     `SELECT id, email, full_name, role, status, mfa_enabled
        FROM ${db.table('administrators')}
-      WHERE (oidc_provider = ? OR oidc_provider = ?) AND oidc_subject = ?
+      WHERE oidc_provider = ? AND oidc_subject = ?
       LIMIT 1`,
-    [issuerKey, cfg.preset, subject]
+    [primaryProvider, subject]
   );
 
   let adminRow = existingBySub.rows[0];
+  if (!adminRow && cfg.preset && cfg.preset !== primaryProvider) {
+    const legacyPresetMatch = await db.query<{
+      id: number;
+      email: string;
+      full_name: string;
+      role: string;
+      status: string;
+      mfa_enabled: number;
+    }>(
+      `SELECT id, email, full_name, role, status, mfa_enabled
+         FROM ${db.table('administrators')}
+        WHERE oidc_provider = ? AND oidc_subject = ?
+        LIMIT 1`,
+      [cfg.preset, subject]
+    );
+    if (legacyPresetMatch.rows[0]) {
+      adminRow = legacyPresetMatch.rows[0];
+      await db.query(
+        `UPDATE ${db.table('administrators')} SET oidc_provider = ?, updated_at = ? WHERE id = ?`,
+        [primaryProvider, now, adminRow.id]
+      );
+    }
+  }
 
   // 2. Email-only fallback is blocked by default to prevent account takeover;
   //    only permitted when email_verified is true AND allowTrustedEmailLinking is enabled.

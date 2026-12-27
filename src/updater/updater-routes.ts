@@ -2,6 +2,7 @@ import { activationQueue } from './activation-queue.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import semver from 'semver';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
@@ -15,7 +16,7 @@ import { registerUpdateSecurityRoutes } from './update-security-routes.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 import { requirePermission } from '../enterprise/rbac-service.js';
-import { getStructuredReleaseMetadata } from './release-catalog.js';
+import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from './release-catalog.js';
 
 export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
   registerUpdateSecurityRoutes(app, ctx);
@@ -58,65 +59,173 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
           sha: head, version: gitState.availableVersion, source: gitState.availableSourceCommitSha,
           date: gitState.availableBuildTimestamp, summary: 'Production build',
         }]) : [];
+    const installedVersion = semver.valid(ctx.configStore.getCurrentVersion()) || semver.valid(CMS_VERSION) || '1.0.0';
     const rawIncoming = candidates.filter(item => !installed.has(item.sha));
-    // Deduplicate by distinct eligible CMS version (keep newest build per version) and order chronologically
+
+    // Separate same-version repair builds from normal semver upgrades; exclude older/equal versions
+    let sameVersionRepairBuild: (typeof rawIncoming)[number] | null = null;
     const seenVersions = new Set<string>();
     const distinctDesc: typeof rawIncoming = [];
     for (const item of rawIncoming) {
-      const verKey = item.version ? item.version.replace(/^v/i, '') : item.sha;
-      if (seenVersions.has(verKey)) continue;
-      seenVersions.add(verKey);
+      const candVer = semver.valid(item.version);
+      if (!candVer) continue;
+      if (semver.lt(candVer, installedVersion)) continue; // Exclude older versions
+      if (semver.eq(candVer, installedVersion)) {
+        if (!sameVersionRepairBuild && item.sha === head) {
+          sameVersionRepairBuild = item;
+        }
+        continue; // Exclude currently installed version from normal upgrades
+      }
+      if (seenVersions.has(candVer)) continue; // Deduplicate duplicate builds of same version
+      seenVersions.add(candVer);
       distinctDesc.push(item);
     }
+
     const incomingBuilds = distinctDesc
       .slice()
       .reverse()
       .map((item, idx, arr) => {
         const staged = releaseRegistry.find(r => r.productionCommitSha === item.sha && r.status === 'staged');
         const meta = getStructuredReleaseMetadata(item.version, {
+          appRoot: ctx.paths.appRoot,
+          releasesRoot: ctx.paths.releaseDir,
           date: item.date,
           fallbackNotes: staged?.releaseNotes || item.summary,
           migrationRequired: pendingMigrations.pendingCount > 0,
         });
+        const compat = isReleaseCompatibleWithInstalled(meta, installedVersion);
         return {
           ...item,
           staged,
           meta,
+          compat,
           isLatest: idx === arr.length - 1,
         };
       });
 
     const canDirectCumulativeUpgrade =
-      incomingBuilds.length <= 1 ||
-      incomingBuilds.every((b) => b.meta.cumulativeUpgradeSupported && !b.meta.requiresSequentialFrom?.length);
+      incomingBuilds.length === 1
+        ? incomingBuilds[0]!.compat.compatible
+        : incomingBuilds.length > 1 &&
+          incomingBuilds.every(
+            (b) => b.compat.compatible && b.meta.cumulativeUpgradeSupported && !b.meta.requiresSequentialFrom?.length
+          );
 
     const latestAvailableVersion =
       incomingBuilds.length > 0
-        ? incomingBuilds[incomingBuilds.length - 1]!.version || gitState.availableVersion
-        : gitState.availableVersion;
+        ? incomingBuilds[incomingBuilds.length - 1]!.version || installedVersion
+        : installedVersion;
+
+    const effectiveCheckStatus =
+      gitState.lastCheckStatus === 'error'
+        ? 'error'
+        : incomingBuilds.length > 0
+          ? 'update_available'
+          : gitState.lastCheckStatus === 'update_available' || gitState.lastCheckStatus === 'up_to_date'
+            ? 'up_to_date'
+            : 'never';
 
     const updateStatusText =
-      gitState.lastCheckStatus === 'error'
+      effectiveCheckStatus === 'error'
         ? 'Unable to check for updates. Please try again.'
         : incomingBuilds.length === 1
           ? '1 update is available.'
           : incomingBuilds.length > 1
             ? `${incomingBuilds.length} updates are available.`
-            : gitState.lastCheckStatus === 'up_to_date'
+            : effectiveCheckStatus === 'up_to_date'
               ? 'Your BasketHunt CMS is up to date.'
               : 'Ready to check for updates.';
+
+    // Map real backend execution state to 10 progress stages
+    const STAGE_DEFS = [
+      { key: 'checking', label: '1. Checking for updates' },
+      { key: 'downloading', label: '2. Downloading update' },
+      { key: 'verifying', label: '3. Verifying update' },
+      { key: 'compatibility', label: '4. Checking system compatibility' },
+      { key: 'backup', label: '5. Creating backup' },
+      { key: 'installing', label: '6. Installing update' },
+      { key: 'database', label: '7. Updating database' },
+      { key: 'restarting', label: '8. Restarting CMS' },
+      { key: 'health', label: '9. Verifying system health' },
+      { key: 'completed', label: '10. Update completed' },
+    ];
+    const stageAliases: Record<string, string> = {
+      checking: 'checking',
+      downloading: 'downloading',
+      extracting: 'downloading',
+      validating: 'verifying',
+      verifying: 'verifying',
+      installing_deps: 'compatibility',
+      compatibility: 'compatibility',
+      preparing_migrations: 'compatibility',
+      creating_backup: 'backup',
+      backup: 'backup',
+      ready_for_activation: 'backup',
+      activating: 'installing',
+      installing: 'installing',
+      database: 'database',
+      restarting: 'restarting',
+      verifying_health: 'health',
+      health: 'health',
+      completed: 'completed',
+    };
+    const actState = queue.read();
+    const rawCurrentStage =
+      actState?.status === 'running'
+        ? 'installing'
+        : gitState.downloadStage && gitState.downloadStage !== 'idle'
+          ? gitState.downloadStage
+          : '';
+    const mappedCurrent = stageAliases[rawCurrentStage] || '';
+    const mappedFailed = stageAliases[gitState.failedStage || ''] || '';
+    const mappedLastOk = stageAliases[gitState.lastSuccessfulStage || ''] || '';
+    const currentIdx = STAGE_DEFS.findIndex((s) => s.key === (mappedFailed || mappedCurrent));
+    const lastOkIdx = STAGE_DEFS.findIndex((s) => s.key === mappedLastOk);
+    const showProgressTracker = Boolean(
+      (gitState.downloadStage && gitState.downloadStage !== 'idle') || actState?.status === 'running'
+    );
+    const progressStages = STAGE_DEFS.map((s, idx) => {
+      let status: 'completed' | 'current' | 'failed' | 'pending' = 'pending';
+      if (mappedFailed && s.key === mappedFailed) {
+        status = 'failed';
+      } else if (mappedCurrent === 'ready_for_activation' && idx <= 4) {
+        status = 'completed';
+      } else if (currentIdx >= 0) {
+        if (idx < currentIdx) status = 'completed';
+        else if (idx === currentIdx) status = mappedFailed ? 'failed' : 'current';
+      } else if (lastOkIdx >= 0 && idx <= lastOkIdx) {
+        status = 'completed';
+      }
+      return { ...s, status };
+    });
 
     const deployLogs = ctx.gitReleaseService.readDeployLogs(40);
     const enrichedRegistry = releaseRegistry
       .filter(r => r.status !== 'staged' || !installed.has(r.productionCommitSha))
       .map(r => ({
         ...r,
-        meta: getStructuredReleaseMetadata(r.version, { date: r.activatedAt || r.downloadedAt, fallbackNotes: r.releaseNotes }),
+        meta: getStructuredReleaseMetadata(r.version, {
+          appRoot: ctx.paths.appRoot,
+          releasesRoot: ctx.paths.releaseDir,
+          date: r.activatedAt || r.downloadedAt,
+          fallbackNotes: r.releaseNotes,
+        }),
       }));
     const enrichedHistory = history.map((h) => ({
       ...h,
-      meta: getStructuredReleaseMetadata(h.to_version, { date: h.completed_at, fallbackNotes: h.summary }),
+      meta: getStructuredReleaseMetadata(h.to_version, {
+        appRoot: ctx.paths.appRoot,
+        releasesRoot: ctx.paths.releaseDir,
+        date: h.completed_at,
+        fallbackNotes: h.summary,
+      }),
     }));
+
+    const verifiedRunningAfterActivate =
+      !ctx.updateEngine.isUpdateLocked() &&
+      !ctx.maintenance.getState()?.active &&
+      (!actState || actState?.status === 'completed' || actState?.status !== 'failed') &&
+      gitBuild?.version === CMS_VERSION;
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
@@ -136,14 +245,18 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       trustedKeys: trustedKeys.map((k) => ({ source: k.source, keyId: k.keyId, name: k.name })),
       trustSummary,
       gitState,
-      activation: queue.read(),
+      effectiveCheckStatus,
+      activation: actState,
       gitBuild,
       gitAuth,
       autoPolicy,
       incomingBuilds,
+      sameVersionRepairBuild,
       canDirectCumulativeUpgrade,
       latestAvailableVersion,
       updateStatusText,
+      showProgressTracker,
+      progressStages,
       releaseRegistry: enrichedRegistry,
       deployLogs,
       pendingMigrations,
@@ -169,7 +282,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
                 : query.status === 'git_downloaded'
                   ? 'Update downloaded and verified.'
                   : query.status === 'git_activated'
-                    ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
+                    ? verifiedRunningAfterActivate
+                      ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
+                      : 'Update activation is in progress. Restarting BasketHunt CMS…'
                     : query.status === 'git_auth_saved'
                       ? 'Update connection settings saved securely.'
                       : query.status === 'auto_policy_saved'

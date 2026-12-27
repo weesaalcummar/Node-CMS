@@ -29,16 +29,21 @@ import {
 } from './oidc-service.js';
 import {
   activateCloudStorage,
+  cancelCloudMigration,
+  getStorageMigrationCheckpoint,
   getStorageState,
-  migrateLocalTenantFilesToCloud,
+  pauseCloudMigration,
+  reconcileTenantStorage,
   resetToLocalStorage,
+  rollbackCloudMigration,
+  runCheckpointedCloudMigration,
   saveStorageConfiguration,
   testStorageConnection,
 } from './s3-storage-service.js';
 import {
   activateEmailChannelMode,
   AWS_SES_REGIONS,
-  dispatchRealEmail,
+  enqueueCommMessage,
   getEmailChannelState,
   parseSubChannelConfig,
   saveEmailChannelConfig,
@@ -179,6 +184,7 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       extra.apps = enterprise.authorizedApps;
       extra.storageState = storageState;
       extra.localFileCount = files.rows.filter((f) => f.provider === 'local').length;
+      extra.migrationCheckpoint = await getStorageMigrationCheckpoint(ctx, activeTenantId);
     } else if (moduleKey === 'search') {
       const searchQ = String(query.q || '').trim();
       const params: unknown[] = [activeTenantId];
@@ -828,14 +834,67 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
 
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     try {
-      const rep = await migrateLocalTenantFilesToCloud(ctx, enterprise.activeTenant.tenant_id, session.email);
+      const cp = await runCheckpointedCloudMigration(ctx, enterprise.activeTenant.tenant_id);
       return reply.redirect(
         '/super-admin/modules/storage?msg=' +
-          encodeURIComponent(`Copied ${rep.migrated} of ${rep.total} object(s) to cloud bucket (skipped: ${rep.skipped}, failed: ${rep.failed}; local originals preserved).`)
+          encodeURIComponent(`Migration ${cp.status}: ${cp.completed} of ${cp.total} object(s) verified in cloud (failed: ${cp.failed}; local originals preserved).`)
       );
     } catch (err) {
       return reply.redirect('/super-admin/modules/storage?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Migration failed.'));
     }
+  });
+
+  app.post('/modules/storage/migration/pause', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    await pauseCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Cloud storage migration paused.'));
+  });
+
+  app.post('/modules/storage/migration/resume', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const cp = await runCheckpointedCloudMigration(ctx, enterprise.activeTenant.tenant_id, { resume: true });
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent(`Resumed migration (${cp.status}: ${cp.completed}/${cp.total}).`));
+  });
+
+  app.post('/modules/storage/migration/cancel', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    await cancelCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent('Cloud storage migration cancelled.'));
+  });
+
+  app.post('/modules/storage/migration/rollback', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const rb = await rollbackCloudMigration(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect('/super-admin/modules/storage?msg=' + encodeURIComponent(`Rolled back ${rb.reverted} object(s) to original local storage references.`));
+  });
+
+  app.post('/modules/storage/reconcile', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
+    const rep = await reconcileTenantStorage(ctx, enterprise.activeTenant.tenant_id);
+    return reply.redirect(
+      '/super-admin/modules/storage?msg=' +
+        encodeURIComponent(`Reconciliation complete: ${rep.verified}/${rep.total} verified, ${rep.missing} missing, ${rep.mismatches} mismatch(es).`)
+    );
   });
 
   app.post('/modules/storage/upload', async (req, reply) => {
@@ -1392,47 +1451,31 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     requireValidCsrf(req, session.csrfToken);
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     const body = (req.body || {}) as Record<string, string>;
-    const channelKey = ['email', 'sms', 'whatsapp', 'voice'].includes(String(body.channel_key)) ? String(body.channel_key) : 'email';
+    const channelKey = (['email', 'sms', 'whatsapp', 'voice'].includes(String(body.channel_key))
+      ? String(body.channel_key)
+      : 'email') as 'email' | 'sms' | 'whatsapp' | 'voice';
     const recipient = String(body.recipient || '').trim();
     const subject = String(body.subject || 'BasketHunt Enterprise CMS Notification').trim();
     const messageBody = String(body.body_text || 'This is a live test communication sent from BasketHunt Enterprise CMS.').trim();
     const tab = body.tab || 'outbox';
     if (!recipient) return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient is required.'));
 
-    const db = ctx.dbManager.get();
-    const now = new Date().toISOString();
-    const messageId = `msg_${crypto.randomBytes(6).toString('hex')}`;
-    const idemKey = `idm_${crypto.randomBytes(6).toString('hex')}`;
-
-    if (channelKey === 'email') {
-      const result = await dispatchRealEmail(ctx, { to: recipient, subject, body: messageBody });
-      await db.query(
-        `INSERT INTO ${db.table('comm_messages')} (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, error_message, created_at)
-         VALUES (?, ?, ?, 'email', ?, ?, ?, ?, 1, ?, ?)`,
-        [
-          messageId,
-          idemKey,
-          enterprise.activeTenant.tenant_id,
-          recipient,
-          subject,
-          result.ok ? 'sent' : 'failed',
-          result.providerUsed,
-          result.error || (result.externalId ? `MessageId: ${result.externalId}` : null),
-          now,
-        ]
-      );
-      if (!result.ok) {
-        return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(result.error || 'Email delivery failed.'));
+    try {
+      const queued = await enqueueCommMessage(ctx, {
+        tenantId: enterprise.activeTenant.tenant_id,
+        channelKey,
+        recipient,
+        subject,
+        body: messageBody,
+        idempotencyKey: body.idempotency_key || undefined,
+      });
+      if (queued.status === 'suppressed') {
+        return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent('Recipient has opted out of communications.'));
       }
-      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&msg=` + encodeURIComponent(`Email dispatched via ${result.providerUsed} to ${recipient}.`));
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued&msg=` + encodeURIComponent(`Message ${queued.messageId} queued in outbox for ${channelKey.toUpperCase()} delivery.`));
+    } catch (err) {
+      return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&error=` + encodeURIComponent(err instanceof Error ? err.message : 'Unable to queue message.'));
     }
-
-    await db.query(
-      `INSERT INTO ${db.table('comm_messages')} (message_id, idempotency_key, tenant_id, channel_key, recipient, subject, status, provider_used, attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'queued_local', 'local', 1, ?)`,
-      [messageId, idemKey, enterprise.activeTenant.tenant_id, channelKey, recipient, subject, now]
-    );
-    return reply.redirect(`/super-admin/modules/communication?tab=${encodeURIComponent(tab)}&status=message_queued`);
   });
 
   // --- Module 9: Application IP & Site-to-Site VPN Security (Static IP + CIDR + VPN + fail closed) ---

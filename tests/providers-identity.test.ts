@@ -678,7 +678,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
     assert.equal(migrateRes.statusCode, 302);
-    assert.match(String(migrateRes.headers.location), /Copied%204%20of%204/);
+    assert.match(String(migrateRes.headers.location), /Migration%20completed%3A%204%20of%204%20object/);
     const localMediaDir = path.join(sharedRoot, 'storage', 'media', PRIMARY_TENANT_ID);
     assert.equal(fs.readdirSync(localMediaDir).length, 4, 'Local originals (branding, avatar, storage) must be preserved after migration (PDF Sec 8.2)');
 
@@ -747,6 +747,9 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       }).toString(),
     });
     assert.equal(sendLocal.statusCode, 302);
+    for (let i = 0; i < 40 && smtpMessages.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     assert.equal(smtpMessages.length, 1);
     assert.match(smtpMessages[0]!, /Live SMTP Check/);
 
@@ -799,6 +802,9 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       }).toString(),
     });
     assert.equal(sendSes.statusCode, 302);
+    for (let i = 0; i < 40 && sesSentPayloads.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     assert.equal(sesSentPayloads.length, 1);
   } finally {
     await appInstance.app.close();

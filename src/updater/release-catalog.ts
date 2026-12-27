@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import semver from 'semver';
+
 export interface StructuredReleaseMetadata {
   version: string;
   releaseDate: string;
@@ -9,161 +13,159 @@ export interface StructuredReleaseMetadata {
   bugFixes: string[];
   securityImprovements: string[];
   downloadSizeLabel: string;
+  downloadSizeBytes?: number;
   restartRequired: boolean;
   migrationRequired: boolean;
+  minCompatibleVersion: string;
   cumulativeUpgradeSupported: boolean;
   requiresSequentialFrom?: string[];
+  metadataSource: 'release-metadata.json' | 'changelog' | 'unknown';
 }
 
-const KNOWN_RELEASES: Record<string, StructuredReleaseMetadata> = {
-  '1.1.5': {
-    version: '1.1.5',
-    releaseDate: '2026-12-27',
-    releaseTitle: 'Enterprise Foundation Update',
-    releaseType: 'Feature Release',
-    summary: 'Automatic favicon conversion, compact administration sidebar, Super Admin route isolation, and hardened Identity, Communication, and Storage modules.',
-    newFeatures: [
-      'Automatic favicon conversion from JPG, JPEG, PNG, WEBP, ICO, and SVG into multi-size PNG icons (16–512 px).',
-      'Communication Center transactional outbox, templates, consent suppression, quotas, and delivery webhooks.',
-      'Checkpointed cloud storage migration with pause, resume, rollback, orphan detection, and reconciliation.',
-    ],
-    improvements: [
-      'Compact administration sidebar spacing with 32 px parent rows, 30 px submenu rows, and 40 px mobile touch targets.',
-      'Product-oriented Update Center with structured release notes and human-friendly progress tracking.',
-    ],
-    bugFixes: [
-      'Fixed Super Admin form actions and HTMX endpoints to use canonical /super-admin routes.',
-      'Fixed communication outbox schema column mapping and signed media delivery route access.',
-    ],
-    securityImprovements: [
-      'Strict /super-admin route isolation blocking Tenant Admin direct access and retiring legacy write endpoints.',
-      'Hardened OIDC identity linking by (issuer, sub) with Super Admin claim escalation protection.',
-    ],
-    downloadSizeLabel: '~18.0 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.1.4': {
-    version: '1.1.4',
-    releaseDate: '2026-12-27',
-    releaseTitle: 'Version Consistency & Diagnostics Release',
-    releaseType: 'Maintenance & Security Update',
-    summary: 'Ensures admin views, footers, and Update Center diagnostics consistently reflect the running compiled CMS version.',
-    newFeatures: ['Shared view context for consistent runtime version display across all admin panels.'],
-    improvements: ['Diagnostic logs now include the active compiled release version.'],
-    bugFixes: ['Fixed stale installation version badges after upgrades.'],
-    securityImprovements: [],
-    downloadSizeLabel: '~10.2 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.1.3': {
-    version: '1.1.3',
-    releaseDate: '2026-12-26',
-    releaseTitle: 'Dependency & Update Reliability Hotfix',
-    releaseType: 'Hotfix',
-    summary: 'Resolves cross-platform dependency lockfile mismatches and improves Update Center error diagnostics.',
-    newFeatures: [],
-    improvements: ['Structured error reporting with collapsible technical diagnostics in the Update Center.'],
-    bugFixes: ['Synchronized package lockfiles for deterministic production dependency installation.'],
-    securityImprovements: ['Sanitized diagnostic logs to prevent credential or token exposure.'],
-    downloadSizeLabel: '~10.0 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.1.2': {
-    version: '1.1.2',
-    releaseDate: '2026-12-26',
-    releaseTitle: 'Navigation & Media Library Refinement',
-    releaseType: 'Maintenance & Security Update',
-    summary: 'Route-aware sidebar state persistence, isolated Module Center administration, and dedicated Media Library with layered metadata.',
-    newFeatures: ['Automatic media metadata and SEO alt-text generation.'],
-    improvements: ['Separated operational Media Library from system-level Media & Optimization settings.'],
-    bugFixes: ['Fixed sidebar submenu collapse state across page refreshes and HTMX navigation.'],
-    securityImprovements: [],
-    downloadSizeLabel: '~10.0 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.1.1': {
-    version: '1.1.1',
-    releaseDate: '2026-12-25',
-    releaseTitle: 'Portable Archive Extraction Hotfix',
-    releaseType: 'Hotfix',
-    summary: 'Replaces external tar CLI dependency with pure-Node streaming archive extraction for restricted hosting environments.',
-    newFeatures: [],
-    improvements: ['Pure-Node update extraction with zero external tar or git CLI requirement.'],
-    bugFixes: ['Fixed spawn tar ENOENT errors during update staging.'],
-    securityImprovements: ['Added archive path traversal, symlink, hardlink, and decompression-bomb protections.'],
-    downloadSizeLabel: '~9.8 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.1.0': {
-    version: '1.1.0',
-    releaseDate: '2026-12-24',
-    releaseTitle: 'Enterprise Routing, Public Website & Module Center',
-    releaseType: 'Feature Release',
-    summary: 'Introduces the public website landing page, SEO gateway, Module Center, and redesigned Update Center.',
-    newFeatures: ['Public website landing page with SEO metadata, sitemap.xml, and robots.txt.', 'Collapsible Module Center.'],
-    improvements: ['Separated public website routing from administration panels.'],
-    bugFixes: ['Improved session restoration and tenant isolation.'],
-    securityImprovements: ['Hardened CSRF and reverse-proxy origin diagnostics.'],
-    downloadSizeLabel: '~9.8 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-  '1.0.0': {
-    version: '1.0.0',
-    releaseDate: '2026-12-20',
-    releaseTitle: 'Initial Enterprise Release',
-    releaseType: 'Major Release',
-    summary: 'Initial release of BasketHunt Enterprise CMS with multi-tenant architecture, RBAC, and signed updates.',
-    newFeatures: ['Multi-tenant CMS core, Update Security (Ed25519), and Installer Wizard.'],
-    improvements: [],
-    bugFixes: [],
-    securityImprovements: ['Ed25519 package signature verification and scrypt authentication.'],
-    downloadSizeLabel: '~9.5 MB',
-    restartRequired: true,
-    migrationRequired: false,
-    cumulativeUpgradeSupported: true,
-  },
-};
+/**
+ * Parses structured release entries dynamically from CHANGELOG.md when release-metadata.json
+ * is not present for an un-staged remote version.
+ */
+function parseChangelogSection(changelogText: string, cleanVer: string): Partial<StructuredReleaseMetadata> | null {
+  const escaped = cleanVer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const headerRe = new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s*[—–-]\\s*(.+?))?(?:\\s*\\((\\d{4}-\\d{2}-\\d{2})\\))?\\s*$`, 'im');
+  const m = headerRe.exec(changelogText);
+  if (!m) return null;
+
+  const startIdx = m.index + m[0].length;
+  const rest = changelogText.slice(startIdx);
+  const nextHeading = rest.search(/^##\s+/m);
+  const body = (nextHeading >= 0 ? rest.slice(0, nextHeading) : rest).trim();
+
+  const bullets = body
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^[-*]\s+/.test(l))
+    .map((l) => l.replace(/^[-*]\s+/, '').trim());
+
+  const newFeatures = bullets.filter((b) => /\b(add|new|support|implement|introduce|convert)\b/i.test(b));
+  const securityImprovements = bullets.filter((b) => /\b(security|oidc|csrf|rbac|lock|isolat|signed|hmac|encrypt)\b/i.test(b));
+  const bugFixes = bullets.filter((b) => /\b(fix|resolve|repair|prevent|correct)\b/i.test(b));
+  const improvements = bullets.filter(
+    (b) => !newFeatures.includes(b) && !securityImprovements.includes(b) && !bugFixes.includes(b)
+  );
+
+  return {
+    releaseTitle: m[1]?.trim() || `BasketHunt CMS v${cleanVer}`,
+    releaseDate: m[2]?.trim() || '',
+    summary: bullets[0] || `BasketHunt CMS v${cleanVer} release.`,
+    newFeatures,
+    improvements,
+    bugFixes,
+    securityImprovements,
+    metadataSource: 'changelog',
+  };
+}
+
+export function loadReleaseMetadataFromDisk(
+  appRoot: string,
+  version: string,
+  releasesRoot?: string
+): Partial<StructuredReleaseMetadata> | null {
+  const cleanVer = version.replace(/^v/i, '').trim();
+  const candidates = [
+    releasesRoot ? path.join(releasesRoot, cleanVer, 'release-metadata.json') : '',
+    path.join(appRoot, 'releases', cleanVer, 'release-metadata.json'),
+    path.join(appRoot, 'release-metadata.json'),
+  ].filter(Boolean);
+
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<StructuredReleaseMetadata>;
+      if (parsed.version && parsed.version.replace(/^v/i, '') === cleanVer) {
+        return { ...parsed, metadataSource: 'release-metadata.json' };
+      }
+    } catch {
+      // ignore malformed
+    }
+  }
+
+  const changelogPath = path.join(appRoot, 'docs', 'CHANGELOG.md');
+  if (fs.existsSync(changelogPath)) {
+    try {
+      const text = fs.readFileSync(changelogPath, 'utf8');
+      return parseChangelogSection(text, cleanVer);
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+export function isReleaseCompatibleWithInstalled(
+  meta: StructuredReleaseMetadata,
+  installedVersion: string
+): { compatible: boolean; reason?: string } {
+  const inst = semver.valid(installedVersion);
+  const target = semver.valid(meta.version);
+  if (!inst || !target) {
+    return { compatible: false, reason: 'Missing or invalid semantic version.' };
+  }
+  if (semver.lte(target, inst)) {
+    return { compatible: false, reason: `Target v${target} is not newer than installed v${inst}.` };
+  }
+  if (meta.minCompatibleVersion && semver.valid(meta.minCompatibleVersion) && semver.lt(inst, meta.minCompatibleVersion)) {
+    return {
+      compatible: false,
+      reason: `Requires at least v${meta.minCompatibleVersion} before installing v${target}.`,
+    };
+  }
+  return { compatible: true };
+}
 
 export function getStructuredReleaseMetadata(
   version: string | null | undefined,
-  opts?: { date?: string | null; fallbackNotes?: string | null; migrationRequired?: boolean; sizeLabel?: string }
+  opts?: {
+    appRoot?: string;
+    releasesRoot?: string;
+    date?: string | null;
+    fallbackNotes?: string | null;
+    migrationRequired?: boolean;
+    sizeBytes?: number;
+    sizeLabel?: string;
+  }
 ): StructuredReleaseMetadata {
   const cleanVer = String(version || '').replace(/^v/i, '').trim();
-  const known = KNOWN_RELEASES[cleanVer];
-  if (known) {
-    return {
-      ...known,
-      releaseDate: opts?.date ? opts.date.slice(0, 10) : known.releaseDate,
-      migrationRequired: opts?.migrationRequired ?? known.migrationRequired,
-      downloadSizeLabel: opts?.sizeLabel || known.downloadSizeLabel,
-    };
-  }
+  const disk = opts?.appRoot && cleanVer ? loadReleaseMetadataFromDisk(opts.appRoot, cleanVer, opts.releasesRoot) : null;
+
   const safeNotes = (opts?.fallbackNotes || '').replace(/chore\(production\):[^\n]*/gi, '').trim();
+  const sizeLabel =
+    opts?.sizeLabel ||
+    disk?.downloadSizeLabel ||
+    (typeof disk?.downloadSizeBytes === 'number' && disk.downloadSizeBytes > 0
+      ? `${(disk.downloadSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+      : typeof opts?.sizeBytes === 'number' && opts.sizeBytes > 0
+        ? `${(opts.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+        : 'Available on download');
+
+  const releaseType: StructuredReleaseMetadata['releaseType'] =
+    disk?.releaseType ||
+    (semver.valid(cleanVer) && semver.patch(cleanVer) > 0 ? 'Maintenance & Security Update' : 'Feature Release');
+
   return {
     version: cleanVer || 'Pending',
-    releaseDate: opts?.date ? opts.date.slice(0, 10) : 'Available now',
-    releaseTitle: cleanVer ? `BasketHunt CMS v${cleanVer} Update` : 'BasketHunt CMS Update',
-    releaseType: 'Maintenance & Security Update',
-    summary: safeNotes || 'Includes cumulative platform stability, compatibility, and security enhancements.',
-    newFeatures: [],
-    improvements: safeNotes ? [safeNotes] : ['Cumulative system reliability and compatibility updates.'],
-    bugFixes: [],
-    securityImprovements: [],
-    downloadSizeLabel: opts?.sizeLabel || 'Available on download',
-    restartRequired: true,
-    migrationRequired: opts?.migrationRequired ?? false,
-    cumulativeUpgradeSupported: true,
+    releaseDate: (opts?.date || disk?.releaseDate || '').slice(0, 10) || 'Available now',
+    releaseTitle: disk?.releaseTitle || (cleanVer ? `BasketHunt CMS v${cleanVer}` : 'BasketHunt CMS Update'),
+    releaseType,
+    summary: disk?.summary || safeNotes || 'Release summary will be available once downloaded.',
+    newFeatures: disk?.newFeatures || [],
+    improvements: disk?.improvements || (safeNotes ? [safeNotes] : []),
+    bugFixes: disk?.bugFixes || [],
+    securityImprovements: disk?.securityImprovements || [],
+    downloadSizeLabel: sizeLabel,
+    downloadSizeBytes: disk?.downloadSizeBytes ?? opts?.sizeBytes,
+    restartRequired: disk?.restartRequired ?? true,
+    migrationRequired: opts?.migrationRequired ?? disk?.migrationRequired ?? false,
+    minCompatibleVersion: disk?.minCompatibleVersion || '1.0.0',
+    // Never assume unknown future releases support cumulative upgrades unless explicitly declared
+    cumulativeUpgradeSupported: disk ? Boolean(disk.cumulativeUpgradeSupported) : false,
+    requiresSequentialFrom: disk?.requiresSequentialFrom,
+    metadataSource: disk?.metadataSource || 'unknown',
   };
 }

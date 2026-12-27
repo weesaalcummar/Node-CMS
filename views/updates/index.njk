@@ -80,11 +80,11 @@
       <div class="bh-actions-row">
         {% if activation and activation.status == 'queued' %}
         <span class="bh-pill bh-pill-blue">Update scheduled</span>
-        {% elif gitState.lastCheckStatus == 'error' %}
+        {% elif effectiveCheckStatus == 'error' %}
         <span class="bh-pill bh-pill-err">Unable to check for updates</span>
         {% elif incomingBuilds.length > 0 %}
         <span class="bh-pill bh-pill-blue">{{ incomingBuilds.length }} {{ 'update' if incomingBuilds.length == 1 else 'updates' }} available</span>
-        {% elif gitState.lastCheckStatus == 'up_to_date' %}
+        {% elif effectiveCheckStatus == 'up_to_date' %}
         <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Up to date</span>
         {% else %}
         <span class="bh-chip-subtle">Ready</span>
@@ -171,9 +171,8 @@
       </div>
       {% endif %}
 
-      <!-- Active / Pending Progress Tracker (only visible when active or pending activation) -->
-      {% if gitState.downloadStage and gitState.downloadStage != 'idle' and gitState.downloadStage != 'failed' %}
-      {% set st = gitState.downloadStage %}
+      <!-- Real Backend Execution Progress Tracker -->
+      {% if showProgressTracker %}
       <div class="bh-panel" style="margin:12px 0; background:var(--surface-muted, rgba(15,23,42,0.03));">
         <div class="bh-panel-body">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -182,23 +181,33 @@
             <span class="mono" style="font-size:12px;">{{ gitState.downloadProgress }}%</span>
             {% endif %}
           </div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:6px; font-size:12.5px;">
-            {% for step in [
-              { k: 'checking', l: '1. Checking for updates' },
-              { k: 'downloading', l: '2. Downloading update' },
-              { k: 'verifying', l: '3. Verifying update' },
-              { k: 'compatibility', l: '4. Checking system compatibility' },
-              { k: 'backup', l: '5. Creating backup' },
-              { k: 'installing', l: '6. Installing update' },
-              { k: 'database', l: '7. Updating database' },
-              { k: 'restarting', l: '8. Restarting CMS' },
-              { k: 'health', l: '9. Verifying system health' },
-              { k: 'ready', l: '10. Ready to complete' }
-            ] %}
-            <div style="padding:4px 8px; border-radius:4px; background:rgba(148,163,184,0.1);">{{ step.l }}</div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:6px; font-size:12.5px;">
+            {% for step in progressStages %}
+            <div style="padding:5px 8px; border-radius:4px; display:flex; align-items:center; justify-content:space-between; gap:6px;
+              {% if step.status == 'completed' %}background:rgba(34,197,94,0.14); color:#15803d; font-weight:600;
+              {% elif step.status == 'current' %}background:rgba(249,115,22,0.16); color:#c2410c; font-weight:700;
+              {% elif step.status == 'failed' %}background:rgba(239,68,68,0.16); color:#b91c1c; font-weight:700;
+              {% else %}background:rgba(148,163,184,0.1); color:var(--text-muted);{% endif %}">
+              <span>{{ step.label }}</span>
+              <span style="font-size:11px; text-transform:uppercase;">{{ step.status }}</span>
+            </div>
             {% endfor %}
           </div>
         </div>
+      </div>
+      {% endif %}
+
+      {% if sameVersionRepairBuild and incomingBuilds.length == 0 %}
+      <div class="bh-alert bh-alert-ok" style="margin:12px 0; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div>
+          <strong>Maintenance Build Available (v{{ sameVersionRepairBuild.version }})</strong> · A refreshed build for your current version is available if repair is needed.
+        </div>
+        {% if session.role == 'super_admin' %}
+        <form method="post" action="/super-admin/updates/git/download" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Download Maintenance Build</button>
+        </form>
+        {% endif %}
       </div>
       {% endif %}
 
@@ -262,7 +271,9 @@
                   @click="openReleaseNotes('v{{ build.meta.version }} — {{ build.meta.releaseTitle }}', {{ (build.meta.summary + '\n\nNew Features:\n- ' + (build.meta.newFeatures | join('\n- ') or 'None') + '\n\nImprovements:\n- ' + (build.meta.improvements | join('\n- ') or 'None') + '\n\nBug Fixes:\n- ' + (build.meta.bugFixes | join('\n- ') or 'None') + '\n\nSecurity:\n- ' + (build.meta.securityImprovements | join('\n- ') or 'None')) | dump }})">
                   View Release Notes
                 </button>
-                {% if build.staged and session.role == 'super_admin' %}
+                {% if not build.compat.compatible %}
+                  <span class="bh-pill bh-pill-warn">{{ build.compat.reason }}</span>
+                {% elif build.staged and session.role == 'super_admin' %}
                   <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="openActivateGit('{{ build.staged.releaseId }}')">
                     {{ icon('zap') }}
                     <span>Install Update</span>

@@ -1520,10 +1520,11 @@ export async function enqueueCommMessage(
   }
 ): Promise<{ messageId: string; status: string; jobId: string | null; deduplicated: boolean }> {
   const db = ctx.dbManager.get();
-  const idempotencyKey = (params.idempotencyKey || crypto.randomUUID()).trim();
+  const rawIdem = (params.idempotencyKey || crypto.randomUUID()).trim();
+  const idempotencyKey = `${params.tenantId}:${rawIdem}`;
   const existing = await db.query<{ message_id: string; status: string }>(
-    `SELECT message_id, status FROM ${db.table('comm_messages')} WHERE idempotency_key = ? LIMIT 1`,
-    [idempotencyKey]
+    `SELECT message_id, status FROM ${db.table('comm_messages')} WHERE tenant_id = ? AND idempotency_key = ? LIMIT 1`,
+    [params.tenantId, idempotencyKey]
   );
   if (existing.rows[0]) {
     return { messageId: existing.rows[0].message_id, status: existing.rows[0].status, jobId: null, deduplicated: true };
@@ -1588,6 +1589,10 @@ export async function enqueueCommMessage(
       body: params.body,
       idempotencyKey,
     },
+  });
+
+  setImmediate(() => {
+    void ctx.jobsCache.processNextBatch(5).catch(() => {});
   });
 
   return { messageId, status: 'queued', jobId: job.jobId, deduplicated: false };

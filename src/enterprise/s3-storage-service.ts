@@ -845,7 +845,7 @@ export interface StorageMigrationCheckpoint {
   completed: number;
   failed: number;
   lastFileId: string | null;
-  migratedFileIds: string[];
+  migratedFiles: Array<{ fileId: string; originalStorageRef: string; originalProvider: string }>;
   updatedAt: string;
 }
 
@@ -931,7 +931,7 @@ export async function runCheckpointedCloudMigration(
         completed: 0,
         failed: 0,
         lastFileId: null,
-        migratedFileIds: [],
+        migratedFiles: [],
         updatedAt: new Date().toISOString(),
       };
   await saveStorageMigrationCheckpoint(ctx, tenantId, state);
@@ -985,7 +985,11 @@ export async function runCheckpointedCloudMigration(
       );
       state.completed++;
       state.lastFileId = row.file_id;
-      state.migratedFileIds.push(row.file_id);
+      state.migratedFiles.push({
+        fileId: row.file_id,
+        originalStorageRef: row.storage_ref,
+        originalProvider: 'local',
+      });
       processed++;
       state.updatedAt = new Date().toISOString();
       await saveStorageMigrationCheckpoint(ctx, tenantId, state);
@@ -1003,25 +1007,18 @@ export async function runCheckpointedCloudMigration(
 
 export async function rollbackCloudMigration(ctx: AppContext, tenantId: string): Promise<{ reverted: number }> {
   const cp = await getStorageMigrationCheckpoint(ctx, tenantId);
-  if (!cp || cp.migratedFileIds.length === 0) return { reverted: 0 };
+  if (!cp || cp.migratedFiles.length === 0) return { reverted: 0 };
   const db = ctx.dbManager.get();
   const mediaRoot = path.resolve(ctx.paths.storageDir, 'media');
   let reverted = 0;
-  for (const fileId of cp.migratedFileIds) {
-    const r = await db.query<{ original_name: string }>(
-      `SELECT original_name FROM ${db.table('storage_files')} WHERE file_id = ? AND tenant_id = ? LIMIT 1`,
-      [fileId, tenantId]
+  for (const entry of cp.migratedFiles) {
+    const localPath = path.resolve(mediaRoot, entry.originalStorageRef);
+    if (!localPath.startsWith(mediaRoot + path.sep) || !fs.existsSync(localPath)) continue;
+    await db.query(
+      `UPDATE ${db.table('storage_files')} SET provider = ?, storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
+      [entry.originalProvider, entry.originalStorageRef, entry.fileId, tenantId]
     );
-    const tenantDir = path.join(mediaRoot, tenantId);
-    if (!fs.existsSync(tenantDir) || !r.rows[0]) continue;
-    const match = fs.readdirSync(tenantDir).find((f) => f.startsWith(fileId) || f.includes(fileId));
-    if (match) {
-      await db.query(
-        `UPDATE ${db.table('storage_files')} SET provider = 'local', storage_ref = ?, bucket = NULL WHERE file_id = ? AND tenant_id = ?`,
-        [path.join(tenantId, match), fileId, tenantId]
-      );
-      reverted++;
-    }
+    reverted++;
   }
   cp.status = 'rolled_back';
   cp.updatedAt = new Date().toISOString();

@@ -6,7 +6,7 @@ import { resolveActiveTenant } from './enterprise-context.js';
 import { probeFullHealth } from '../core/health-service.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
-import { dispatchSubChannelMessage, handleCommDeliveryWebhook } from './comm-email-service.js';
+import { enqueueCommMessage, handleCommDeliveryWebhook } from './comm-email-service.js';
 import { reconcileTenantStorage, signStorageDownloadToken } from './s3-storage-service.js';
 import { hasPermission } from './rbac-service.js';
 
@@ -441,7 +441,7 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
     return reply.code(outcome.statusCode).send(outcome.body);
   });
 
-  // Scoped Communication API (v1.1.5)
+  // Scoped Communication API (v1.1.5) — routes all channels including email through persistent outbox
   app.post('/api/v1/communication/send', async (req, reply) => {
     const caller = await authenticateApiCaller(req, reply, ctx);
     if (!caller) return;
@@ -451,23 +451,24 @@ export function registerApiRoutes(app: FastifyInstance, ctx: AppContext): void {
     const body = (req.body || {}) as Record<string, string>;
     const channel = String(body.channel || '').toLowerCase();
     const recipient = String(body.recipient || '').trim();
+    const subject = String(body.subject || 'BasketHunt CMS Notification').trim();
     const messageBody = String(body.body || '').trim();
-    if (!['sms', 'whatsapp', 'voice'].includes(channel) || !recipient || !messageBody) {
-      return reply.code(400).send({ error: 'channel (sms|whatsapp|voice), recipient, and body are required.' });
+    if (!['email', 'sms', 'whatsapp', 'voice'].includes(channel) || !recipient || !messageBody) {
+      return reply.code(400).send({ error: 'channel (email|sms|whatsapp|voice), recipient, and body are required.' });
     }
     const idem = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : body.idempotency_key;
     try {
-      const res = await dispatchSubChannelMessage(ctx, {
+      const res = await enqueueCommMessage(ctx, {
         tenantId: caller.tenantId,
-        channelKey: channel as 'sms' | 'whatsapp' | 'voice',
+        channelKey: channel as 'email' | 'sms' | 'whatsapp' | 'voice',
         recipient,
+        subject,
         body: messageBody,
         idempotencyKey: idem,
-        actorEmail: caller.actor,
       });
-      return reply.send({ ok: true, tenantId: caller.tenantId, ...res });
+      return reply.code(res.status === 'suppressed' ? 200 : 202).send({ ok: true, tenantId: caller.tenantId, ...res });
     } catch (err) {
-      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : 'Dispatch failed.' });
+      return reply.code(400).send({ ok: false, error: err instanceof Error ? err.message : 'Outbox enqueue failed.' });
     }
   });
 

@@ -221,6 +221,24 @@ fs.writeFileSync(
 );
 fs.writeFileSync(path.join(outDir, 'VERSION'), `${version}\n`);
 fs.writeFileSync(
+  path.join(outDir, 'release-metadata.json'),
+  JSON.stringify(
+    {
+      version,
+      releaseDate: buildTimestampUtc.slice(0, 10),
+      releaseTitle: `BasketHunt CMS v${version}`,
+      releaseType: 'Feature Release',
+      summary: `BasketHunt Enterprise CMS v${version} compiled production release.`,
+      minCompatibleVersion: '1.0.0',
+      cumulativeUpgradeSupported: true,
+      restartRequired: true,
+      migrationRequired: fs.existsSync(path.join(ROOT, 'migrations')) && fs.readdirSync(path.join(ROOT, 'migrations')).length > 0,
+    },
+    null,
+    2
+  ) + '\n'
+);
+fs.writeFileSync(
   path.join(outDir, 'BUILD-INFO.json'),
   JSON.stringify(
     {

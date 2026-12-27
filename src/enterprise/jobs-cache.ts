@@ -137,7 +137,8 @@ export class JobsAndCacheService {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const exhausted = attempts >= Number(job.max_attempts);
-        const retryAt = new Date(Date.now() + Math.min(300, 15 * 2 ** attempts) * 1000).toISOString();
+        const baseMs = Number(process.env.BH_JOB_RETRY_BASE_MS || '15000');
+        const retryAt = new Date(Date.now() + Math.min(300_000, baseMs * 2 ** attempts)).toISOString();
         await db.query(
           `UPDATE ${db.table('background_jobs')}
               SET status = ?, attempts = ?, error_message = ?, scheduled_for = ?
