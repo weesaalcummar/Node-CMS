@@ -44,6 +44,7 @@ import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
 export async function createCmsApp(options = {}) {
@@ -197,10 +198,7 @@ export async function createCmsApp(options = {}) {
         return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
     });
     app.decorateReply('view', function (template, data = {}) {
-        const html = env.render(template, {
-            ...data,
-            productName: data.productName ?? PRODUCT_NAME,
-        });
+        const html = env.render(template, buildViewContext(data));
         return this.type('text/html; charset=utf-8').send(html);
     });
     // Security headers compatible with HTMX, Alpine.js, and reverse proxy / preview iframes

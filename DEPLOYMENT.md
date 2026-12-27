@@ -1,4 +1,4 @@
-# BasketHunt Enterprise CMS v1.1.3 — Production Deployment Guide
+# BasketHunt Enterprise CMS v1.1.4 — Production Deployment Guide
 
 This `production` branch contains **only** the precompiled application, compiled database migrations, runtime templates/assets, PM2 ecosystem configuration, and production package manifests.
 
