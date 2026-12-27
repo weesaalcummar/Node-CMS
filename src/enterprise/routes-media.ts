@@ -89,6 +89,7 @@ async function renderMediaLibraryPage(
     q?: string;
     view?: string;
     selected?: string;
+    item?: string;
     status?: string;
     msg?: string;
     error?: string;
@@ -119,10 +120,13 @@ async function renderMediaLibraryPage(
     getStorageState(ctx),
   ]);
 
-  const selectedId = String(query.selected || '').trim();
+  const selectedId = String(query.selected || query.item || '').trim();
   const selectedItem =
     (selectedId ? items.find((i) => i.file_id === selectedId) || (await ctx.media.getMediaItem(selectedId, tenantId)) : null) ||
     null;
+  const selectedIdx = selectedItem ? items.findIndex((i) => i.file_id === selectedItem.file_id) : -1;
+  const prevItemId = selectedIdx > 0 ? items[selectedIdx - 1]?.file_id || null : null;
+  const nextItemId = selectedIdx >= 0 && selectedIdx < items.length - 1 ? items[selectedIdx + 1]?.file_id || null : null;
 
   const statusMessages: Record<string, string> = {
     uploaded: 'Media uploaded and cataloged in Media Library.',
@@ -145,6 +149,9 @@ async function renderMediaLibraryPage(
     stats,
     storageState,
     selectedItem,
+    selectedIndex: selectedIdx >= 0 ? selectedIdx + 1 : 0,
+    prevItemId,
+    nextItemId,
     viewMode,
     filters: {
       type: typeFilter,
@@ -256,7 +263,9 @@ async function handleMediaMetadataUpdate(
     isDecorative: body.is_decorative === 'on' || body.is_decorative === 'true' || body.is_decorative === '1',
     visibility: body.visibility === 'public' ? 'public' : 'private',
   });
+  const wantsJson = String(req.headers.accept || '').includes('application/json');
   if (!updated) {
+    if (wantsJson) return reply.code(404).send({ ok: false, error: 'Media item not found in active tenant.' });
     return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Media item not found in active tenant.'));
   }
 
@@ -268,6 +277,9 @@ async function handleMediaMetadataUpdate(
     summary: `Updated Media metadata for ${updated.original_name} (visibility: ${updated.visibility})`,
   });
 
+  if (wantsJson) {
+    return reply.send({ ok: true, item: updated });
+  }
   return reply.redirect(`${mediaBasePath}?status=updated&selected=${encodeURIComponent(updated.file_id)}`);
 }
 
@@ -575,6 +587,26 @@ export function registerMediaRoutes(app: FastifyInstance, ctx: AppContext): void
   });
   app.post('/super-admin/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
   app.post('/super-admin/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
+
+  // On-demand attachment JSON endpoint for Media Library modal
+  const handleGetMediaItemJson = async (req: FastifyRequest, reply: FastifyReply, panelMode: PanelMode) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+    const tenantId = enterprise.activeTenant.tenant_id;
+    if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+      return reply.code(403).send({ ok: false, error: 'Unauthorized tenant scope.' });
+    }
+    const { fileId } = req.params as { fileId: string };
+    const item = await ctx.media.getMediaItem(fileId, tenantId);
+    if (!item) {
+      return reply.code(404).send({ ok: false, error: 'Media item not found.' });
+    }
+    return reply.send({ ok: true, item });
+  };
+  app.get('/super-admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'super_admin'));
+  app.get('/admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'tenant_admin'));
 
   // Media Picker JSON endpoint (used by Super Admin Design picker modal)
   app.get('/super-admin/media/picker', async (req, reply) => {

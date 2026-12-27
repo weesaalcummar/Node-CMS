@@ -160,9 +160,9 @@
     </div>
   </section>
 
-  <div class="{% if selectedItem %}bh-media-workspace{% endif %}">
-    {# Main Grid or List View #}
-    <div class="bh-media-main">
+  <div>
+    {# Main Grid or List View (never pushed down by inline panel) #}
+    <div class="bh-media-main" data-media-base="{{ mediaBasePath }}" data-media-ids='[{% for item in items %}"{{ item.file_id }}"{% if not loop.last %},{% endif %}{% endfor %}]'>
       {% if items and items.length %}
         {% if viewMode == 'list' %}
         <section class="bh-panel">
@@ -183,7 +183,7 @@
                 {% for item in items %}
                 <tr class="{% if selectedItem and selectedItem.file_id == item.file_id %}bh-row-selected{% endif %}">
                   <td>
-                    <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" class="bh-media-list-asset">
+                    <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" data-media-open="{{ item.file_id }}" class="bh-media-list-asset">
                       <span class="bh-media-list-thumb">
                         {% if item.isImage %}
                         <img src="{{ item.thumb150Url or item.previewUrl }}" alt="{{ item.alt_text or item.title }}" width="40" height="40" loading="lazy" decoding="async" />
@@ -212,7 +212,7 @@
                   <td class="num mono">{{ item.created_at | datefmt(timezone) }}</td>
                   <td class="num">
                     <div class="bh-actions-row" style="justify-content:flex-end; gap:6px;">
-                      <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('eye') }}<span>Inspect</span></a>
+                      <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=list&selected={{ item.file_id }}" data-media-open="{{ item.file_id }}" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('eye') }}<span>Inspect</span></a>
                       <a href="{{ item.deliveryUrl }}?download=1" class="bh-btn bh-btn-soft bh-btn-sm" title="Download">{{ icon('download') }}</a>
                     </div>
                   </td>
@@ -227,6 +227,8 @@
           {% for item in items %}
           <a
             href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view=grid&selected={{ item.file_id }}"
+            data-media-open="{{ item.file_id }}"
+            data-media-card="{{ item.file_id }}"
             class="bh-media-card {% if selectedItem and selectedItem.file_id == item.file_id %}selected{% endif %}"
           >
             <div class="bh-media-thumb-box">
@@ -274,177 +276,540 @@
       {% endif %}
     </div>
 
-    {# Sticky WordPress-Style Attachment Details Inspector #}
-    {% if selectedItem %}
-    <aside class="bh-media-inspector bh-panel" aria-label="Attachment details">
-      <div class="bh-panel-header">
-        <h2 class="bh-panel-title">{{ icon('eye') }}<span>Attachment Details</span></h2>
-        <a href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}" class="bh-btn bh-btn-soft bh-btn-sm" aria-label="Close details">{{ icon('x') }}</a>
-      </div>
-
-      <div class="bh-panel-body">
-        {# Preview Stage #}
-        <div class="bh-media-preview-stage">
-          {% if selectedItem.isImage %}
-          <img
-            src="{{ selectedItem.med640Url or selectedItem.previewUrl }}"
-            srcset="{{ selectedItem.thumbnailUrl }} 320w, {{ selectedItem.med640Url }} 640w, {{ selectedItem.lg1280Url }} 1280w"
-            sizes="(max-width: 900px) 100vw, 420px"
-            alt="{{ selectedItem.alt_text or selectedItem.title }}"
-            decoding="async"
-          />
-          {% elif selectedItem.isVideo %}
-          <video controls preload="metadata" src="{{ selectedItem.previewUrl }}"></video>
-          {% elif selectedItem.isAudio %}
-          <audio controls preload="metadata" src="{{ selectedItem.previewUrl }}" style="width:100%;"></audio>
-          {% else %}
-          <div class="bh-media-thumb-icon">
-            {{ icon('file-text') }}
-            <span>{{ selectedItem.mime_type }}</span>
+    {# Centered Responsive Attachment Details Modal (also works as server-rendered non-JS fallback) #}
+    <div
+      id="bh-media-modal-backdrop"
+      class="bh-media-modal-backdrop"
+      {% if not selectedItem %}style="display:none;" hidden{% endif %}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="bh-media-modal-title"
+    >
+      <div class="bh-media-modal" id="bh-media-modal">
+        {# Fixed Modal Header #}
+        <div class="bh-media-modal-header">
+          <div class="bh-media-modal-title-wrap">
+            <h2 class="bh-media-modal-title" id="bh-media-modal-title">{{ selectedItem.title if selectedItem else 'Attachment Details' }}</h2>
+            <span class="bh-media-modal-pos tabular" id="bh-media-modal-pos">
+              {% if selectedItem and selectedIndex %}{{ selectedIndex }} of {{ items.length }}{% endif %}
+            </span>
           </div>
-          {% endif %}
+          <div class="bh-actions-row" style="gap:6px; flex-shrink:0;">
+            <a
+              id="bh-media-prev-btn"
+              href="{% if prevItemId %}{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}&selected={{ prevItemId }}{% else %}#{% endif %}"
+              class="bh-btn bh-btn-soft bh-btn-sm"
+              aria-label="Previous media"
+              {% if not prevItemId %}aria-disabled="true" style="opacity:0.45; pointer-events:none;"{% endif %}
+            >‹ Prev</a>
+            <a
+              id="bh-media-next-btn"
+              href="{% if nextItemId %}{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}&selected={{ nextItemId }}{% else %}#{% endif %}"
+              class="bh-btn bh-btn-soft bh-btn-sm"
+              aria-label="Next media"
+              {% if not nextItemId %}aria-disabled="true" style="opacity:0.45; pointer-events:none;"{% endif %}
+            >Next ›</a>
+            <a
+              id="bh-media-close-btn"
+              href="{{ mediaBasePath }}?type={{ filters.type }}&source={{ filters.source }}&provider={{ filters.provider }}&q={{ filters.q | urlencode }}&view={{ viewMode }}"
+              class="bh-btn bh-btn-soft bh-btn-sm"
+              aria-label="Close attachment modal"
+            >{{ icon('x') }}</a>
+          </div>
         </div>
 
-        {# Protected CMS Media Route Copy Rows #}
-        <div class="bh-form-stack" style="gap:8px; margin-bottom:14px;">
-          <div>
-            <label class="bh-label">Protected CMS Media Route</label>
-            <div class="bh-copy-row">
-              <input type="text" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.deliveryUrl }}" />
-              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="copyRoute('priv', '{{ selectedItem.deliveryUrl }}')">
-                {{ icon('copy') }}
-                <span x-text="copiedKey === 'priv' ? 'Copied' : 'Copy'">Copy</span>
-              </button>
+        {# 2-Column Responsive Body #}
+        <div class="bh-media-modal-body">
+          {# Left Preview Area (58%) #}
+          <div class="bh-media-modal-preview">
+            <div class="bh-media-modal-preview-stage" id="bh-media-preview-stage">
+              {% if selectedItem %}
+                {% if selectedItem.isImage %}
+                <img
+                  id="bh-media-preview-img"
+                  src="{{ selectedItem.med640Url or selectedItem.previewUrl }}"
+                  srcset="{{ selectedItem.thumbnailUrl }} 320w, {{ selectedItem.med640Url }} 640w, {{ selectedItem.lg1280Url }} 1280w"
+                  sizes="(max-width: 900px) 100vw, 640px"
+                  alt="{{ selectedItem.alt_text or selectedItem.title }}"
+                  decoding="async"
+                />
+                {% elif selectedItem.isVideo %}
+                <video controls preload="metadata" src="{{ selectedItem.previewUrl }}"></video>
+                {% elif selectedItem.isAudio %}
+                <audio controls preload="metadata" src="{{ selectedItem.previewUrl }}" style="width:100%; max-width:420px;"></audio>
+                {% elif selectedItem.isPdf %}
+                <iframe src="{{ selectedItem.previewUrl }}" title="{{ selectedItem.title }}" style="width:100%; height:100%; border:none;"></iframe>
+                {% else %}
+                <div class="bh-media-thumb-icon" style="color:#e2e8f0;">
+                  {{ icon('file-text') }}
+                  <span>{{ selectedItem.mime_type }}</span>
+                </div>
+                {% endif %}
+              {% endif %}
+            </div>
+            <div class="bh-media-modal-preview-controls" id="bh-media-preview-controls">
+              <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+              <button type="button" data-zoom="fit" aria-label="Fit to screen">Fit</button>
+              <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+              <button type="button" data-zoom="fullscreen" aria-label="Fullscreen preview">Fullscreen</button>
             </div>
           </div>
-          {% if selectedItem.publicUrl %}
-          <div>
-            <label class="bh-label">Public CDN/Gateway Route</label>
-            <div class="bh-copy-row">
-              <input type="text" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.publicUrl }}" />
-              <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="copyRoute('pub', '{{ selectedItem.publicUrl }}')">
-                {{ icon('copy') }}
-                <span x-text="copiedKey === 'pub' ? 'Copied' : 'Copy'">Copy</span>
-              </button>
+
+          {# Right Details & Editing Area (42%) #}
+          <div class="bh-media-modal-details">
+            <div class="bh-media-modal-tabs" role="tablist">
+              <button type="button" class="bh-media-tab-btn active" role="tab" aria-selected="true" data-media-tab="details">Details</button>
+              <button type="button" class="bh-media-tab-btn" role="tab" aria-selected="false" data-media-tab="optimization">Optimization</button>
+              <button type="button" class="bh-media-tab-btn" role="tab" aria-selected="false" data-media-tab="usage">Usage &amp; Branding</button>
+              <button type="button" class="bh-media-tab-btn" role="tab" aria-selected="false" data-media-tab="technical">Technical</button>
+            </div>
+
+            <div class="bh-media-modal-scroll">
+              <div id="bh-media-save-feedback" class="bh-alert bh-alert-ok" style="display:none; margin-bottom:10px;" role="status"></div>
+
+              {# TAB A: Details #}
+              <div data-media-panel="details">
+                <form
+                  id="bh-media-edit-form"
+                  method="post"
+                  action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/update{% endif %}"
+                  class="bh-form-stack"
+                  style="gap:10px;"
+                >
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                  <div class="bh-field">
+                    <label class="bh-label" for="bh-m-title">Title</label>
+                    <input type="text" id="bh-m-title" name="title" class="bh-input" value="{{ selectedItem.title if selectedItem else '' }}" required />
+                  </div>
+                  <div class="bh-field">
+                    <label class="bh-label" for="bh-m-alt">
+                      Alternative Text
+                      {% if selectedItem and selectedItem.needsReview %}<span class="bh-pill bh-pill-warn">Alt text needs review</span>{% endif %}
+                    </label>
+                    <input type="text" id="bh-m-alt" name="alt_text" class="bh-input" value="{{ selectedItem.alt_text if selectedItem else '' }}" placeholder="Describe image for screen readers" />
+                    <label class="bh-hint" style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+                      <input type="checkbox" id="bh-m-decorative" name="is_decorative" {% if selectedItem and selectedItem.isDecorative %}checked{% endif %} />
+                      <span>Decorative image (intentionally empty alt text)</span>
+                    </label>
+                  </div>
+                  <div class="bh-field">
+                    <label class="bh-label" for="bh-m-visibility">Visibility</label>
+                    <select id="bh-m-visibility" name="visibility" class="bh-select">
+                      <option value="private" {% if not selectedItem or selectedItem.visibility != 'public' %}selected{% endif %}>Private (Tenant &amp; IP Restricted)</option>
+                      <option value="public" {% if selectedItem and selectedItem.visibility == 'public' %}selected{% endif %}>Public (/media/public/:id)</option>
+                    </select>
+                  </div>
+                  <div class="bh-field">
+                    <label class="bh-label" for="bh-m-caption">Caption</label>
+                    <textarea id="bh-m-caption" name="caption" class="bh-textarea" rows="2">{{ selectedItem.caption if selectedItem else '' }}</textarea>
+                  </div>
+                  <div class="bh-field">
+                    <label class="bh-label" for="bh-m-description">Description</label>
+                    <textarea id="bh-m-description" name="description" class="bh-textarea" rows="2">{{ selectedItem.description if selectedItem else '' }}</textarea>
+                  </div>
+                </form>
+              </div>
+
+              {# TAB B: Optimization #}
+              <div data-media-panel="optimization" style="display:none;">
+                <div id="bh-media-opt-box" class="bh-form-stack" style="gap:10px;">
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12.5px; padding:10px 12px; border:1px solid var(--border-hairline); border-radius:var(--radius-sm); background:var(--bg-subtle, rgba(15,23,42,0.03));">
+                    <div><span class="bh-hint">Status</span><div id="bh-m-opt-status" style="font-weight:600; text-transform:capitalize;">{{ (selectedItem.optimizationStatus | replace('_', ' ')) if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Original File Size</span><div id="bh-m-opt-orig" class="tabular" style="font-weight:600;">{{ selectedItem.sizeFormatted if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">640px WebP Preview Size</span><div id="bh-m-opt-size" class="tabular" style="font-weight:600;">{{ (selectedItem.optimizedSizeFormatted or 'Pending') if selectedItem else '—' }}</div></div>
+                    <div><span class="bh-hint">Transfer Savings (Preview vs Original)</span><div id="bh-m-opt-savings" class="tabular" style="font-weight:600;">{{ (selectedItem.savingsPercent ~ '%') if selectedItem else '—' }}</div></div>
+                  </div>
+                  <div class="bh-hint" style="font-size:11.5px;">
+                    Transfer savings compare the delivered WebP preview variant against the original upload. Total storage includes the preserved original plus generated WebP variants (150px, 320px, 640px, 1280px).
+                  </div>
+                  <form id="bh-media-reopt-form" method="post" action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/reoptimize{% endif %}">
+                    <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                    <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Re-optimize Image</span></button>
+                  </form>
+                </div>
+              </div>
+
+              {# TAB C: Usage & Branding #}
+              <div data-media-panel="usage" style="display:none;">
+                <div class="bh-form-stack" style="gap:12px;">
+                  <div>
+                    <label class="bh-label">Protected CMS Media Route</label>
+                    <div class="bh-copy-row">
+                      <input type="text" id="bh-m-delivery-url" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.deliveryUrl if selectedItem else '' }}" />
+                      <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" id="bh-m-copy-priv">Copy</button>
+                    </div>
+                  </div>
+                  <div id="bh-m-public-url-wrap" {% if not selectedItem or not selectedItem.publicUrl %}style="display:none;"{% endif %}>
+                    <label class="bh-label">Public CDN/Gateway Route</label>
+                    <div class="bh-copy-row">
+                      <input type="text" id="bh-m-public-url" readonly class="bh-input bh-select-compact mono" value="{{ selectedItem.publicUrl if selectedItem else '' }}" />
+                      <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" id="bh-m-copy-pub">Copy</button>
+                    </div>
+                  </div>
+                  <div class="bh-inspector-section" id="bh-m-branding-wrap" {% if selectedItem and not selectedItem.isImage %}style="display:none;"{% endif %}>
+                    <div class="bh-label" style="margin-bottom:6px;">Use as Tenant Branding</div>
+                    <form id="bh-media-branding-form" method="post" action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/use-branding{% endif %}" class="bh-actions-row">
+                      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                      <input type="hidden" name="redirect_to" value="{{ mediaBasePath }}" />
+                      <select name="slot" class="bh-select bh-select-compact" style="flex:1;">
+                        <option value="header_logo">Top-Left Header Logo</option>
+                        <option value="collapse_logo">Collapsed Sidebar Icon</option>
+                        <option value="favicon">Site Icon (Favicon)</option>
+                      </select>
+                      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('palette') }}<span>Apply</span></button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+
+              {# TAB D: Technical Information (Collapsed by Default) #}
+              <div data-media-panel="technical" style="display:none;">
+                <details id="bh-m-tech-details">
+                  <summary style="cursor:pointer; font-weight:600; font-size:12.5px; margin-bottom:10px;">Technical Metadata (Click to expand)</summary>
+                  <div class="bh-kv-list" id="bh-m-tech-kv">
+                    <div class="bh-kv-row"><span class="bh-kv-key">File ID</span><span class="bh-kv-val mono" id="bh-m-t-id">{{ selectedItem.file_id if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Filename</span><span class="bh-kv-val mono" id="bh-m-t-name">{{ selectedItem.original_name if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">MIME / Size</span><span class="bh-kv-val mono" id="bh-m-t-mime">{{ (selectedItem.mime_type ~ ' · ' ~ selectedItem.sizeFormatted) if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Dimensions</span><span class="bh-kv-val mono" id="bh-m-t-dims">{{ (selectedItem.dimensionsText or '—') if selectedItem else '—' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Storage Provider</span><span class="bh-kv-val mono" id="bh-m-t-provider">{{ selectedItem.provider if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Uploaded By</span><span class="bh-kv-val mono" id="bh-m-t-owner">{{ selectedItem.owner_email if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Uploaded</span><span class="bh-kv-val mono" id="bh-m-t-date">{{ (selectedItem.created_at | datefmt(timezone)) if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">Optimization</span><span class="bh-kv-val mono" id="bh-m-t-proc">{{ selectedItem.processing_status if selectedItem else '' }}</span></div>
+                    <div class="bh-kv-row"><span class="bh-kv-key">SHA-256</span><span class="bh-kv-val mono" id="bh-m-t-sha">{{ (selectedItem.checksum_sha256 | shortid(18) ~ '…') if selectedItem else '' }}</span></div>
+                  </div>
+                </details>
+              </div>
             </div>
           </div>
-          {% endif %}
         </div>
 
-        {% if selectedItem.isImage %}
-        <div class="bh-inspector-section" style="margin-bottom:14px; padding:10px 12px; border:1px solid var(--border-hairline); border-radius:var(--radius-sm); background:var(--bg-subtle, rgba(15,23,42,0.03));">
-          <div class="bh-label" style="margin-bottom:6px;">Image Optimization</div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px; margin-bottom:8px;">
-            <div><span style="color:var(--text-muted);">Status:</span> <strong style="text-transform:capitalize;">{{ selectedItem.optimizationStatus | replace('_', ' ') }}</strong></div>
-            <div><span style="color:var(--text-muted);">Original:</span> <strong class="tabular">{{ selectedItem.sizeFormatted }}</strong></div>
-            <div><span style="color:var(--text-muted);">Optimized:</span> <strong class="tabular">{{ selectedItem.optimizedSizeFormatted or 'Pending' }}</strong></div>
-            <div><span style="color:var(--text-muted);">Savings:</span> <strong class="tabular">{{ selectedItem.savingsPercent }}%</strong></div>
+        {# Fixed Action Footer #}
+        <div class="bh-media-modal-footer">
+          <div class="bh-actions-row" style="gap:8px; flex-wrap:wrap;">
+            <button type="submit" form="bh-media-edit-form" id="bh-media-save-btn" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Changes</span></button>
+            <a id="bh-media-download-btn" href="{% if selectedItem %}{{ selectedItem.deliveryUrl }}?download=1{% else %}#{% endif %}" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('download') }}<span>Download</span></a>
+            <a id="bh-media-open-btn" href="{% if selectedItem %}{{ selectedItem.deliveryUrl }}{% else %}#{% endif %}" target="_blank" rel="noopener" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('external-link') }}<span>Open Original</span></a>
+            <details class="bh-popover-wrap" id="bh-media-more-menu" style="position:relative;">
+              <summary class="bh-btn bh-btn-soft bh-btn-sm" style="list-style:none; cursor:pointer;">More Actions ▾</summary>
+              <div style="position:absolute; bottom:100%; left:0; margin-bottom:6px; min-width:200px; background:var(--bg-surface); border:1px solid var(--border-hairline); border-radius:var(--radius-md); box-shadow:0 8px 24px rgba(15,23,42,0.16); padding:6px; z-index:20;">
+                <form id="bh-media-regen-form" method="post" action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/regenerate-metadata{% endif %}" style="margin:0;">
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                  <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm" style="width:100%; justify-content:flex-start;">Regenerate Metadata</button>
+                </form>
+              </div>
+            </details>
           </div>
-          <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/reoptimize" style="margin:0;">
-            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Re-optimize Image</span></button>
-          </form>
-        </div>
-        {% endif %}
-
-        {# Editable Metadata Form #}
-        <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/update" class="bh-form-stack" style="gap:10px; margin-bottom:14px;">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <div class="bh-field">
-            <label class="bh-label">Title</label>
-            <input type="text" name="title" class="bh-input" value="{{ selectedItem.title }}" required />
-          </div>
-          <div class="bh-field">
-            <label class="bh-label">Alternative Text {% if selectedItem.needsReview %}<span class="bh-pill bh-pill-warn">Alt text needs review</span>{% endif %}</label>
-            <input type="text" name="alt_text" class="bh-input" value="{{ selectedItem.alt_text }}" placeholder="Describe image for screen readers" />
-            <label class="bh-hint" style="display:flex; align-items:center; gap:6px; margin-top:4px;">
-              <input type="checkbox" name="is_decorative" {% if selectedItem.isDecorative %}checked{% endif %} />
-              <span>Decorative image (intentionally empty alt text)</span>
-            </label>
-          </div>
-          <div class="bh-field">
-            <label class="bh-label">Visibility</label>
-            <select name="visibility" class="bh-select">
-              <option value="private" {% if selectedItem.visibility != 'public' %}selected{% endif %}>Private (Tenant &amp; IP Restricted)</option>
-              <option value="public" {% if selectedItem.visibility == 'public' %}selected{% endif %}>Public (/media/public/:id)</option>
-            </select>
-          </div>
-          <div class="bh-field">
-            <label class="bh-label">Caption</label>
-            <textarea name="caption" class="bh-textarea" rows="2">{{ selectedItem.caption }}</textarea>
-          </div>
-          <div class="bh-field">
-            <label class="bh-label">Description</label>
-            <textarea name="description" class="bh-textarea" rows="2">{{ selectedItem.description }}</textarea>
-          </div>
-          <div class="bh-actions-row">
-            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Media Details</span></button>
-          </div>
-        </form>
-        <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/regenerate-metadata" style="margin-bottom:14px;">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Regenerate Metadata</span></button>
-        </form>
-
-        {# Assign Image to Tenant Branding Slot #}
-        {% if selectedItem.isImage %}
-        <div class="bh-inspector-section">
-          <div class="bh-label" style="margin-bottom:6px;">Use as Tenant Branding</div>
-          <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/use-branding" class="bh-actions-row">
-            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-            <input type="hidden" name="redirect_to" value="{{ mediaBasePath }}" />
-            <select name="slot" class="bh-select bh-select-compact" style="flex:1;">
-              <option value="header_logo">Top-Left Header Logo</option>
-              <option value="collapse_logo">Collapsed Sidebar Icon</option>
-              <option value="favicon">Site Icon (Favicon)</option>
-            </select>
-            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('palette') }}<span>Apply</span></button>
-          </form>
-        </div>
-        {% endif %}
-
-        {# Technical Details #}
-        <div class="bh-inspector-section">
-          <div class="bh-kv-list">
-            <div class="bh-kv-row"><span class="bh-kv-key">File ID</span><span class="bh-kv-val mono">{{ selectedItem.file_id }}</span></div>
-            <div class="bh-kv-row"><span class="bh-kv-key">Filename</span><span class="bh-kv-val mono">{{ selectedItem.original_name }}</span></div>
-            <div class="bh-kv-row"><span class="bh-kv-key">MIME / Size</span><span class="bh-kv-val mono">{{ selectedItem.mime_type }} · {{ selectedItem.sizeFormatted }}</span></div>
-            {% if selectedItem.dimensionsText %}
-            <div class="bh-kv-row"><span class="bh-kv-key">Dimensions</span><span class="bh-kv-val mono">{{ selectedItem.dimensionsText }}</span></div>
-            {% endif %}
-            <div class="bh-kv-row"><span class="bh-kv-key">Uploaded By</span><span class="bh-kv-val mono">{{ selectedItem.owner_email }}</span></div>
-            <div class="bh-kv-row"><span class="bh-kv-key">Uploaded</span><span class="bh-kv-val mono">{{ selectedItem.created_at | datefmt(timezone) }}</span></div>
-            {% if selectedItem.processing_status %}
-            <div class="bh-kv-row"><span class="bh-kv-key">Optimization</span><span class="bh-kv-val mono">{{ selectedItem.processing_status }}</span></div>
-            {% endif %}
-            <div class="bh-kv-row"><span class="bh-kv-key">SHA-256</span><span class="bh-kv-val mono">{{ selectedItem.checksum_sha256 | shortid(18) }}…</span></div>
-          </div>
-        </div>
-
-        {# Action Footer #}
-        <div class="bh-inspector-footer">
-          <div class="bh-actions-row">
-            <a href="{{ selectedItem.deliveryUrl }}?download=1" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('download') }}<span>Download</span></a>
-            {% if selectedItem.isImage or selectedItem.isVideo or selectedItem.isPdf %}
-            <a href="{{ selectedItem.previewUrl }}" target="_blank" rel="noopener" class="bh-btn bh-btn-soft bh-btn-sm">{{ icon('external-link') }}<span>Open</span></a>
-            {% endif %}
-          </div>
-          <div style="margin-top:10px;">
-            <template x-if="!confirmDelete">
-              <button type="button" class="bh-btn bh-btn-danger bh-btn-sm" style="width:100%;" @click="confirmDelete = true">{{ icon('trash') }}<span>Delete Permanently</span></button>
-            </template>
-            <template x-if="confirmDelete">
-              <form method="post" action="{{ mediaBasePath }}/{{ selectedItem.file_id }}/delete" class="bh-actions-row" style="margin:0;">
-                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-                <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm" style="flex:1;">Confirm Delete</button>
-                <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="confirmDelete = false">Cancel</button>
-              </form>
-            </template>
+          <div class="bh-actions-row" style="gap:6px;">
+            <button type="button" id="bh-media-del-trigger" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('trash') }}<span>Delete Permanently</span></button>
+            <form id="bh-media-del-form" method="post" action="{% if selectedItem %}{{ mediaBasePath }}/{{ selectedItem.file_id }}/delete{% endif %}" class="bh-actions-row" style="display:none; margin:0; gap:6px;">
+              <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+              <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Confirm Delete</button>
+              <button type="button" id="bh-media-del-cancel" class="bh-btn bh-btn-soft bh-btn-sm">Cancel</button>
+            </form>
           </div>
         </div>
       </div>
-    </aside>
-    {% endif %}
+    </div>
   </div>
 </div>
+
+<script>
+  (function () {
+    var mainEl = document.querySelector('.bh-media-main');
+    var backdrop = document.getElementById('bh-media-modal-backdrop');
+    var modal = document.getElementById('bh-media-modal');
+    if (!mainEl || !backdrop || !modal) return;
+
+    var mediaBase = mainEl.getAttribute('data-media-base') || '/super-admin/media';
+    var mediaIds = [];
+    try { mediaIds = JSON.parse(mainEl.getAttribute('data-media-ids') || '[]'); } catch (e) {}
+
+    var currentId = null;
+    var dirty = false;
+    var saving = false;
+    var zoom = 1;
+    var lastFocused = null;
+
+    var editForm = document.getElementById('bh-media-edit-form');
+    var saveBtn = document.getElementById('bh-media-save-btn');
+    var saveFeedback = document.getElementById('bh-media-save-feedback');
+    var delTrigger = document.getElementById('bh-media-del-trigger');
+    var delForm = document.getElementById('bh-media-del-form');
+    var delCancel = document.getElementById('bh-media-del-cancel');
+
+    function setTab(name) {
+      modal.querySelectorAll('[data-media-tab]').forEach(function (b) {
+        var active = b.getAttribute('data-media-tab') === name;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      modal.querySelectorAll('[data-media-panel]').forEach(function (p) {
+        p.style.display = p.getAttribute('data-media-panel') === name ? 'block' : 'none';
+      });
+    }
+
+    modal.querySelectorAll('[data-media-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setTab(btn.getAttribute('data-media-tab'));
+      });
+    });
+
+    if (editForm) {
+      editForm.addEventListener('input', function () { dirty = true; });
+      editForm.addEventListener('change', function () { dirty = true; });
+      editForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (saving || !currentId) return;
+        saving = true;
+        saveBtn.disabled = true;
+        try {
+          var body = new URLSearchParams(new FormData(editForm));
+          var res = await fetch(editForm.action, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            credentials: 'same-origin',
+            body: body.toString(),
+          });
+          var data = await res.json();
+          if (res.ok && data && data.ok && data.item) {
+            dirty = false;
+            document.getElementById('bh-media-modal-title').textContent = data.item.title;
+            var card = document.querySelector('[data-media-card="' + data.item.file_id + '"]');
+            if (card) {
+              var tEl = card.querySelector('.bh-media-card-title');
+              if (tEl) { tEl.textContent = data.item.title; tEl.setAttribute('title', data.item.title); }
+              var dot = card.querySelector('.bh-media-vis-dot');
+              if (dot) dot.classList.toggle('public', data.item.visibility === 'public');
+            }
+            saveFeedback.textContent = 'Changes saved.';
+            saveFeedback.style.display = 'flex';
+          }
+        } catch (err) {
+          editForm.submit();
+        } finally {
+          saving = false;
+          saveBtn.disabled = false;
+        }
+      });
+    }
+
+    if (delTrigger && delForm && delCancel) {
+      delTrigger.addEventListener('click', function () {
+        delTrigger.style.display = 'none';
+        delForm.style.display = 'flex';
+      });
+      delCancel.addEventListener('click', function () {
+        delForm.style.display = 'none';
+        delTrigger.style.display = 'inline-flex';
+      });
+    }
+
+    modal.querySelectorAll('[data-zoom]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var action = btn.getAttribute('data-zoom');
+        var img = document.getElementById('bh-media-preview-img');
+        if (action === 'fullscreen') {
+          var stage = document.getElementById('bh-media-preview-stage');
+          if (stage && stage.requestFullscreen) stage.requestFullscreen().catch(function () {});
+          return;
+        }
+        if (!img) return;
+        if (action === 'in') zoom = Math.min(3, zoom + 0.25);
+        else if (action === 'out') zoom = Math.max(0.5, zoom - 0.25);
+        else zoom = 1;
+        img.style.transform = zoom === 1 ? '' : 'scale(' + zoom + ')';
+      });
+    });
+
+    function populateModal(item) {
+      currentId = item.file_id;
+      dirty = false;
+      zoom = 1;
+      saveFeedback.style.display = 'none';
+      if (delForm && delTrigger) { delForm.style.display = 'none'; delTrigger.style.display = 'inline-flex'; }
+      var techDetails = document.getElementById('bh-m-tech-details');
+      if (techDetails) techDetails.open = false;
+
+      document.getElementById('bh-media-modal-title').textContent = item.title || item.original_name;
+      var idx = mediaIds.indexOf(item.file_id);
+      document.getElementById('bh-media-modal-pos').textContent = idx >= 0 ? (idx + 1) + ' of ' + mediaIds.length : '';
+
+      var prevBtn = document.getElementById('bh-media-prev-btn');
+      var nextBtn = document.getElementById('bh-media-next-btn');
+      var prevId = idx > 0 ? mediaIds[idx - 1] : null;
+      var nextId = idx >= 0 && idx < mediaIds.length - 1 ? mediaIds[idx + 1] : null;
+      prevBtn.style.opacity = prevId ? '1' : '0.45';
+      prevBtn.style.pointerEvents = prevId ? 'auto' : 'none';
+      prevBtn.setAttribute('data-nav-id', prevId || '');
+      nextBtn.style.opacity = nextId ? '1' : '0.45';
+      nextBtn.style.pointerEvents = nextId ? 'auto' : 'none';
+      nextBtn.setAttribute('data-nav-id', nextId || '');
+
+      var stage = document.getElementById('bh-media-preview-stage');
+      stage.innerHTML = '';
+      if (item.isImage) {
+        var img = document.createElement('img');
+        img.id = 'bh-media-preview-img';
+        img.src = item.med640Url || item.previewUrl;
+        if (item.thumbnailUrl && item.med640Url && item.lg1280Url) {
+          img.srcset = item.thumbnailUrl + ' 320w, ' + item.med640Url + ' 640w, ' + item.lg1280Url + ' 1280w';
+          img.sizes = '(max-width: 900px) 100vw, 640px';
+        }
+        img.alt = item.alt_text || item.title || '';
+        stage.appendChild(img);
+      } else if (item.isVideo) {
+        var vid = document.createElement('video');
+        vid.controls = true; vid.preload = 'metadata'; vid.src = item.previewUrl;
+        stage.appendChild(vid);
+      } else if (item.isAudio) {
+        var aud = document.createElement('audio');
+        aud.controls = true; aud.preload = 'metadata'; aud.src = item.previewUrl; aud.style.width = '100%';
+        stage.appendChild(aud);
+      } else if (item.isPdf) {
+        var ifr = document.createElement('iframe');
+        ifr.src = item.previewUrl; ifr.title = item.title || 'Document'; ifr.style.width = '100%'; ifr.style.height = '100%'; ifr.style.border = 'none';
+        stage.appendChild(ifr);
+      } else {
+        var fb = document.createElement('div');
+        fb.className = 'bh-media-thumb-icon'; fb.style.color = '#e2e8f0';
+        fb.textContent = item.mime_type || 'File';
+        stage.appendChild(fb);
+      }
+
+      editForm.action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/update';
+      document.getElementById('bh-m-title').value = item.title || '';
+      document.getElementById('bh-m-alt').value = item.alt_text || '';
+      document.getElementById('bh-m-decorative').checked = Boolean(item.isDecorative);
+      document.getElementById('bh-m-visibility').value = item.visibility === 'public' ? 'public' : 'private';
+      document.getElementById('bh-m-caption').value = item.caption || '';
+      document.getElementById('bh-m-description').value = item.description || '';
+
+      document.getElementById('bh-m-opt-status').textContent = String(item.optimizationStatus || 'pending').replace(/_/g, ' ');
+      document.getElementById('bh-m-opt-orig').textContent = item.sizeFormatted || '—';
+      document.getElementById('bh-m-opt-size').textContent = item.optimizedSizeFormatted || 'Pending';
+      document.getElementById('bh-m-opt-savings').textContent = (item.savingsPercent || 0) + '%';
+
+      document.getElementById('bh-media-reopt-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/reoptimize';
+      document.getElementById('bh-media-branding-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/use-branding';
+      document.getElementById('bh-media-regen-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/regenerate-metadata';
+      document.getElementById('bh-media-del-form').action = mediaBase + '/' + encodeURIComponent(item.file_id) + '/delete';
+
+      document.getElementById('bh-m-delivery-url').value = item.deliveryUrl || '';
+      var pubWrap = document.getElementById('bh-m-public-url-wrap');
+      if (item.publicUrl) { pubWrap.style.display = 'block'; document.getElementById('bh-m-public-url').value = item.publicUrl; }
+      else { pubWrap.style.display = 'none'; }
+      document.getElementById('bh-m-branding-wrap').style.display = item.isImage ? 'block' : 'none';
+
+      document.getElementById('bh-m-t-id').textContent = item.file_id || '';
+      document.getElementById('bh-m-t-name').textContent = item.original_name || '';
+      document.getElementById('bh-m-t-mime').textContent = (item.mime_type || '') + ' · ' + (item.sizeFormatted || '');
+      document.getElementById('bh-m-t-dims').textContent = item.dimensionsText || '—';
+      document.getElementById('bh-m-t-provider').textContent = item.provider || '';
+      document.getElementById('bh-m-t-owner').textContent = item.owner_email || '';
+      document.getElementById('bh-m-t-date').textContent = item.created_at || '';
+      document.getElementById('bh-m-t-sha').textContent = String(item.checksum_sha256 || '').slice(0, 18) + '…';
+
+      document.getElementById('bh-media-download-btn').href = item.deliveryUrl + '?download=1';
+      document.getElementById('bh-media-open-btn').href = item.deliveryUrl;
+
+      setTab('details');
+      backdrop.hidden = false;
+      backdrop.style.display = 'flex';
+      document.body.style.overflow = 'hidden';
+    }
+
+    async function openModalById(fileId, pushState) {
+      if (dirty && !window.confirm('You have unsaved changes. Discard them?')) return;
+      try {
+        var res = await fetch(mediaBase + '/item/' + encodeURIComponent(fileId), {
+          headers: { 'Accept': 'application/json' },
+          credentials: 'same-origin',
+        });
+        var data = await res.json();
+        if (res.ok && data && data.ok && data.item) {
+          populateModal(data.item);
+          if (pushState) {
+            var u = new URL(window.location.href);
+            u.searchParams.set('selected', fileId);
+            u.searchParams.delete('item');
+            window.history.pushState({ mediaId: fileId }, '', u.toString());
+          }
+          document.getElementById('bh-media-close-btn').focus();
+        }
+      } catch (err) {
+        window.location.href = mediaBase + '?selected=' + encodeURIComponent(fileId);
+      }
+    }
+
+    function closeModal(pushState) {
+      if (dirty && !window.confirm('You have unsaved changes. Discard them?')) return;
+      dirty = false;
+      currentId = null;
+      backdrop.style.display = 'none';
+      backdrop.hidden = true;
+      document.body.style.overflow = '';
+      if (pushState) {
+        var u = new URL(window.location.href);
+        u.searchParams.delete('selected');
+        u.searchParams.delete('item');
+        window.history.pushState({}, '', u.toString());
+      }
+      if (lastFocused && typeof lastFocused.focus === 'function') {
+        lastFocused.focus();
+      }
+    }
+
+    document.querySelectorAll('[data-media-open]').forEach(function (link) {
+      link.addEventListener('click', function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        lastFocused = link;
+        openModalById(link.getAttribute('data-media-open'), true);
+      });
+    });
+
+    document.getElementById('bh-media-close-btn').addEventListener('click', function (e) {
+      e.preventDefault();
+      closeModal(true);
+    });
+
+    backdrop.addEventListener('click', function (e) {
+      if (e.target === backdrop) closeModal(true);
+    });
+
+    document.getElementById('bh-media-prev-btn').addEventListener('click', function (e) {
+      e.preventDefault();
+      var nid = e.currentTarget.getAttribute('data-nav-id');
+      if (nid) openModalById(nid, true);
+    });
+
+    document.getElementById('bh-media-next-btn').addEventListener('click', function (e) {
+      e.preventDefault();
+      var nid = e.currentTarget.getAttribute('data-nav-id');
+      if (nid) openModalById(nid, true);
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (backdrop.hidden || backdrop.style.display === 'none') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal(true);
+      } else if (e.key === 'ArrowLeft' && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) {
+        var pid = document.getElementById('bh-media-prev-btn').getAttribute('data-nav-id');
+        if (pid) openModalById(pid, true);
+      } else if (e.key === 'ArrowRight' && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) {
+        var nid = document.getElementById('bh-media-next-btn').getAttribute('data-nav-id');
+        if (nid) openModalById(nid, true);
+      }
+    });
+
+    if (!backdrop.hidden && backdrop.style.display !== 'none') {
+      currentId = document.getElementById('bh-m-t-id').textContent.trim() || null;
+      document.body.style.overflow = 'hidden';
+      var idx0 = mediaIds.indexOf(currentId);
+      if (idx0 > 0) document.getElementById('bh-media-prev-btn').setAttribute('data-nav-id', mediaIds[idx0 - 1]);
+      if (idx0 >= 0 && idx0 < mediaIds.length - 1) document.getElementById('bh-media-next-btn').setAttribute('data-nav-id', mediaIds[idx0 + 1]);
+    }
+  })();
+</script>
 {% endblock %}
