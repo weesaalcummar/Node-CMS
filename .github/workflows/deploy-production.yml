@@ -95,6 +95,7 @@ jobs:
         run: |
           npm run build
           npm run release:build
+          npm run update:release
 
       - name: Run automated test suite
         run: npm test
@@ -146,6 +147,7 @@ jobs:
         run: |
           npm run build
           npm run release:build
+          npm run update:release
 
       - name: Build manual update ZIP (signed when BH_RELEASE_SIGNING_KEY secret is set)
         env:
