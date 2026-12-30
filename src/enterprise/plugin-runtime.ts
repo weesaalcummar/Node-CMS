@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,13 +6,14 @@ import type { AppContext } from '../core/app-context.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { resolveActiveTenant } from './enterprise-context.js';
 import {
-  PluginManifestSchema,
-  PluginPackageService,
-  type CompiledPluginManifest,
-  type PluginCurrentPointer,
-  type PluginSignatureEnvelope,
-  type TrustedPluginPublisher,
-} from './plugin-package-service.js';
+  assertPluginIdAllowed,
+  checkPluginDependencies,
+  isPluginEnabledForTenant,
+  readInstalledManifest,
+  sortPluginsTopologically,
+  verifyInstalledPackage,
+} from './plugin-hardening.js';
+import type { PluginCurrentPointer, PluginPackageService } from './plugin-package-service.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 
 export interface PluginRegisteredMenu {
@@ -40,6 +40,7 @@ export interface PluginSdkContext {
     handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown
   ) => void;
   readonly registerMenu: (menu: { label: string; path: string; scope?: 'super_admin' | 'tenant_admin' | 'both' }) => void;
+  readonly onCleanup: (fn: () => Promise<void> | void) => void;
   readonly renderPage: (reply: FastifyReply, title: string, bodyHtml: string) => FastifyReply;
 }
 
@@ -52,11 +53,13 @@ export interface LoadedCompiledPlugin {
   status: 'active' | 'failed';
   error?: string;
   loadedAt: string;
+  initDurationMs: number;
   menus: PluginRegisteredMenu[];
 }
 
 const loadedPluginsRegistry = new Map<string, LoadedCompiledPlugin>();
 const registeredRouteKeys = new Set<string>();
+const cleanupCallbacks: Array<{ pluginId: string; fn: () => Promise<void> | void }> = [];
 
 export function getLoadedCompiledPlugins(): LoadedCompiledPlugin[] {
   return Array.from(loadedPluginsRegistry.values());
@@ -72,6 +75,17 @@ export function getLoadedCompiledPluginMenus(): PluginRegisteredMenu[] {
   return out;
 }
 
+export async function runPluginCleanups(): Promise<void> {
+  const list = cleanupCallbacks.splice(0, cleanupCallbacks.length);
+  for (const item of list.reverse()) {
+    try {
+      await item.fn();
+    } catch {
+      // swallow cleanup errors so shutdown completes reliably
+    }
+  }
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -81,8 +95,21 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function sha256File(filePath: string): string {
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    timer.unref?.();
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 /**
@@ -90,17 +117,23 @@ function sha256File(filePath: string): string {
  *
  * SECURITY MODEL NOTE:
  * In-process JavaScript execution is NOT a security sandbox.
- * Therefore, this loader re-verifies the Ed25519 publisher signature and entry point SHA-256
- * against `trusted_plugin_publishers` on EVERY startup before importing plugin code.
- * Faulty plugins are quarantined (status='failed') so they never prevent CMS startup.
+ * Therefore, this loader re-verifies the Ed25519 publisher signature and 100% per-file SHA-256
+ * checksums against `trusted_plugin_publishers` on EVERY startup before importing plugin code.
+ * Faulty, incompatible, cyclic, or timed-out plugins are quarantined (status='failed') so they
+ * never prevent CMS startup. Set BH_SAFE_MODE=true to bypass all compiled plugin execution.
  */
 export async function loadActiveCompiledPlugins(
   app: FastifyInstance,
   ctx: AppContext,
   pkgService: PluginPackageService
 ): Promise<LoadedCompiledPlugin[]> {
+  await runPluginCleanups();
   loadedPluginsRegistry.clear();
   registeredRouteKeys.clear();
+
+  app.addHook('onClose', async () => {
+    await runPluginCleanups();
+  });
 
   if (process.env.BH_SAFE_MODE === 'true') {
     ctx.logger.warn('plugins', 'BH_SAFE_MODE=true — skipping compiled plugin runtime loading.');
@@ -121,12 +154,45 @@ export async function loadActiveCompiledPlugins(
     return [];
   }
 
-  const results: LoadedCompiledPlugin[] = [];
+  // Gather active pointers and sort topologically by declared dependencies
+  const activePtrs = new Map<string, PluginCurrentPointer>();
+  const graphNodes: Array<{ pluginId: string; dependencies: Record<string, string> }> = [];
   for (const dirEntry of fs.readdirSync(storage.installedDir, { withFileTypes: true })) {
     if (!dirEntry.isDirectory()) continue;
     const pluginId = dirEntry.name;
     const ptr = pkgService.getPluginPointer(pluginId);
     if (!ptr || ptr.status !== 'active') continue;
+    activePtrs.set(pluginId, ptr);
+    const mf = readInstalledManifest(pkgService, pluginId, ptr.activeVersion);
+    graphNodes.push({ pluginId, dependencies: mf?.dependencies || {} });
+  }
+
+  const { ordered, cyclic } = sortPluginsTopologically(graphNodes);
+  const cyclicSet = new Set(cyclic);
+  const results: LoadedCompiledPlugin[] = [];
+
+  for (const pluginId of ordered) {
+    const ptr = activePtrs.get(pluginId);
+    if (!ptr) continue;
+
+    if (cyclicSet.has(pluginId)) {
+      const failed: LoadedCompiledPlugin = {
+        pluginId,
+        name: pluginId,
+        version: ptr.activeVersion,
+        publisherId: ptr.publisherId,
+        keyId: ptr.keyId,
+        status: 'failed',
+        error: 'Circular dependency detected; plugin quarantined.',
+        loadedAt: new Date().toISOString(),
+        initDurationMs: 0,
+        menus: [],
+      };
+      await pkgService.setPluginStatus(pluginId, 'failed', 'system-runtime').catch(() => {});
+      loadedPluginsRegistry.set(pluginId, failed);
+      results.push(failed);
+      continue;
+    }
 
     const loaded = await loadSingleCompiledPlugin(app, ctx, pkgService, ptr);
     loadedPluginsRegistry.set(pluginId, loaded);
@@ -141,6 +207,8 @@ async function loadSingleCompiledPlugin(
   pkgService: PluginPackageService,
   ptr: PluginCurrentPointer
 ): Promise<LoadedCompiledPlugin> {
+  const startedAt = Date.now();
+  const initTimeoutMs = Math.max(500, Math.min(30_000, Number(process.env.BH_PLUGIN_INIT_TIMEOUT_MS || '5000')));
   const storage = pkgService.getStoragePaths();
   const pluginRoot = resolveConfinedPath(storage.installedDir, ptr.pluginId);
   const releaseDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.activeVersion);
@@ -157,55 +225,29 @@ async function loadSingleCompiledPlugin(
       status: 'failed',
       error: reason,
       loadedAt: new Date().toISOString(),
+      initDurationMs: Date.now() - startedAt,
       menus: [],
     };
   };
 
   try {
-    const manifestPath = path.join(releaseDir, 'plugin.json');
-    const checksumsPath = path.join(releaseDir, 'checksums.json');
-    const signaturePath = path.join(releaseDir, 'signature.json');
-    if (!fs.existsSync(manifestPath) || !fs.existsSync(checksumsPath) || !fs.existsSync(signaturePath)) {
-      return await fail('Missing plugin.json, checksums.json, or signature.json');
-    }
-
-    const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8'))) as CompiledPluginManifest;
-    const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8')) as PluginSignatureEnvelope;
-
-    // Re-verify publisher key is STILL active (revoked keys block startup execution immediately!)
+    assertPluginIdAllowed(ptr.pluginId);
     const db = ctx.dbManager.get();
-    const pubRes = await db.query<TrustedPluginPublisher>(
-      `SELECT public_key_pem FROM ${db.table('trusted_plugin_publishers')}
-        WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`,
-      [sigEnv.keyId, sigEnv.publisherId]
-    );
-    const publisher = pubRes.rows[0];
-    if (!publisher) {
-      return await fail(`Publisher key ${sigEnv.publisherId}/${sigEnv.keyId} is missing or revoked`, manifest.name);
+
+    // Full integrity & active publisher re-verification for EVERY file in the release dir
+    const verification = await verifyInstalledPackage(pkgService, db, ptr.pluginId, ptr.activeVersion);
+    if (!verification.ok || !verification.manifest) {
+      return await fail(verification.error || 'Package verification failed', verification.manifest?.name);
+    }
+    const manifest = verification.manifest;
+
+    // Dependency validation before loading
+    const depCheck = checkPluginDependencies(pkgService, manifest);
+    if (!depCheck.ok) {
+      return await fail(depCheck.errors.join(' '), manifest.name);
     }
 
-    const checksumsBuf = fs.readFileSync(checksumsPath);
-    const sigOk = crypto.verify(
-      null,
-      checksumsBuf,
-      publisher.public_key_pem,
-      Buffer.from(sigEnv.signatureBase64, 'base64')
-    );
-    if (!sigOk) {
-      return await fail('Ed25519 signature verification failed at runtime load', manifest.name);
-    }
-
-    const checksumMap = JSON.parse(checksumsBuf.toString('utf8')) as Record<string, string>;
     const entryPath = resolveConfinedPath(releaseDir, manifest.entryPoint);
-    if (!fs.existsSync(entryPath)) {
-      return await fail(`Entry point ${manifest.entryPoint} missing`, manifest.name);
-    }
-    const expectedEntryHash = checksumMap[manifest.entryPoint];
-    if (!expectedEntryHash || sha256File(entryPath) !== expectedEntryHash) {
-      return await fail(`Entry point ${manifest.entryPoint} failed SHA-256 integrity verification`, manifest.name);
-    }
-
-    // Allowed route prefixes strictly prevent colliding with or overriding CMS core routes
     const allowedAppPrefix = `/app/${manifest.pluginId}`;
     const allowedApiPrefix = `/api/v1/plugins/${manifest.pluginId}`;
     const menus: PluginRegisteredMenu[] = [];
@@ -225,6 +267,9 @@ async function loadSingleCompiledPlugin(
       requireAuth: (req, reply) => requireAuth(req, reply, ctx),
       requireCsrf: (req, token) => requireValidCsrf(req, token),
       resolveTenant: (req) => resolveActiveTenant(req, ctx),
+      onCleanup: (fn) => {
+        cleanupCallbacks.push({ pluginId: manifest.pluginId, fn });
+      },
       registerRoute: (method, routePath, handler) => {
         const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
         const inAllowedScope =
@@ -242,7 +287,26 @@ async function loadSingleCompiledPlugin(
           throw new Error(`Duplicate plugin route registration: ${routeKey}`);
         }
         registeredRouteKeys.add(routeKey);
-        app.route({ method, url: normalized, handler });
+
+        // Enforce server-side active status + per-tenant assignment on every plugin request
+        app.route({
+          method,
+          url: normalized,
+          handler: async (req, reply) => {
+            const currentPtr = pkgService.getPluginPointer(manifest.pluginId);
+            if (!currentPtr || currentPtr.status !== 'active') {
+              return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is currently inactive or disabled.` });
+            }
+            if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
+              const { activeTenant } = await resolveActiveTenant(req, ctx);
+              const enabled = await isPluginEnabledForTenant(ctx.dbManager.get(), activeTenant.tenant_id, manifest.pluginId);
+              if (!enabled) {
+                return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is not enabled for this tenant.` });
+              }
+            }
+            return await handler(req, reply);
+          },
+        });
       },
       registerMenu: (menu) => {
         menus.push({
@@ -270,24 +334,25 @@ async function loadSingleCompiledPlugin(
       return await fail(`Entry point ${manifest.entryPoint} must export register(sdk)`, manifest.name);
     }
 
-    await registerFn(sdk);
+    await withTimeout(Promise.resolve(registerFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} register()`);
 
-    // Fallback default menu from manifest if register() didn't register custom menus
     if (menus.length === 0 && manifest.menus.length > 0) {
       for (const m of manifest.menus) {
         menus.push({ pluginId: manifest.pluginId, label: m.label, path: m.path, scope: m.scope });
       }
     }
 
-    ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menus.length} menu(s))`);
+    const initDurationMs = Date.now() - startedAt;
+    ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menus.length} menu(s), ${initDurationMs}ms)`);
     return {
       pluginId: manifest.pluginId,
       name: manifest.name,
       version: manifest.version,
-      publisherId: sigEnv.publisherId,
-      keyId: sigEnv.keyId,
+      publisherId: verification.publisherId || ptr.publisherId,
+      keyId: verification.keyId || ptr.keyId,
       status: 'active',
       loadedAt: new Date().toISOString(),
+      initDurationMs,
       menus,
     };
   } catch (err) {
