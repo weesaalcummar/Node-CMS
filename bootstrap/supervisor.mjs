@@ -263,20 +263,40 @@ async function startRelease(attemptRollback = true) {
 
     if (attemptRollback && pointer && isSafeVersionDir(pointer.previousVersion)) {
       // On the first upgrade the previous build is the root installation.
-      const rootVersion = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version;
+      let rootVersion = null;
+      try {
+        rootVersion = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version;
+      } catch {
+        rootVersion = null;
+      }
       const prev = resolveReleaseEntry(pointer.previousVersion) ||
-        (pointer.previousVersion === rootVersion ? resolveDefaultEntry() : null);
+        (rootVersion && pointer.previousVersion === rootVersion ? resolveDefaultEntry() : null);
       if (prev) {
         logBootstrap('warn', 'Initiating automatic startup rollback to previous release', {
           from: pointer.activeVersion,
           to: pointer.previousVersion,
         });
+        // Preserve commit provenance from previous release BUILD-INFO.json (UPD-02)
+        let prevProdSha = null;
+        let prevSrcSha = null;
+        try {
+          const buildInfoPath = path.join(prev.releaseDir, 'BUILD-INFO.json');
+          if (fs.existsSync(buildInfoPath)) {
+            const bi = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+            prevProdSha = bi.productionCommitSha || bi.commitSha || null;
+            prevSrcSha = bi.sourceCommitSha || null;
+          }
+        } catch {
+          // Non-fatal: continue rollback with available metadata
+        }
         writePointerAtomic({
           activatedAt: new Date().toISOString(),
           activeVersion: pointer.previousVersion,
           previousVersion: pointer.activeVersion,
           rolledBackAt: new Date().toISOString(),
           rollbackReason: `Startup failure in ${pointer.activeVersion}: ${err instanceof Error ? err.message : String(err)}`,
+          ...(prevProdSha ? { productionCommitSha: prevProdSha } : {}),
+          ...(prevSrcSha ? { sourceCommitSha: prevSrcSha } : {}),
         });
         await startRelease(false);
         return;

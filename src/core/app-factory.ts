@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { AppPaths } from './paths.js';
 import { createAppPaths, ensurePrivateDirectories } from './paths.js';
+import { resolveTrustProxyConfig } from '../middleware/security.js';
 import { SUPER_ADMIN_LEGACY_GET_PREFIXES, SUPER_ADMIN_PREFIX, superAdminUrl } from './routes-registry.js';
 import { ConfigStore } from '../config/config-store.js';
 import { DatabaseManager } from '../database/database-manager.js';
@@ -242,7 +243,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   const app = Fastify({
     logger: false,
-    trustProxy: process.env.TRUST_PROXY !== 'false',
+    trustProxy: resolveTrustProxyConfig(process.env.TRUST_PROXY),
     bodyLimit: 1024 * 1024 * 2, // 2 MB for forms/JSON; uploads stream via multipart
   });
 

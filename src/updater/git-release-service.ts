@@ -1128,10 +1128,37 @@ export class GitReleaseService {
           this.opts.releaseManager.switchReleaseAtomic(
             prevPointer.activeVersion,
             options.actor,
-            'Automatic recovery after switch failure'
+            'Automatic recovery after switch failure',
+            {
+              productionCommitSha: prevPointer.productionCommitSha,
+              sourceCommitSha: prevPointer.sourceCommitSha,
+            }
           );
         }
+        // Restore DB backup if switch failed after migrations (UPD-04)
+        if (backupId) {
+          await this.opts.backupService
+            .restoreBackup(backupId, { restoreConfig: true, preserveSessions: true })
+            .catch((restoreErr) => {
+              this.appendDeployLog('error', `Automatic DB restore after switch failure failed: ${String(restoreErr)}`, {
+                backupId,
+                targetId,
+              });
+            });
+        }
         throw err;
+      }
+
+      // Keep configStore and installations version synchronized with activated release (UPD-04)
+      const targetVersion = regEntry?.version || targetId;
+      this.opts.configStore.update({ version: targetVersion });
+      if (db) {
+        await db
+          .query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+            targetVersion,
+            new Date().toISOString(),
+          ])
+          .catch(() => {});
       }
 
       // Sync standalone maintenance template to root dist/ so existing root supervisors serve the updated branded 503 page
@@ -1170,6 +1197,16 @@ export class GitReleaseService {
       if (maintenanceEnabled && options.skipRestart) {
         this.opts.maintenance?.disable();
       } else if (!options.skipRestart) {
+        // Persist maintenance-clear intent so the newly booted process exits maintenance once healthy (UPD-01).
+        try {
+          atomicWriteJson(
+            path.join(this.opts.paths.updateStateDir, 'pending-maintenance-clear.json'),
+            { jobId: targetId, targetId, action: 'activate', activatedAt: new Date().toISOString() },
+            0o640
+          );
+        } catch {
+          // Non-fatal fallback
+        }
         this.opts.releaseManager.requestApplicationReload(`Activated release ${targetId}`);
       }
 
@@ -1240,6 +1277,16 @@ export class GitReleaseService {
       if (options.skipRestart) {
         this.opts.maintenance?.disable();
       } else {
+        // Persist maintenance-clear intent so the rolled-back process exits maintenance once healthy (UPD-01).
+        try {
+          atomicWriteJson(
+            path.join(this.opts.paths.updateStateDir, 'pending-maintenance-clear.json'),
+            { jobId: targetId, targetId, action: 'rollback', activatedAt: new Date().toISOString() },
+            0o640
+          );
+        } catch {
+          // Non-fatal fallback
+        }
         this.opts.releaseManager.requestApplicationReload(`Rollback to ${targetId}`);
       }
 

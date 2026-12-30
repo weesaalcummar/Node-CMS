@@ -35,18 +35,21 @@ export class JobsAndCacheService {
     this.handlers.set(jobType, handler);
   }
 
-  public async enqueue(params: {
-    queueName?: string;
-    jobType: string;
-    tenantId: string;
-    appId?: string;
-    idempotencyKey?: string | null;
-    priority?: number;
-    maxAttempts?: number;
-    payload?: Record<string, unknown>;
-    scheduledFor?: string;
-  }): Promise<{ jobId: string; deduplicated: boolean }> {
-    const db = this.getDb();
+  public async enqueue(
+    params: {
+      queueName?: string;
+      jobType: string;
+      tenantId: string;
+      appId?: string;
+      idempotencyKey?: string | null;
+      priority?: number;
+      maxAttempts?: number;
+      payload?: Record<string, unknown>;
+      scheduledFor?: string;
+    },
+    executor?: DatabaseAdapter
+  ): Promise<{ jobId: string; deduplicated: boolean }> {
+    const db = executor ?? this.getDb();
     if (params.idempotencyKey) {
       const existing = await db.query<{ job_id: string }>(
         `SELECT job_id FROM ${db.table('background_jobs')} WHERE idempotency_key = ? LIMIT 1`,
@@ -95,8 +98,21 @@ export class JobsAndCacheService {
 
   public async processNextBatch(limit = 5): Promise<{ processed: number; failed: number }> {
     const db = this.getDb();
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const leaseMs = Math.max(1_000, Number(process.env.BH_JOB_LEASE_MS || '300000'));
+    const leaseUntil = new Date(nowMs + leaseMs).toISOString();
     const safeLimit = Math.max(1, Math.min(limit, 25));
+
+    // Safely recover abandoned 'running' claims whose lease timestamp expired (DB-02).
+    await db.query(
+      `UPDATE ${db.table('background_jobs')}
+          SET status = 'queued',
+              error_message = COALESCE(error_message, 'Recovered abandoned job claim')
+        WHERE status = 'running' AND scheduled_for <= ?`,
+      [now]
+    );
+
     const res = await db.query<BackgroundJobRecord>(
       `SELECT * FROM ${db.table('background_jobs')}
         WHERE status = 'queued' AND scheduled_for <= ?
@@ -108,6 +124,17 @@ export class JobsAndCacheService {
     let processed = 0;
     let failed = 0;
     for (const job of res.rows) {
+      // Atomic claim: only one worker transitions queued -> running (DB-02).
+      const claim = await db.query(
+        `UPDATE ${db.table('background_jobs')}
+            SET status = 'running', attempts = attempts + 1, scheduled_for = ?
+          WHERE job_id = ? AND status = 'queued'`,
+        [leaseUntil, job.job_id]
+      );
+      if (Number(claim.affectedRows || 0) !== 1) {
+        continue;
+      }
+
       const attempts = Number(job.attempts) + 1;
       try {
         // Guard against prohibited local video transcoding jobs
@@ -118,7 +145,7 @@ export class JobsAndCacheService {
         if (!handler && job.job_type !== 'health_ping' && job.job_type !== 'cache_warm' && job.job_type !== 'cache_warmup') {
           throw new Error(`No registered background worker handler for job_type "${job.job_type}".`);
         }
-        const handlerOutput = handler ? await handler(job) : { ping: 'ok' };
+        const handlerOutput = handler ? await handler({ ...job, attempts }) : { ping: 'ok' };
         const result = {
           ok: true,
           queue: job.queue_name,
@@ -129,9 +156,9 @@ export class JobsAndCacheService {
         };
         await db.query(
           `UPDATE ${db.table('background_jobs')}
-              SET status = 'completed', attempts = ?, result_json = ?, error_message = NULL, completed_at = ?
-            WHERE job_id = ?`,
-          [attempts, JSON.stringify(result), new Date().toISOString(), job.job_id]
+              SET status = 'completed', result_json = ?, error_message = NULL, completed_at = ?
+            WHERE job_id = ? AND status = 'running'`,
+          [JSON.stringify(result), new Date().toISOString(), job.job_id]
         );
         processed += 1;
       } catch (err) {
@@ -141,9 +168,9 @@ export class JobsAndCacheService {
         const retryAt = new Date(Date.now() + Math.min(300_000, baseMs * 2 ** attempts)).toISOString();
         await db.query(
           `UPDATE ${db.table('background_jobs')}
-              SET status = ?, attempts = ?, error_message = ?, scheduled_for = ?
-            WHERE job_id = ?`,
-          [exhausted ? 'failed' : 'queued', attempts, msg, retryAt, job.job_id]
+              SET status = ?, error_message = ?, scheduled_for = ?
+            WHERE job_id = ? AND status = 'running'`,
+          [exhausted ? 'failed' : 'queued', msg, retryAt, job.job_id]
         );
         failed += 1;
       }

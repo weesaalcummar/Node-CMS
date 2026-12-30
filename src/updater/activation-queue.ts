@@ -115,6 +115,22 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
       save({...plan, status:ok ? 'completed' : 'failed'});
       if (ctx.maintenance.getState()?.jobId === plan.id) ctx.maintenance.disable();
     }
+    // Clear maintenance-clear marker left by direct gitReleaseService activate/rollback reloads (UPD-01).
+    // Note: app-factory.ts:166-168 also clears stale maintenance.json on healthy boot.
+    const pendingClearFile = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
+    if (fs.existsSync(pendingClearFile)) {
+      try {
+        const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8')) as { jobId?: string; targetId?: string };
+        const healthy = ctx.dbManager.isConnected() && (await ctx.dbManager.get().ping()).ok;
+        const currentMaint = ctx.maintenance.getState();
+        if (healthy && (!currentMaint || !pendingMeta.jobId || currentMaint.jobId === pendingMeta.jobId)) {
+          if (currentMaint) ctx.maintenance.disable();
+          fs.unlinkSync(pendingClearFile);
+        }
+      } catch {
+        // Leave marker for inspection if unreadable
+      }
+    }
     timer = setInterval(tick, 2000);
     timer.unref();
   });
