@@ -58,19 +58,32 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       });
     }
 
+    // Load only data required for the active tab (DB-10)
+    const needUsers = section === 'users';
+    const needThemes = section === 'branding';
+    const needSecurity = section === 'ip-security';
+    const needAudits = section === 'audit';
+
     const [usersRes, themesRes, rulesRes, vpnConnections, auditsRes] = await Promise.all([
-      db.query(
-        `SELECT a.id, a.full_name, a.email, a.status, tm.role_slug
-           FROM ${db.table('tenant_memberships')} tm
-           JOIN ${db.table('administrators')} a ON a.id = tm.admin_id
-          WHERE tm.tenant_id = ?
-          ORDER BY a.id ASC`,
-        [tenantId]
-      ),
-      db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC`),
-      db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [tenantId]),
-      listTenantVpnConnections(ctx, tenantId),
-      ctx.audit.listRecentForTenant(tenantId, 30),
+      needUsers
+        ? db.query(
+            `SELECT a.id, a.full_name, a.email, a.status, tm.role_slug
+               FROM ${db.table('tenant_memberships')} tm
+               JOIN ${db.table('administrators')} a ON a.id = tm.admin_id
+              WHERE tm.tenant_id = ?
+              ORDER BY a.id ASC
+              LIMIT 200`,
+            [tenantId]
+          )
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      needThemes
+        ? db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC LIMIT 50`)
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      needSecurity
+        ? db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC LIMIT 200`, [tenantId])
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      needSecurity ? listTenantVpnConnections(ctx, tenantId) : Promise.resolve([]),
+      needAudits ? ctx.audit.listRecentForTenant(tenantId, 30) : Promise.resolve([]),
     ]);
 
     const query = req.query as { status?: string; error?: string; msg?: string; ip_result?: string };

@@ -37,13 +37,18 @@ function openSqlite(filePath: string): { db: SqliteDatabase; version: string } {
   db.exec('PRAGMA cache_size = -16384;');
   db.exec('PRAGMA temp_store = MEMORY;');
   if (filePath !== ':memory:') {
-    try {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    } catch {
-      // Ignore if not currently in WAL mode
+    if (process.env.BH_SQLITE_WAL === 'true') {
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA synchronous = NORMAL;');
+    } else {
+      try {
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Ignore if not currently in WAL mode
+      }
+      db.exec('PRAGMA journal_mode = DELETE;');
+      db.exec('PRAGMA synchronous = FULL;');
     }
-    db.exec('PRAGMA journal_mode = DELETE;');
-    db.exec('PRAGMA synchronous = FULL;');
   }
   const row = db.prepare('SELECT sqlite_version() AS ver').all()[0];
   return { db, version: String(row?.ver || 'unknown') };
@@ -87,12 +92,21 @@ export class SqliteAdapter implements DatabaseAdapter {
   ): Promise<QueryResult<T>> {
     const stmt = this.db.prepare(sql);
     const normParams = params.map(normalizeParam);
-    const trimmed = sql.trim().toUpperCase();
+    // Strip SQL comments and single-quoted string literals before classifying read queries (DB-05)
+    const stripped = sql
+      .replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/g, '')
+      .trim()
+      .toUpperCase();
+    const unquoted = stripped
+      .replace(/'(?:''|[^'])*'/g, "''")
+      .replace(/--[^\n]*/g, ' ')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ');
     if (
-      trimmed.startsWith('SELECT') ||
-      trimmed.startsWith('PRAGMA') ||
-      trimmed.startsWith('WITH') ||
-      trimmed.startsWith('EXPLAIN')
+      stripped.startsWith('SELECT') ||
+      stripped.startsWith('PRAGMA') ||
+      stripped.startsWith('WITH') ||
+      stripped.startsWith('EXPLAIN') ||
+      /\bRETURNING\b/.test(unquoted)
     ) {
       const rows = stmt.all(...normParams) as T[];
       return { rows, affectedRows: 0, insertId: null };
