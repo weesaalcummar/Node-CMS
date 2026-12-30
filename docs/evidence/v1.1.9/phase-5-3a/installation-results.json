@@ -1,0 +1,147 @@
+{
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "results": [
+    {
+      "id": "INST-01",
+      "title": "Invalid database credentials",
+      "status": "pass",
+      "durationMs": 28,
+      "detail": "HTTP 400 returned with sanitized error (no password leak)"
+    },
+    {
+      "id": "INST-02",
+      "title": "Database temporarily unavailable",
+      "status": "pass",
+      "durationMs": 5,
+      "detail": "HTTP 400 with actionable unreachable DB error"
+    },
+    {
+      "id": "INST-03",
+      "title": "Insufficient database privileges",
+      "status": "pass",
+      "durationMs": 86,
+      "detail": "Rejected read-only MariaDB user with clear privilege error"
+    },
+    {
+      "id": "INST-05",
+      "title": "Invalid table prefix",
+      "status": "pass",
+      "durationMs": 4,
+      "detail": "Rejected invalid SQL table prefix"
+    },
+    {
+      "id": "INST-06",
+      "title": "Invalid administrator email",
+      "status": "pass",
+      "durationMs": 3,
+      "detail": "Rejected malformed admin email"
+    },
+    {
+      "id": "INST-07",
+      "title": "Password confirmation mismatch",
+      "status": "pass",
+      "durationMs": 3,
+      "detail": "Rejected password mismatch"
+    },
+    {
+      "id": "INST-08",
+      "title": "Weak administrator password",
+      "status": "pass",
+      "durationMs": 3,
+      "detail": "Rejected weak password"
+    },
+    {
+      "id": "INST-11",
+      "title": "Browser refresh during installation",
+      "status": "pass",
+      "durationMs": 559,
+      "detail": "Wizard reloaded cleanly and kept verified session"
+    },
+    {
+      "id": "INST-10",
+      "title": "Concurrent installation attempts",
+      "status": "pass",
+      "durationMs": 2809,
+      "detail": "Concurrent pair returned 200, 400"
+    },
+    {
+      "id": "INST-09",
+      "title": "Duplicate installation submission",
+      "status": "pass",
+      "durationMs": 2,
+      "detail": "Duplicate submission rejected with HTTP 403"
+    },
+    {
+      "id": "INST-18",
+      "title": "Completed installation wizard lockout",
+      "status": "pass",
+      "durationMs": 915,
+      "detail": "GET /install redirected & /install/csrf returned 403"
+    },
+    {
+      "id": "INST-04",
+      "title": "Existing CMS database detection",
+      "status": "pass",
+      "durationMs": 2091,
+      "detail": "Detected existing DB and refused overwrite with HTTP 409"
+    },
+    {
+      "id": "INST-19",
+      "title": "Existing database with missing configuration (safe relink)",
+      "status": "pass",
+      "durationMs": 2140,
+      "detail": "Explicit allow_overwrite safely relinked existing DB without losing data"
+    },
+    {
+      "id": "INST-12",
+      "title": "Application interruption during installation (stale lock recovery)",
+      "status": "pass",
+      "durationMs": 2456,
+      "detail": "Recovered stale install lock and completed installation"
+    },
+    {
+      "id": "INST-13",
+      "title": "Controlled database migration failure",
+      "status": "pass",
+      "durationMs": 2093,
+      "detail": "Migration failure returned HTTP 400 and did not write app.json"
+    },
+    {
+      "id": "INST-14",
+      "title": "Missing runtime dependency",
+      "status": "pass",
+      "durationMs": 632,
+      "detail": "Bootstrap preflight detected missing fastify dependency"
+    },
+    {
+      "id": "INST-15",
+      "title": "Missing compiled database migration",
+      "status": "pass",
+      "durationMs": 630,
+      "detail": "Bootstrap preflight detected missing compiled migration"
+    },
+    {
+      "id": "INST-16",
+      "title": "Unwritable runtime directory",
+      "status": "pass",
+      "durationMs": 633,
+      "detail": "Startup preflight handled unwritable directory check cleanly without crashing"
+    },
+    {
+      "id": "INST-17",
+      "title": "Missing log directory recovery",
+      "status": "pass",
+      "durationMs": 628,
+      "detail": "Recovered missing log/ and stderr.log automatically"
+    },
+    {
+      "id": "INST-20",
+      "title": "Installation without external internet access",
+      "status": "pass",
+      "durationMs": 1999,
+      "detail": "Zero external requests during installation wizard load"
+    }
+  ]
+}

@@ -106,22 +106,37 @@ jobs:
       - name: Run Complete Automated Test Suite
         run: npm test
 
-      - name: Validate Isolated Production Tree & Startup Preflight
+      - name: Validate Zero-Install Bundled Production Tree & Fresh ZIP (No npm install)
         run: |
-          npm run prod:prepare -- --out /tmp/bh-prod-stage
+          npm run prod:prepare -- --out /tmp/bh-prod-stage --bundle-deps
+          test -d /tmp/bh-prod-stage/node_modules || { echo "ERROR: bundled node_modules missing"; exit 1; }
+          test -f /tmp/bh-prod-stage/log/stderr.log || { echo "ERROR: log/stderr.log missing"; exit 1; }
+          test "$(wc -c < /tmp/bh-prod-stage/log/stderr.log)" -eq 0 || { echo "ERROR: log/stderr.log must be 0 bytes"; exit 1; }
           STAGE_TEST=$(mktemp -d)
           cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
           cd "$STAGE_TEST"
-          rm -rf node_modules
-          npm ci --omit=dev --no-audit --no-fund
           BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
           PORT=39889 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
           PID=$!
           sleep 2
           curl -sf http://127.0.0.1:39889/livez | grep -q '"live":true'
+          curl -sf -o /dev/null http://127.0.0.1:39889/install
+          LOG_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:39889/log/stderr.log)
+          test "$LOG_CODE" = "403" -o "$LOG_CODE" = "404"
           kill "$PID"
           wait "$PID" || true
           rm -rf "$STAGE_TEST"
+          ZIP_TEST=$(mktemp -d)
+          unzip -q "$GITHUB_WORKSPACE"/artifacts/production/BasketHunt-CMS-*-linux-x64.zip -d "$ZIP_TEST"
+          (cd "$ZIP_TEST" && test -d node_modules && BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }")
+          rm -rf "$ZIP_TEST"
+
+      - name: Upload validation fresh-install ZIP artifact (Node 26)
+        if: matrix.node-version == '26'
+        uses: actions/upload-artifact@v4
+        with:
+          name: baskethunt-cms-zero-install-validation-zip
+          path: artifacts/production/BasketHunt-CMS-*-linux-x64.zip*
 
   playwright-40-scenarios:
     runs-on: ubuntu-latest

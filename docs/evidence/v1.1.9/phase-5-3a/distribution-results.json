@@ -1,0 +1,147 @@
+{
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "results": [
+    {
+      "id": "DIST-01",
+      "title": "Empty stderr.log exists before startup",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Extracted fresh ZIP contains 0-byte log/stderr.log"
+    },
+    {
+      "id": "DIST-02",
+      "title": "Committed production Git archive includes stderr.log",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Git archive ZIP tracks log/stderr.log"
+    },
+    {
+      "id": "DIST-03",
+      "title": "Fresh installation ZIP includes stderr.log",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Fresh installation ZIP contains log/stderr.log"
+    },
+    {
+      "id": "DIST-04",
+      "title": "Packaged stderr.log is exactly zero bytes",
+      "status": "pass",
+      "durationMs": 7,
+      "detail": "Both archives contain 0-byte log/stderr.log"
+    },
+    {
+      "id": "DIST-05",
+      "title": "Existing development logs never ship",
+      "status": "pass",
+      "durationMs": 1,
+      "detail": "Zero non-placeholder log files in either archive"
+    },
+    {
+      "id": "DIST-17",
+      "title": "Development-only dependencies are excluded",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "All 11 checked dev-only packages excluded from bundled node_modules (mysql2@3.27.0 transitively includes @types/node)"
+    },
+    {
+      "id": "DIST-18",
+      "title": "Customer information is excluded from fresh packages",
+      "status": "pass",
+      "durationMs": 2,
+      "detail": "Zero .env, app.json, SQLite, or key files in fresh ZIP"
+    },
+    {
+      "id": "DIST-06",
+      "title": "Application startup preserves existing logs",
+      "status": "pass",
+      "durationMs": 471,
+      "detail": "Existing log sentinel preserved across startup"
+    },
+    {
+      "id": "DIST-14",
+      "title": "Public HTTP access to logs is denied",
+      "status": "pass",
+      "durationMs": 50,
+      "detail": "HTTP 404 for /log/stderr.log, HTTP 404 for /private/logs/startup.log"
+    },
+    {
+      "id": "DIST-07",
+      "title": "Application restart preserves existing logs",
+      "status": "pass",
+      "durationMs": 444,
+      "detail": "Both pre-start and pre-restart sentinels preserved"
+    },
+    {
+      "id": "DIST-08",
+      "title": "Manual signed update preserves existing logs",
+      "status": "pass",
+      "durationMs": 712,
+      "detail": "Release switch to 1.1.9 preserved log/stderr.log"
+    },
+    {
+      "id": "DIST-09",
+      "title": "GitHub-based update preserves existing logs",
+      "status": "pass",
+      "durationMs": 447,
+      "detail": "GitHub-style release switch to 1.1.10 preserved log/stderr.log"
+    },
+    {
+      "id": "DIST-10",
+      "title": "Scheduled update preserves existing logs",
+      "status": "pass",
+      "durationMs": 1203,
+      "detail": "Supervisor reload via restart.request preserved log/stderr.log"
+    },
+    {
+      "id": "DIST-11",
+      "title": "Failed update preserves existing logs",
+      "status": "pass",
+      "durationMs": 423,
+      "detail": "Failed release boot preserved log/stderr.log"
+    },
+    {
+      "id": "DIST-16",
+      "title": "Failed dependency activation restores working release",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Supervisor automatically rolled back broken release to 1.1.10"
+    },
+    {
+      "id": "DIST-12",
+      "title": "Rollback preserves existing logs",
+      "status": "pass",
+      "durationMs": 489,
+      "detail": "Rollback to 1.1.8 preserved log/stderr.log"
+    },
+    {
+      "id": "DIST-13",
+      "title": "Missing log recovery before supported restarts",
+      "status": "pass",
+      "durationMs": 425,
+      "detail": "Missing log/stderr.log recovered cleanly on restart"
+    },
+    {
+      "id": "DIST-15",
+      "title": "Updated dependencies work without npm installation",
+      "status": "pass",
+      "durationMs": 38,
+      "detail": "Release updates booted cleanly using bundled node_modules without npm install"
+    },
+    {
+      "id": "DIST-19",
+      "title": "Updates preserve plugin information and tenant records",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Plugin & tenant storage preserved across release switches and rollback"
+    },
+    {
+      "id": "DIST-20",
+      "title": "Repeated updates preserve persistent storage",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Customer storage sentinel intact across repeated updates and rollback"
+    }
+  ]
+}

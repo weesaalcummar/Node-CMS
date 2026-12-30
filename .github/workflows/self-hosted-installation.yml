@@ -1,0 +1,251 @@
+name: Self-Hosted Zero-Install Installation & Distribution Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'feat/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Build Artifact A (Production Git Archive) & Artifact B (Official Fresh Install ZIP)
+        run: node tests/e2e/self-hosted-installation/build-artifacts.mjs
+
+      - name: Upload both exact validation artifacts & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase5-3a-installation-artifacts
+          path: artifacts/phase-5-3a/
+          retention-days: 14
+
+  install-matrix:
+    needs: build-artifacts
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        artifact: ['git-archive', 'fresh-zip']
+        node-version: ['24', '26']
+        db: ['mariadb', 'mysql', 'sqlite']
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: baskethunt_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Install harness dependencies outside customer app (mysql2 + playwright)
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install chromium
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps chromium
+
+      - name: Download EXACT prebuilt artifacts (never rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: phase5-3a-installation-artifacts
+          path: artifacts/phase-5-3a
+
+      - name: Execute full 31-step customer installation (${{ matrix.artifact }} / Node ${{ matrix.node-version }} / ${{ matrix.db }})
+        env:
+          ARTIFACT_TYPE: ${{ matrix.artifact }}
+          DB_ENGINE: ${{ matrix.db }}
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-3a/results
+        run: npm run test:e2e:installation
+
+      - name: Upload installation matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-result-${{ matrix.artifact }}-node${{ matrix.node-version }}-${{ matrix.db }}
+          path: docs/evidence/v1.1.9/phase-5-3a/results/
+
+  installation-failures-20:
+    needs: build-artifacts
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - name: Install harness dependencies outside customer app
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install chromium
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase5-3a-installation-artifacts
+          path: artifacts/phase-5-3a
+      - name: Run 20 installation failure & recovery scenarios
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-3a/results
+        run: npm run test:e2e:inst-failures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-installation-failures-20
+          path: docs/evidence/v1.1.9/phase-5-3a/results/
+
+  distribution-preservation-20:
+    needs: build-artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase5-3a-installation-artifacts
+          path: artifacts/phase-5-3a
+      - name: Run 20 distribution & log preservation scenarios
+        env:
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-3a/results
+        run: npm run test:e2e:dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-distribution-20
+          path: docs/evidence/v1.1.9/phase-5-3a/results/
+
+  pw-corrections-06-26-40:
+    needs: build-artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - name: Install Playwright harness outside customer app
+        run: |
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install chromium
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase5-3a-installation-artifacts
+          path: artifacts/phase-5-3a
+      - name: Run genuine PW-06, PW-26, and PW-40 workflows
+        env:
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-3a/results
+        run: node tests/e2e/self-hosted-installation/pw-corrections.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-pw-corrections
+          path: docs/evidence/v1.1.9/phase-5-3a/results/
+
+  summary-gate:
+    needs: [install-matrix, installation-failures-20, distribution-preservation-20, pw-corrections-06-26-40]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all machine-readable installation results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: 'install-result-*'
+          path: all-results
+      - name: Download additional results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: 'result-*'
+          path: all-results
+      - name: Enforce 12/12 installations, 20/20 failures, 20/20 distribution, 3/3 PW corrections
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const files = [];
+            const walk = (d) => {
+              if (!fs.existsSync(d)) return;
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const f = path.join(d, e.name);
+                if (e.isDirectory()) walk(f);
+                else if (e.name.endsWith('.json')) files.push(f);
+              }
+            };
+            walk('all-results');
+            let instPass = 0, fail20 = null, dist20 = null, pw3 = null;
+            for (const f of files) {
+              const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+              if (j.artifactType && j.status === 'pass' && Array.isArray(j.steps) && j.steps.length === 31) instPass++;
+              if (f.includes('installation-failure-20.json')) fail20 = j;
+              if (f.includes('distribution-20.json')) dist20 = j;
+              if (f.includes('pw-corrections.json')) pw3 = j;
+            }
+            console.log({ instPass, fail20: fail20?.passed, dist20: dist20?.passed, pw3: pw3?.passed });
+            if (instPass !== 12) throw new Error('Expected 12/12 passing installations, got ' + instPass);
+            if (!fail20 || fail20.passed !== 20) throw new Error('Expected 20/20 failure tests');
+            if (!dist20 || dist20.passed !== 20) throw new Error('Expected 20/20 distribution tests');
+            if (!pw3 || pw3.passed !== 3) throw new Error('Expected 3/3 PW corrections');
+          "

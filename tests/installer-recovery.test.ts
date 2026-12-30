@@ -16,7 +16,7 @@ test('Installer survives restart, cookie loss and expired tokens without replayi
     const headers = {host:'127.0.0.1:3000','x-forwarded-proto':'https',
       'x-forwarded-host':'cms.example.test',origin:'https://cms.example.test'};
     const page = await app.inject({url:'/install',headers});
-    assert.match(page.body,/src="https:\/\/images\.baskethunt\.com\/web-logo\.png"/);
+    assert.match(page.body,/baskethunt-wordmark\.svg/);
     assert.ok(String(page.headers['content-security-policy']).includes('https://images.baskethunt.com/web-logo.png'));
     const token = page.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
     assert.ok(token);
