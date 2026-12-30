@@ -2,97 +2,261 @@
 {% from "components/icons.njk" import icon %}
 {% block topbarTitle %}Tenant Organizations{% endblock %}
 {% block content %}
-<div class="bh-page-head">
-  <div>
-    <h1 class="bh-page-title">Tenants &amp; Isolation</h1>
-    <p class="bh-page-subtitle">Manage isolated organization boundaries, member assignments, and lifecycle states for this CMS application.</p>
+<div
+  x-data="{
+    createOpen: false,
+    profileOpen: false,
+    selected: null,
+    openProfile(data) {
+      this.selected = data;
+      this.profileOpen = true;
+    }
+  }"
+  @keydown.escape.window="createOpen = false; profileOpen = false"
+>
+  <div class="bh-page-head">
+    <div>
+      <h1 class="bh-page-title">Tenants &amp; Isolation</h1>
+      <p class="bh-page-subtitle">Manage isolated organization boundaries, member assignments, and lifecycle states for this CMS application.</p>
+    </div>
+    <div class="bh-actions-row">
+      <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
+        {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
+      </span>
+      {% if operatingMode == 'multi_tenant' %}
+      <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="createOpen = true">
+        {{ icon('plus') }}<span>Create Tenant</span>
+      </button>
+      {% endif %}
+    </div>
   </div>
-  <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
-    {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
-  </span>
+
+  {% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+  {% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+  {% if operatingMode != 'multi_tenant' %}
+  <div class="bh-protection-banner">
+    {{ icon('lock') }}
+    <div>
+      <strong>Single-Tenant Mode Active:</strong> Central Tenant Management and provisioning additional organizations require transitioning to Multi-Tenant Mode.
+      <a href="/super-admin/operating-mode" class="bh-link-orange" style="margin-left:8px;">Open Operating Mode →</a>
+    </div>
+  </div>
+  {% endif %}
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Organization Directory ({{ tenants.length }})</h2>
+      <span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Strict Tenant Isolation</span>
+    </div>
+    <div class="bh-table-wrap">
+      <table class="bh-table">
+        <thead>
+          <tr>
+            <th>Organization</th>
+            <th>Stable Tenant ID</th>
+            <th>Members</th>
+            <th>Registered</th>
+            <th>Status</th>
+            <th class="num">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in tenants %}
+          <tr>
+            <td>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button
+                  type="button"
+                  class="bh-tenant-link"
+                  @click='openProfile({
+                    tenant_id: {{ t.tenant_id | dump | safe }},
+                    name: {{ t.name | dump | safe }},
+                    slug: {{ t.slug | dump | safe }},
+                    status: {{ t.status | dump | safe }},
+                    is_primary: {{ true if t.is_primary else false }},
+                    is_active: {{ true if activeTenant and activeTenant.tenant_id == t.tenant_id else false }},
+                    contact_email: {{ (t.contact_email or "") | dump | safe }},
+                    contact_phone: {{ (t.contact_phone or "") | dump | safe }},
+                    country: {{ (t.country or "") | dump | safe }},
+                    timezone: {{ (t.timezone or "") | dump | safe }},
+                    website_url: {{ (t.website_url or "") | dump | safe }},
+                    default_language: {{ (t.default_language or "") | dump | safe }},
+                    default_currency: {{ (t.default_currency or "") | dump | safe }},
+                    address: {{ (t.address or "") | dump | safe }},
+                    description: {{ (t.description or "") | dump | safe }},
+                    notes: {{ (t.notes or "") | dump | safe }},
+                    memberCount: {{ t.memberCount }},
+                    created_at: {{ (t.created_at | datefmt(timezone)) | dump | safe }}
+                  })'
+                >{{ t.name }}</button>
+                {% if t.is_primary %}<span class="bh-chip-subtle">Primary</span>{% endif %}
+                {% if activeTenant and activeTenant.tenant_id == t.tenant_id %}<span class="bh-pill bh-pill-orange">Active Context</span>{% endif %}
+              </div>
+              <div class="bh-hint mono">{{ t.slug }}{% if t.contact_email %} · {{ t.contact_email }}{% endif %}</div>
+            </td>
+            <td class="mono">{{ t.tenant_id }}</td>
+            <td class="tabular">{{ t.memberCount }} member(s)</td>
+            <td class="mono bh-hint">{{ t.created_at | datefmt(timezone) }}</td>
+            <td>
+              <span class="bh-pill {% if t.status == 'active' %}bh-pill-ok{% elif t.status == 'suspended' %}bh-pill-amber{% else %}bh-pill-slate{% endif %}">{{ t.status }}</span>
+            </td>
+            <td class="num">
+              <div class="bh-actions-row" style="justify-content:flex-end;">
+                <button
+                  type="button"
+                  class="bh-btn bh-btn-secondary bh-btn-sm"
+                  @click='openProfile({
+                    tenant_id: {{ t.tenant_id | dump | safe }},
+                    name: {{ t.name | dump | safe }},
+                    slug: {{ t.slug | dump | safe }},
+                    status: {{ t.status | dump | safe }},
+                    is_primary: {{ true if t.is_primary else false }},
+                    is_active: {{ true if activeTenant and activeTenant.tenant_id == t.tenant_id else false }},
+                    contact_email: {{ (t.contact_email or "") | dump | safe }},
+                    contact_phone: {{ (t.contact_phone or "") | dump | safe }},
+                    country: {{ (t.country or "") | dump | safe }},
+                    timezone: {{ (t.timezone or "") | dump | safe }},
+                    website_url: {{ (t.website_url or "") | dump | safe }},
+                    default_language: {{ (t.default_language or "") | dump | safe }},
+                    default_currency: {{ (t.default_currency or "") | dump | safe }},
+                    address: {{ (t.address or "") | dump | safe }},
+                    description: {{ (t.description or "") | dump | safe }},
+                    notes: {{ (t.notes or "") | dump | safe }},
+                    memberCount: {{ t.memberCount }},
+                    created_at: {{ (t.created_at | datefmt(timezone)) | dump | safe }}
+                  })'
+                >View Profile</button>
+                <form method="post" action="/context/switch-tenant" style="margin:0;">
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                  <input type="hidden" name="tenant_id" value="{{ t.tenant_id }}" />
+                  <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Switch Context</button>
+                </form>
+                {% if not t.is_primary %}
+                <form method="post" action="/super-admin/tenants/{{ t.tenant_id }}/status" style="margin:0;">
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                  <input type="hidden" name="status" value="{{ 'suspended' if t.status == 'active' else 'active' }}" />
+                  <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ 'Suspend' if t.status == 'active' else 'Reactivate' }}</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# Create Tenant Modal #}
+  {% if operatingMode == 'multi_tenant' %}
+  <div class="bh-modal-backdrop" x-show="createOpen" x-cloak @click.self="createOpen = false" role="dialog" aria-modal="true" aria-labelledby="create-tenant-title">
+    <div class="bh-modal-card">
+      <div class="bh-modal-head">
+        <div>
+          <h2 id="create-tenant-title" class="bh-modal-title">Create Tenant Organization</h2>
+          <div class="bh-hint" style="margin-top:2px;">Provisions an isolated organization boundary with its own storage, branding, audit, and policy context.</div>
+        </div>
+        <button type="button" class="bh-icon-btn" @click="createOpen = false" aria-label="Close modal">{{ icon('x') }}</button>
+      </div>
+      <form method="post" action="/super-admin/tenants/create">
+        <div class="bh-modal-body bh-form-grid">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <div class="bh-field bh-field-full">
+            <label class="bh-label" for="new_tenant_name">Organization Name</label>
+            <input id="new_tenant_name" type="text" name="name" class="bh-input" placeholder="e.g., BasketHunt Retail" required />
+          </div>
+          <div class="bh-field bh-field-full">
+            <label class="bh-label" for="new_tenant_email">Contact Email</label>
+            <input id="new_tenant_email" type="email" name="contact_email" class="bh-input" placeholder="ops@example.com" />
+          </div>
+        </div>
+        <div class="bh-modal-foot">
+          <button type="button" class="bh-btn bh-btn-secondary" @click="createOpen = false">Cancel</button>
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('plus') }}<span>Create Tenant</span></button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  {# Tenant Profile Modal #}
+  <div class="bh-modal-backdrop" x-show="profileOpen" x-cloak @click.self="profileOpen = false" role="dialog" aria-modal="true" aria-labelledby="tenant-profile-title">
+    <div class="bh-modal-card is-wide" x-if="selected">
+      <div class="bh-modal-head">
+        <div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h2 id="tenant-profile-title" class="bh-modal-title" x-text="selected ? selected.name : ''"></h2>
+            <span class="bh-chip-subtle" x-show="selected && selected.is_primary">Primary</span>
+            <span class="bh-pill bh-pill-orange" x-show="selected && selected.is_active">Active Context</span>
+            <span class="bh-pill" :class="selected && selected.status === 'active' ? 'bh-pill-ok' : 'bh-pill-amber'" x-text="selected ? selected.status : ''"></span>
+          </div>
+          <div class="bh-hint mono" style="margin-top:4px;" x-text="selected ? (selected.tenant_id + ' · ' + selected.slug) : ''"></div>
+        </div>
+        <button type="button" class="bh-icon-btn" @click="profileOpen = false" aria-label="Close modal">{{ icon('x') }}</button>
+      </div>
+      <div class="bh-modal-body">
+        <div class="bh-profile-grid">
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Registered On</span>
+            <span class="bh-profile-field-value mono" x-text="selected ? selected.created_at : '—'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Active Members</span>
+            <span class="bh-profile-field-value tabular" x-text="selected ? (selected.memberCount + ' member(s)') : '0'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Contact Email</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.contact_email }" x-text="selected && selected.contact_email ? selected.contact_email : 'Not set'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Contact Phone</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.contact_phone }" x-text="selected && selected.contact_phone ? selected.contact_phone : 'Not set'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Country</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.country }" x-text="selected && selected.country ? selected.country : 'Not set'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Timezone</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.timezone }" x-text="selected && selected.timezone ? selected.timezone : 'Platform default'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Website</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.website_url }" x-text="selected && selected.website_url ? selected.website_url : 'Not set'"></span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Language / Currency</span>
+            <span class="bh-profile-field-value" x-text="selected ? ((selected.default_language || 'Default') + ' · ' + (selected.default_currency || 'USD')) : 'Default'"></span>
+          </div>
+          <div class="bh-profile-field is-full">
+            <span class="bh-profile-field-label">Address</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.address }" x-text="selected && selected.address ? selected.address : 'Not set'"></span>
+          </div>
+          <div class="bh-profile-field is-full">
+            <span class="bh-profile-field-label">Description</span>
+            <span class="bh-profile-field-value" :class="{ 'is-empty': !selected || !selected.description }" x-text="selected && selected.description ? selected.description : 'No description added.'"></span>
+          </div>
+          <div class="bh-profile-field is-full" x-show="selected && selected.notes">
+            <span class="bh-profile-field-label">Internal Notes</span>
+            <span class="bh-profile-field-value" x-text="selected ? selected.notes : ''"></span>
+          </div>
+        </div>
+      </div>
+      <div class="bh-modal-foot">
+        <template x-if="selected && selected.is_active">
+          <a href="/super-admin/organization-profile" class="bh-btn bh-btn-primary">Edit Organization Profile</a>
+        </template>
+        <template x-if="selected && !selected.is_active">
+          <form method="post" action="/context/switch-tenant" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="tenant_id" :value="selected.tenant_id" />
+            <button type="submit" class="bh-btn bh-btn-primary">Switch Context</button>
+          </form>
+        </template>
+        <button type="button" class="bh-btn bh-btn-secondary" @click="profileOpen = false">Close</button>
+      </div>
+    </div>
+  </div>
 </div>
-
-{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
-{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
-
-{% if operatingMode != 'multi_tenant' %}
-<div class="bh-protection-banner">
-  {{ icon('lock') }}
-  <div>
-    <strong>Single-Tenant Mode Active:</strong> Central Tenant Management and provisioning additional organizations require transitioning to Multi-Tenant Mode.
-    <a href="/operating-mode" class="bh-link-orange" style="margin-left:8px;">Open Operating Mode →</a>
-  </div>
-</div>
-{% else %}
-<section class="bh-panel" style="margin-bottom:16px;">
-  <div class="bh-panel-header"><h2 class="bh-panel-title">Provision Isolated Tenant Organization</h2></div>
-  <div class="bh-panel-body">
-    <form method="post" action="/super-admin/tenants/create" class="bh-form-grid">
-      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-      <div class="bh-field">
-        <label class="bh-label">Organization Name</label>
-        <input type="text" name="name" class="bh-input" placeholder="e.g., BasketHunt Retail" required />
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Contact Email</label>
-        <input type="email" name="contact_email" class="bh-input" placeholder="ops@example.com" />
-      </div>
-      <div class="bh-field-full">
-        <button type="submit" class="bh-btn bh-btn-primary">{{ icon('plus') }}<span>Create Isolated Tenant</span></button>
-      </div>
-    </form>
-  </div>
-</section>
-{% endif %}
-
-<section class="bh-panel">
-  <div class="bh-panel-header">
-    <h2 class="bh-panel-title">Organization Directory ({{ tenants.length }})</h2>
-    <span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Strict Tenant Isolation</span>
-  </div>
-  <div class="bh-table-wrap">
-    <table class="bh-table">
-      <thead>
-        <tr>
-          <th>Organization</th>
-          <th>Stable Tenant ID</th>
-          <th>Members</th>
-          <th>Status</th>
-          <th class="num">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for t in tenants %}
-        <tr>
-          <td>
-            <div style="font-weight:700;">{{ t.name }} {% if t.is_primary %}<span class="bh-chip-subtle">Primary</span>{% endif %} {% if activeTenant and activeTenant.tenant_id == t.tenant_id %}<span class="bh-pill bh-pill-orange">Active Context</span>{% endif %}</div>
-            <div class="bh-hint mono">{{ t.slug }}{% if t.contact_email %} · {{ t.contact_email }}{% endif %}</div>
-          </td>
-          <td class="mono">{{ t.tenant_id }}</td>
-          <td class="tabular">{{ t.memberCount }} member(s)</td>
-          <td>
-            <span class="bh-pill {% if t.status == 'active' %}bh-pill-ok{% elif t.status == 'suspended' %}bh-pill-amber{% else %}bh-pill-slate{% endif %}">{{ t.status }}</span>
-          </td>
-          <td class="num">
-            <div class="bh-actions-row" style="justify-content:flex-end;">
-              <form method="post" action="/context/switch-tenant" style="margin:0;">
-                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-                <input type="hidden" name="tenant_id" value="{{ t.tenant_id }}" />
-                <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Switch Context</button>
-              </form>
-              {% if not t.is_primary %}
-              <form method="post" action="/super-admin/tenants/{{ t.tenant_id }}/status" style="margin:0;">
-                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-                <input type="hidden" name="status" value="{{ 'suspended' if t.status == 'active' else 'active' }}" />
-                <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ 'Suspend' if t.status == 'active' else 'Reactivate' }}</button>
-              </form>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
 {% endblock %}
