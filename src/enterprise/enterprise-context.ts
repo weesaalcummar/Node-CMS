@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
+import { cmsAssetUrl } from '../core/release-assets.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
 
@@ -99,6 +100,10 @@ const settingsValueCache = new Map<string, { value: string; expiresAt: number }>
 const brandingRowCache = new Map<string, { row: BrandingDbRow | undefined; expiresAt: number }>();
 const enterpriseMetaCache = new Map<string, { value: unknown; expiresAt: number }>();
 const requestViewDataCache = new WeakMap<FastifyRequest, Map<string, Promise<EnterpriseLayoutData>>>();
+const requestActiveTenantCache = new WeakMap<
+  FastifyRequest,
+  { key: string; promise: Promise<{ activeTenant: TenantSummary; authorizedTenants: TenantSummary[] }> }
+>();
 
 export function invalidateEnterpriseContextCache(prefix?: string): void {
   if (prefix) {
@@ -208,23 +213,34 @@ export async function resolveActiveTenant(req: FastifyRequest, ctx: AppContext):
   authorizedTenants: TenantSummary[];
 }> {
   const session = req.cmsSession!;
-  const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
   const requestedId = String(session.activeTenantId || req.cookies?.[ACTIVE_TENANT_COOKIE] || '').trim();
-  const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
-  if (matched) {
-    return { activeTenant: matched, authorizedTenants };
+  const cacheKey = `${session.adminId}:${session.role}:${requestedId}`;
+  const cached = requestActiveTenantCache.get(req);
+  if (cached && cached.key === cacheKey) {
+    return cached.promise;
   }
-  const fallback = authorizedTenants[0] || {
-    tenant_id: PRIMARY_TENANT_ID,
-    name: ctx.configStore.get()?.siteName || 'Primary Organization',
-    slug: 'primary-organization',
-    status: 'active',
-    is_primary: 1,
-    central_ref: null,
-    contact_email: session.email,
-    created_at: new Date().toISOString(),
-  };
-  return { activeTenant: fallback, authorizedTenants };
+
+  const promise = (async () => {
+    const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
+    const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
+    if (matched) {
+      return { activeTenant: matched, authorizedTenants };
+    }
+    const fallback = authorizedTenants[0] || {
+      tenant_id: PRIMARY_TENANT_ID,
+      name: ctx.configStore.get()?.siteName || 'Primary Organization',
+      slug: 'primary-organization',
+      status: 'active',
+      is_primary: 1,
+      central_ref: null,
+      contact_email: session.email,
+      created_at: new Date().toISOString(),
+    };
+    return { activeTenant: fallback, authorizedTenants };
+  })();
+
+  requestActiveTenantCache.set(req, { key: cacheKey, promise });
+  return promise;
 }
 
 export function resolvePanelMode(req: FastifyRequest): PanelMode {
@@ -328,8 +344,8 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     collapse_logo_ref: null,
     favicon_ref: null,
     headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
-    collapseLogoUrl: '/assets/images/logo-mark.svg',
-    faviconUrl: '/assets/images/site-icon.svg',
+    collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+    faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: false,
     hasCustomCollapseLogo: false,
     hasCustomFavicon: false,
@@ -356,8 +372,8 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
-    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : '/assets/images/logo-mark.svg',
-    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
+    collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+    faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,
@@ -452,10 +468,10 @@ async function buildEnterpriseViewDataInternal(
       : 'https://images.baskethunt.com/web-logo.png',
     collapseLogoUrl: hasCollapse
       ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
-      : '/assets/images/logo-mark.svg',
+      : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     faviconUrl: hasFavicon
       ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-      : '/assets/images/logo-mark.svg',
+      : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,

@@ -1,7 +1,6 @@
 {% extends "layouts/auth.njk" %}
 {% from "components/icons.njk" import icon %}
 {% block card %}
-<div class="bh-auth-card">
   <h1 class="bh-page-title" style="font-size:19px;">Two-Factor Verification</h1>
   <p class="bh-page-subtitle" style="margin-bottom:16px;">Enter the 6-digit authenticator code or a single-use recovery code for <strong>{{ email }}</strong>.</p>
 
@@ -26,5 +25,4 @@
     </button>
     <a href="/login" class="bh-btn bh-btn-soft" style="width:100%;">Back to Sign In</a>
   </form>
-</div>
 {% endblock %}

@@ -1,0 +1,317 @@
+{
+  "1366x768": {
+    "heads": [
+      {
+        "label": "Core Infrastructure",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Module Center",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Organizations",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Design & Customization",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Identity & Governance",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Activity",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Media",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Platform Settings",
+        "height": 32,
+        "fontSize": "11px"
+      }
+    ],
+    "links": [
+      {
+        "label": "System Health",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Organization Profile",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Operating Mode",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Update Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Migration Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Plugin Center",
+        "height": 30,
+        "fontSize": "13px"
+      }
+    ],
+    "sidebarWidth": 216
+  },
+  "1440x900": {
+    "heads": [
+      {
+        "label": "Core Infrastructure",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Module Center",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Organizations",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Design & Customization",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Identity & Governance",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Activity",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Media",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Platform Settings",
+        "height": 32,
+        "fontSize": "11px"
+      }
+    ],
+    "links": [
+      {
+        "label": "System Health",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Organization Profile",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Operating Mode",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Update Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Migration Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Plugin Center",
+        "height": 30,
+        "fontSize": "13px"
+      }
+    ],
+    "sidebarWidth": 216
+  },
+  "1920x1080": {
+    "heads": [
+      {
+        "label": "Core Infrastructure",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Module Center",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Organizations",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Design & Customization",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Identity & Governance",
+        "height": 40.6,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Activity",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Media",
+        "height": 32,
+        "fontSize": "11px"
+      },
+      {
+        "label": "Platform Settings",
+        "height": 32,
+        "fontSize": "11px"
+      }
+    ],
+    "links": [
+      {
+        "label": "System Health",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Organization Profile",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Operating Mode",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Update Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Migration Center",
+        "height": 30,
+        "fontSize": "13px"
+      },
+      {
+        "label": "Plugin Center",
+        "height": 30,
+        "fontSize": "13px"
+      }
+    ],
+    "sidebarWidth": 216
+  },
+  "moduleLinks": [
+    {
+      "label": "All Modules",
+      "height": 30,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Accounts & OIDC Identity",
+      "height": 45.8,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Tenant Management",
+      "height": 30,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Storage Management",
+      "height": 30,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Universal Search & Indexing",
+      "height": 45.8,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Media Optimization & Conversion",
+      "height": 45.8,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Quota Management & Usage Metering",
+      "height": 45.8,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Universal Analytics",
+      "height": 30,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Communication Center",
+      "height": 30,
+      "fontSize": "13px"
+    },
+    {
+      "label": "Application IP Security",
+      "height": 30,
+      "fontSize": "13px"
+    }
+  ],
+  "collapsedSidebarWidth": 89,
+  "390x844": {
+    "open": true,
+    "left": -1,
+    "width": 216,
+    "heads": [
+      40.6,
+      40,
+      40,
+      40.6,
+      40.6,
+      40,
+      40,
+      40
+    ],
+    "links": [
+      40,
+      40,
+      40,
+      40,
+      40,
+      40
+    ]
+  },
+  "assetDiagnostics": {
+    "overall": "Match",
+    "cssActual": "ece6ce0e1b08",
+    "cssStatus": "Match",
+    "jsActual": "2294f1d018d1",
+    "jsStatus": "Match",
+    "verifiedAt": "2026-12-27T18:21:10.652Z"
+  }
+}

@@ -16,6 +16,10 @@ permissions:
 jobs:
   mariadb-mysql-integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['24', '26']
     services:
       mariadb:
         image: mariadb:10.11
@@ -45,10 +49,10 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Install dependencies
@@ -63,7 +67,7 @@ jobs:
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
         run: npx tsx --test tests/mariadb-compatibility.test.ts
 
-  validate-build-and-publish:
+  validate-node26:
     needs: mariadb-mysql-integration
     runs-on: ubuntu-latest
     steps:
@@ -72,10 +76,61 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Clean dependency installation
+        run: |
+          node -v
+          npm -v
+          npm ci --no-audit --no-fund
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Compile production build and release ZIP
+        run: |
+          npm run build
+          npm run release:build
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Validate isolated production tree & startup preflight on Node.js 26
+        run: |
+          npm run prod:prepare -- --out /tmp/bh-prod-stage-n26
+          STAGE_TEST=$(mktemp -d)
+          cp -R /tmp/bh-prod-stage-n26/. "$STAGE_TEST"/
+          cd "$STAGE_TEST"
+          rm -rf node_modules
+          npm ci --omit=dev --no-audit --no-fund
+          BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
+          PORT=39890 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
+          PID=$!
+          sleep 2
+          curl -sf http://127.0.0.1:39890/livez | grep -q '"live":true'
+          curl -sf -o /dev/null http://127.0.0.1:39890/install
+          node dist/src/cli/bhcms.js status >/dev/null
+          kill "$PID"
+          wait "$PID" || true
+          rm -rf "$STAGE_TEST"
+
+  validate-build-and-publish:
+    needs: [mariadb-mysql-integration, validate-node26]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Clean dependency installation

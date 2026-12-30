@@ -233,9 +233,9 @@ test(`v1.1.6 (2a05c4f) upgrades to v${CMS_VERSION} via Git updater, invalidates 
     }
     assert.ok(upgradedHtml.includes(`v${CMS_VERSION}`), `Did not upgrade to v${CMS_VERSION}.\nSTDOUT:${stdout}\nSTDERR:${stderr}`);
 
-    // Verify automatic CSS & JS cache invalidation (?v=<hash>)
-    assert.match(upgradedHtml, /\/assets\/css\/baskethunt\.css\?v=[a-f0-9]{12}/);
-    assert.match(upgradedHtml, /\/assets\/js\/cms\.js\?v=[a-f0-9]{12}/);
+    // Verify release-aware CSS & JS cache invalidation (/cms-assets/<fingerprint>/...)
+    assert.match(upgradedHtml, /\/cms-assets\/[^"']+\/css\/baskethunt\.css/);
+    assert.match(upgradedHtml, /\/cms-assets\/[^"']+\/js\/cms\.js/);
 
     // Verify existing v1.1.6 JPEG image can now be served as optimized WebP variant on v1.1.7
     const varRes = await fetch(`${baseUrl}/media/preview/${uploadedFileId}?variant=grid_320`, {

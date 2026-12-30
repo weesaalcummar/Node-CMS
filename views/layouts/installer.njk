@@ -7,16 +7,16 @@
   <meta name="description" content="BasketHunt Enterprise CMS installation wizard." />
   <meta name="color-scheme" content="light" />
   {% if csrfToken %}<meta name="csrf-token" content="{{ csrfToken }}" />{% endif %}
-  <link rel="stylesheet" href="/assets/css/baskethunt.css" />
-  <script src="/assets/js/htmx.min.js" defer></script>
-  <script src="/assets/js/cms.js?v=installer-token-2" defer></script>
-  <script src="/assets/js/alpine.min.js" defer></script>
+  <link rel="stylesheet" href="{{ cmsAsset('css/baskethunt.css') }}" />
+  <script src="{{ cmsAsset('js/htmx.min.js') }}" defer></script>
+  <script src="{{ cmsAsset('js/cms.js') }}" defer></script>
+  <script src="{{ cmsAsset('js/alpine.min.js') }}" defer></script>
 </head>
 <body class="bh-installer-body">
   <main class="bh-installer-page">
     <header class="bh-installer-header">
       <div class="bh-installer-brand">
-        <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/assets/images/baskethunt-wordmark.svg'" src="https://images.baskethunt.com/web-logo.png" alt="BasketHunt" class="bh-installer-wordmark" />
+        <img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'" src="https://images.baskethunt.com/web-logo.png" alt="BasketHunt" class="bh-installer-wordmark" />
         <div class="bh-installer-brand-ver">Enterprise CMS · Version <span class="tabular">{{ cmsVersion }}</span></div>
       </div>
     </header>

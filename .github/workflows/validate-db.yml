@@ -12,6 +12,10 @@ permissions:
 jobs:
   mariadb-mysql-validation:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['24', '26']
     services:
       mariadb:
         image: mariadb:10.11
@@ -43,10 +47,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Clean install dependencies
@@ -61,18 +65,30 @@ jobs:
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
         run: npx tsx --test tests/mariadb-compatibility.test.ts
 
+      - name: Run Production-Like MariaDB 10.11 Benchmark (Node.js ${{ matrix.node-version }})
+        if: matrix.node-version == '26'
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+        run: |
+          npm run build
+          node tools/benchmark-phase3.mjs
+
   full-suite-and-packaging:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['24', '26']
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Clean install dependencies
