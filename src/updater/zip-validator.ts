@@ -40,7 +40,7 @@ const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/;
 const S_IFMT = 0o170000;
 const S_IFLNK = 0o120000;
 
-export function validateArchiveEntryName(rawName: string): string {
+export function validateArchiveEntryName(rawName: string, allowedTopLevel: Set<string> = ALLOWED_TOP_LEVEL): string {
   if (!rawName || typeof rawName !== 'string') {
     throw new UpdateError('Archive contains an empty filename entry.', 'zip-validation');
   }
@@ -61,7 +61,7 @@ export function validateArchiveEntryName(rawName: string): string {
   const clean = normalized.replace(/\/+$/, '');
   const parts = clean.split('/');
   const top = parts[0] || '';
-  if (!ALLOWED_TOP_LEVEL.has(top)) {
+  if (!allowedTopLevel.has(top)) {
     throw new UpdateError(`Unexpected top-level archive path "${top}" (not in allowlist).`, 'zip-validation');
   }
 
@@ -84,7 +84,11 @@ function isSymlinkEntry(entry: yauzl.Entry): boolean {
  * strict security checks against traversal, symlinks, zip bombs, duplicate entries,
  * excessive file counts, and forbidden protected paths.
  */
-export function extractAndValidateZip(zipPath: string, targetDir: string): Promise<ZipEntrySummary[]> {
+export function extractAndValidateZip(
+  zipPath: string,
+  targetDir: string,
+  options?: { allowedTopLevel?: Set<string> }
+): Promise<ZipEntrySummary[]> {
   return new Promise((resolve, reject) => {
     fs.mkdirSync(targetDir, { recursive: true, mode: 0o750 });
     const seen = new Set<string>();
@@ -123,7 +127,7 @@ export function extractAndValidateZip(zipPath: string, targetDir: string): Promi
           }
 
           const isDir = entry.fileName.endsWith('/');
-          const cleanName = validateArchiveEntryName(entry.fileName);
+          const cleanName = validateArchiveEntryName(entry.fileName, options?.allowedTopLevel);
 
           if (seen.has(cleanName.toLowerCase())) {
             throw new UpdateError(`Archive contains duplicate entry: "${cleanName}"`, 'zip-validation');

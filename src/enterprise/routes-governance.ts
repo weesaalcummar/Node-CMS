@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
@@ -23,6 +24,9 @@ import {
   setPluginOperationsStatus,
 } from './plugin-sdk.js';
 import { validatePluginCompliance, type PluginManifest } from './plugin-validator.js';
+import { getLoadedCompiledPlugins } from './plugin-runtime.js';
+import { PluginManifestSchema, type CompiledPluginManifest, type PluginCurrentPointer, type PluginSignatureEnvelope } from './plugin-package-service.js';
+import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import {
   assignUserRoleAndTenant,
   createCustomRole,
@@ -45,21 +49,79 @@ const EXT_TO_MIME: Record<string, string> = {
 };
 
 export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext): void {
-  // ===== PLUGIN CENTER (9 navigation tabs per PDF Section 19) =====
+  // ===== PLUGIN CENTER (Enterprise Compiled Plugin Center + Governance) =====
   app.get('/super-admin/plugins', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
-    const query = req.query as { tab?: string; status?: string; error?: string };
+    const query = req.query as { tab?: string; status?: string; error?: string; staged?: string };
     const tab = String(query.tab || 'overview');
 
-    const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes] = await Promise.all([
-      buildEnterpriseViewData(req, ctx, 'super_admin'),
-      db.query(`SELECT * FROM ${db.table('plugins')} ORDER BY id DESC`),
-      db.query(`SELECT * FROM ${db.table('plugin_compliance_reports')} ORDER BY id DESC LIMIT 30`),
-      db.query(`SELECT * FROM ${db.table('api_operations')} WHERE plugin_id <> 'baskethunt-core' ORDER BY id DESC`),
-      db.query(`SELECT * FROM ${db.table('audit_logs')} WHERE event_type LIKE 'plugin.%' ORDER BY id DESC LIMIT 30`),
-    ]);
+    const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes, trustedPublishers, pluginHistory, tenantsRes, assignmentsRes] =
+      await Promise.all([
+        buildEnterpriseViewData(req, ctx, 'super_admin'),
+        db.query(`SELECT * FROM ${db.table('plugins')} ORDER BY id DESC`),
+        db.query(`SELECT * FROM ${db.table('plugin_compliance_reports')} ORDER BY id DESC LIMIT 30`),
+        db.query(`SELECT * FROM ${db.table('api_operations')} WHERE plugin_id <> 'baskethunt-core' ORDER BY id DESC`),
+        db.query(`SELECT * FROM ${db.table('audit_logs')} WHERE event_type LIKE 'plugin.%' ORDER BY id DESC LIMIT 30`),
+        ctx.pluginPackages.listPublishers().catch(() => []),
+        ctx.pluginPackages.listInstallHistory(undefined, 50).catch(() => []),
+        db.query(`SELECT tenant_id, name, slug, status FROM ${db.table('tenants')} WHERE status <> 'retired' ORDER BY name ASC`),
+        db.query(`SELECT tenant_id, plugin_id, enabled, assigned_by, updated_at FROM ${db.table('tenant_plugins')} ORDER BY updated_at DESC`).catch(() => ({ rows: [] as Record<string, unknown>[] })),
+      ]);
+
+    // Enumerate installed compiled plugins from persistent storage outside CMS releases
+    const storage = ctx.pluginPackages.getStoragePaths();
+    const runtimeMap = new Map(getLoadedCompiledPlugins().map((r) => [r.pluginId, r]));
+    const compiledPlugins: Array<PluginCurrentPointer & { manifest?: CompiledPluginManifest; runtimeStatus: string; runtimeError?: string; loadedAt?: string; menuCount: number }> = [];
+    if (fs.existsSync(storage.installedDir)) {
+      for (const entry of fs.readdirSync(storage.installedDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const ptr = ctx.pluginPackages.getPluginPointer(entry.name);
+        if (!ptr) continue;
+        let manifest: CompiledPluginManifest | undefined;
+        try {
+          const mfPath = path.join(resolveConfinedPath(storage.installedDir, entry.name), 'releases', ptr.activeVersion, 'plugin.json');
+          if (fs.existsSync(mfPath)) {
+            manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8'))) as CompiledPluginManifest;
+          }
+        } catch {
+          // ignore unreadable manifest
+        }
+        const rt = runtimeMap.get(entry.name);
+        compiledPlugins.push({
+          ...ptr,
+          manifest,
+          runtimeStatus: rt ? rt.status : ptr.status === 'active' ? 'pending_restart' : ptr.status,
+          runtimeError: rt?.error,
+          loadedAt: rt?.loadedAt,
+          menuCount: rt?.menus.length || 0,
+        });
+      }
+    }
+
+    // Load staged package preview if administrator just uploaded a verified ZIP
+    let stagedPreview: { stagedId: string; manifest: CompiledPluginManifest; sig: PluginSignatureEnvelope; existingVersion: string | null } | null = null;
+    if (query.staged && /^plg_stg_[a-f0-9]{16}$/.test(query.staged)) {
+      try {
+        const sDir = resolveConfinedPath(storage.stagingDir, query.staged);
+        const mfPath = path.join(sDir, 'plugin.json');
+        const sigPath = path.join(sDir, 'signature.json');
+        if (fs.existsSync(mfPath) && fs.existsSync(sigPath)) {
+          const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8'))) as CompiledPluginManifest;
+          const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8')) as PluginSignatureEnvelope;
+          const existing = ctx.pluginPackages.getPluginPointer(manifest.pluginId);
+          stagedPreview = {
+            stagedId: query.staged,
+            manifest,
+            sig,
+            existingVersion: existing?.activeVersion || null,
+          };
+        }
+      } catch {
+        stagedPreview = null;
+      }
+    }
 
     const approvedCatalog = Object.values(APPROVED_CATALOG_MANIFESTS);
 
@@ -70,6 +132,14 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       ...enterprise,
       tab,
       plugins: pluginsRes.rows,
+      compiledPlugins,
+      trustedPublishers,
+      pluginHistory,
+      tenantsList: tenantsRes.rows,
+      tenantAssignments: assignmentsRes.rows,
+      stagedPreview,
+      bootTime: ctx.bootTime,
+      safeMode: process.env.BH_SAFE_MODE === 'true',
       reports: reportsRes.rows.map((r) => {
         let violations: unknown[] = [];
         try { violations = JSON.parse(String(r.violations_json || '[]')) as unknown[]; } catch {}
@@ -82,6 +152,249 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       notice: query.status ? `Plugin Center: ${query.status.replace(/_/g, ' ')}.` : null,
       error: query.error || null,
     });
+  });
+
+  // ===== TRUSTED PLUGIN PUBLISHERS (Separate from CMS Core Release Trust) =====
+  app.post('/super-admin/plugins/publishers/add', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    try {
+      const pub = await ctx.pluginPackages.trustPublisher({
+        publisherId: String(body.publisher_id || ''),
+        displayName: String(body.display_name || ''),
+        publicKeyPem: String(body.public_key_pem || ''),
+        actorEmail: session.email,
+      });
+      await ctx.audit.log({
+        eventType: 'plugin.publisher_trusted',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Trusted plugin publisher ${pub.publisher_id} (${pub.key_id})`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=publishers&status=publisher_trusted');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=publishers&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/publishers/:keyId/revoke', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    const { keyId } = req.params as { keyId: string };
+    const reason = String(body.reason || 'Revoked by Super Admin');
+    try {
+      const ok = await ctx.pluginPackages.revokePublisher(keyId, reason, session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.publisher_revoked',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Revoked plugin publisher key ${keyId}: ${reason}`,
+      });
+      return reply.redirect(`/super-admin/plugins?tab=publishers&status=${ok ? 'publisher_revoked' : 'publisher_not_found'}`);
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=publishers&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  // ===== COMPILED PLUGIN ZIP UPLOAD, VERIFY & STAGED INSTALL =====
+  app.post('/super-admin/plugins/package/upload', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const tmpZipPath = path.join(os.tmpdir(), `bh-plg-upload-${crypto.randomBytes(8).toString('hex')}.zip`);
+    let receivedFile = false;
+    let csrfField = String(req.headers['x-csrf-token'] || '');
+    try {
+      const parts = req.parts();
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          if (!part.filename || !part.filename.toLowerCase().endsWith('.zip')) {
+            part.file.resume();
+            throw new Error('Only compiled .zip plugin packages are accepted.');
+          }
+          const writeStream = fs.createWriteStream(tmpZipPath, { mode: 0o600 });
+          await new Promise<void>((resolve, reject) => {
+            part.file.pipe(writeStream);
+            part.file.on('error', reject);
+            writeStream.on('error', reject);
+            writeStream.on('finish', resolve);
+          });
+          receivedFile = true;
+        } else if (part.fieldname === '_csrf') {
+          csrfField = String(part.value || '');
+        }
+      }
+      if (!verifyCsrfToken(session.csrfToken, csrfField)) {
+        throw new Error('Invalid CSRF token. Please reload the Plugin Center page and try again.');
+      }
+      if (!receivedFile) {
+        throw new Error('No plugin ZIP file was uploaded.');
+      }
+      const staged = await ctx.pluginPackages.verifyAndStageZip(tmpZipPath);
+      await ctx.audit.log({
+        eventType: 'plugin.package_verified',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Verified & staged compiled plugin ${staged.manifest.pluginId} v${staged.manifest.version} (${staged.fileCount} files, key ${staged.keyId})`,
+      });
+      return reply.redirect(`/super-admin/plugins?tab=upload&staged=${encodeURIComponent(staged.stagedId)}&status=package_verified_awaiting_confirmation`);
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    } finally {
+      if (fs.existsSync(tmpZipPath)) {
+        try { fs.unlinkSync(tmpZipPath); } catch {}
+      }
+    }
+  });
+
+  app.post('/super-admin/plugins/package/install', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    if (body.confirm_install !== 'yes') {
+      return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent('Administrator confirmation is required to install a compiled plugin.'));
+    }
+    try {
+      const { pointer, action } = await ctx.pluginPackages.installStagedPackage({
+        stagedId: String(body.staged_id || ''),
+        actorEmail: session.email,
+      });
+      await ctx.audit.log({
+        eventType: `plugin.package_${action}`,
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${pointer.pluginId} v${pointer.activeVersion}`,
+      });
+      return reply.redirect(`/super-admin/plugins?tab=installed&status=compiled_plugin_${action}ed`);
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/activate', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    try {
+      const ptr = await ctx.pluginPackages.setPluginStatus(pluginId, 'active', session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.package_activated',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Activated compiled plugin ${pluginId} v${ptr.activeVersion} (restart required to load routes)`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_activated_restart_to_load');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/deactivate', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    try {
+      await ctx.pluginPackages.setPluginStatus(pluginId, 'disabled', session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.package_deactivated',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Deactivated compiled plugin ${pluginId} (restart required to unload routes)`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_deactivated_restart_to_unload');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/rollback', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    try {
+      const ptr = await ctx.pluginPackages.rollbackPlugin(pluginId, session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.package_rolled_back',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Rolled back compiled plugin ${pluginId} to v${ptr.activeVersion}`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_rolled_back_restart_to_apply');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/uninstall', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    try {
+      await ctx.pluginPackages.uninstallPlugin(pluginId, session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.package_uninstalled',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Uninstalled compiled plugin ${pluginId} (tenant database tables preserved by default)`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_uninstalled');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/assign-tenant', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    const tenantId = String(body.tenant_id || '');
+    const enabled = body.enabled !== 'false';
+    try {
+      await ctx.pluginPackages.assignPluginToTenant({ tenantId, pluginId, enabled, actorEmail: session.email });
+      await ctx.audit.log({
+        eventType: 'plugin.tenant_assignment_updated',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `${enabled ? 'Enabled' : 'Disabled'} plugin ${pluginId} for tenant ${tenantId}`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=assignments&status=tenant_assignment_saved');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=assignments&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/restart', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    await ctx.audit.log({
+      eventType: 'plugin.application_restart_requested',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Requested application-specific restart from Plugin Center`,
+    });
+    ctx.releaseManager.requestApplicationReload('plugin-center-lifecycle-change');
+    return reply.redirect('/super-admin/plugins?tab=installed&status=restart_signal_issued');
   });
 
   app.post('/super-admin/plugins/validate-install', async (req, reply) => {
