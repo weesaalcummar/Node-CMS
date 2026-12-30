@@ -32,8 +32,8 @@
 
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head open" title="Tenant Administration" @click="toggleGroup('tenant')" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
+      <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'tenant' || openGroup === 'apps' }">
+        <button type="button" class="bh-nav-group-head open" title="Tenant Administration" @click="toggleGroup('tenant')" :aria-expanded="openGroup === 'tenant' || openGroup === 'apps'" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
           <span class="bh-nav-group-icon">{{ icon('building') }}</span>
           <span class="bh-nav-group-label">Application Admin</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -59,8 +59,8 @@
       </div>
       {% endif %}
       {% else %}
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Core Infrastructure" @click="toggleGroup('core')" :class="{ open: openGroup === 'core' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'core' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'core' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'core' %}open{% endif %}" title="Core Infrastructure" @click="toggleGroup('core')" :aria-expanded="openGroup === 'core'" :class="{ open: openGroup === 'core' }">
           <span class="bh-nav-group-icon">{{ icon('settings') }}</span>
           <span class="bh-nav-group-label">Core Infrastructure</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -75,8 +75,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Module Center" @click="toggleGroup('modules')" :aria-expanded="openGroup === 'modules'" :class="{ open: openGroup === 'modules' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'modules' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'modules' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'modules' %}open{% endif %}" title="Module Center" @click="toggleGroup('modules')" :aria-expanded="openGroup === 'modules'" :class="{ open: openGroup === 'modules' }">
           <span class="bh-nav-group-icon">{{ icon('cpu') }}</span>
           <span class="bh-nav-group-label">Module Center</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -89,8 +89,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Organizations" @click="toggleGroup('tenants')" :class="{ open: openGroup === 'tenants' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'tenants' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'tenants' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'tenants' %}open{% endif %}" title="Organizations" @click="toggleGroup('tenants')" :aria-expanded="openGroup === 'tenants'" :class="{ open: openGroup === 'tenants' }">
           <span class="bh-nav-group-icon">{{ icon('briefcase') }}</span>
           <span class="bh-nav-group-label">Organizations</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -100,8 +100,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Design & Customization" @click="toggleGroup('design')" :class="{ open: openGroup === 'design' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'design' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'design' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'design' %}open{% endif %}" title="Design & Customization" @click="toggleGroup('design')" :aria-expanded="openGroup === 'design'" :class="{ open: openGroup === 'design' }">
           <span class="bh-nav-group-icon">{{ icon('palette') }}</span>
           <span class="bh-nav-group-label">Design &amp; Customization</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -112,8 +112,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Identity & Governance" @click="toggleGroup('identity')" :class="{ open: openGroup === 'identity' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'identity' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'identity' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'identity' %}open{% endif %}" title="Identity & Governance" @click="toggleGroup('identity')" :aria-expanded="openGroup === 'identity'" :class="{ open: openGroup === 'identity' }">
           <span class="bh-nav-group-icon">{{ icon('shield-check') }}</span>
           <span class="bh-nav-group-label">Identity &amp; Governance</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -124,8 +124,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Activity" @click="toggleGroup('telemetry')" :class="{ open: openGroup === 'telemetry' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'telemetry' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'telemetry' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'telemetry' %}open{% endif %}" title="Activity" @click="toggleGroup('telemetry')" :aria-expanded="openGroup === 'telemetry'" :class="{ open: openGroup === 'telemetry' }">
           <span class="bh-nav-group-icon">{{ icon('bar-chart') }}</span>
           <span class="bh-nav-group-label">Activity</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -135,8 +135,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Media" @click="toggleGroup('services')" :class="{ open: openGroup === 'services' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'services' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'services' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'services' %}open{% endif %}" title="Media" @click="toggleGroup('services')" :aria-expanded="openGroup === 'services'" :class="{ open: openGroup === 'services' }">
           <span class="bh-nav-group-icon">{{ icon('hard-drive') }}</span>
           <span class="bh-nav-group-label">Media</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
@@ -146,8 +146,8 @@
         </div>
       </div>
 
-      <div class="bh-nav-group">
-        <button type="button" class="bh-nav-group-head" title="Platform Settings" @click="toggleGroup('ops')" :class="{ open: openGroup === 'ops' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'ops' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'ops' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'ops' %}open{% endif %}" title="Platform Settings" @click="toggleGroup('ops')" :aria-expanded="openGroup === 'ops'" :class="{ open: openGroup === 'ops' }">
           <span class="bh-nav-group-icon">{{ icon('code') }}</span>
           <span class="bh-nav-group-label">Platform Settings</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
