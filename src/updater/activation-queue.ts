@@ -61,9 +61,24 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
   }
 
   function recentlyLocked(filePath: string) {
-    const stat = fs.statSync(filePath, {throwIfNoEntry:false});
-    // The deployment lock helper reclaims abandoned locks after ten minutes.
-    return stat && Date.now() - stat.mtimeMs < 600000;
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stat) return false;
+    // Detect dead-PID lock files immediately instead of stalling for 10 minutes (UPD-10).
+    try {
+      const meta = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { pid?: number };
+      if (typeof meta.pid === 'number' && meta.pid > 0 && meta.pid !== process.pid) {
+        try {
+          process.kill(meta.pid, 0);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
+            return false;
+          }
+        }
+      }
+    } catch {
+      // Fall back to mtime check if unreadable
+    }
+    return Date.now() - stat.mtimeMs < 600000;
   }
 
   async function run() {

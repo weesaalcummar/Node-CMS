@@ -31,3 +31,20 @@ test('UPD-23: update-security-routes.ts uses BoundedTtlMap for keyRateBuckets', 
   const src = fs.readFileSync(path.join(process.cwd(), 'src/updater/update-security-routes.ts'), 'utf8');
   assert.match(src, /new BoundedTtlMap<string, number\[\]>/);
 });
+
+test('UPD-06, UPD-09, UPD-10 & Tenant pagination controls are wired cleanly', () => {
+  const routes = fs.readFileSync(path.join(process.cwd(), 'src/updater/updater-routes.ts'), 'utf8');
+  assert.match(routes, /Choose a future date and time for scheduled installation/);
+  assert.match(routes, /Risky migrations require immediate interactive approval/);
+  assert.match(routes, /if \(session\.role !== 'super_admin'\)[\s\S]{0,60}return reply\.code\(403\)/);
+
+  const gitSvc = fs.readFileSync(path.join(process.cwd(), 'src/updater/git-release-service.ts'), 'utf8');
+  assert.match(gitSvc, /BH_REQUIRE_GIT_SIGNATURES/);
+
+  const queue = fs.readFileSync(path.join(process.cwd(), 'src/updater/activation-queue.ts'), 'utf8');
+  assert.match(queue, /ESRCH/);
+
+  const tpl = fs.readFileSync(path.join(process.cwd(), 'views/enterprise/tenant-panel.njk'), 'utf8');
+  assert.match(tpl, /action="\/admin\/ip-security"/);
+  assert.match(tpl, /action="\/admin\/branding"/);
+});

@@ -878,10 +878,11 @@ export class GitReleaseService {
         buildTimestamp = bi.buildTimestampUtc || null;
       }
 
-      // Verify optional release signature if present and trusted keys are configured
+      // Verify release signature (fail closed when BH_REQUIRE_GIT_SIGNATURES=true or RELEASE-SIGNATURE.sig is present) (UPD-09)
       let signatureVerified = false;
       const sigFile = path.join(tempCloneDir, 'RELEASE-SIGNATURE.sig');
       const sigManifest = path.join(tempCloneDir, 'BUILD-INFO.json');
+      const requireSig = process.env.BH_REQUIRE_GIT_SIGNATURES === 'true';
       if (fs.existsSync(sigFile) && fs.existsSync(sigManifest)) {
         const trustedKeys = loadTrustedPublicKeys(this.opts.paths.appRoot, [], this.opts.paths.configDir);
         const sigRes = verifyManifestSignature(
@@ -893,6 +894,11 @@ export class GitReleaseService {
           throw new UpdateError(sigRes.reason || 'Release signature verification failed.', 'signature-validation');
         }
         signatureVerified = true;
+      } else if (requireSig) {
+        throw new UpdateError(
+          'Missing RELEASE-SIGNATURE.sig or BUILD-INFO.json; unsigned Git releases are rejected when signature enforcement is enabled.',
+          'signature-validation'
+        );
       }
 
       // Build unique release ID compatible with bootstrap/supervisor.mjs
