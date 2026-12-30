@@ -164,26 +164,30 @@ jobs:
       - name: Run automated test suite
         run: npm test
 
-      - name: Generate isolated production package & checksums
+      - name: Generate isolated production package with bundled dependencies & checksums
         run: |
-          npm run prod:prepare -- --out /tmp/bh-prod-stage
+          npm run prod:prepare -- --out /tmp/bh-prod-stage --bundle-deps
+          test -d /tmp/bh-prod-stage/node_modules || { echo "ERROR: bundled node_modules missing"; exit 1; }
+          test -f /tmp/bh-prod-stage/log/stderr.log || { echo "ERROR: log/stderr.log missing"; exit 1; }
+          test "$(wc -c < /tmp/bh-prod-stage/log/stderr.log)" -eq 0 || { echo "ERROR: log/stderr.log must be 0 bytes"; exit 1; }
           (cd /tmp/bh-prod-stage && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' | sort | xargs sha256sum > RELEASE-CHECKSUMS.sha256)
 
-      - name: Validate production dependency installation and smoke test
+      - name: Validate zero-install production tree & fresh install ZIP (no npm install)
         run: |
           node -v
-          npm -v
           STAGE_TEST=$(mktemp -d)
           cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
           cd "$STAGE_TEST"
-          rm -rf node_modules
-          npm ci --omit=dev --no-audit --no-fund
+          test -d node_modules
+          test -f log/stderr.log
           BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
           PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
           PID=$!
           sleep 2
           curl -sf http://127.0.0.1:39888/livez | grep -q '"live":true'
           curl -sf -o /dev/null http://127.0.0.1:39888/install
+          LOG_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:39888/log/stderr.log)
+          test "$LOG_CODE" = "403" -o "$LOG_CODE" = "404"
           node dist/src/cli/bhcms.js status >/dev/null
           kill "$PID"
           wait "$PID" || true
@@ -212,6 +216,8 @@ jobs:
           git rm -rf --ignore-unmatch . >/dev/null
           cp -R /tmp/bh-prod-stage/. .
           git add -A
+          git add -f log/stderr.log node_modules
+          git ls-tree --name-only HEAD >/dev/null 2>&1 || true
 
           if git diff --cached --quiet; then
             echo "No changes to publish to production."
