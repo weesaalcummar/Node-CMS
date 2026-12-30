@@ -18,6 +18,7 @@
     "test:e2e:installation": "node tests/e2e/self-hosted-installation/install-matrix.mjs",
     "test:e2e:inst-failures": "node tests/e2e/self-hosted-installation/failure-20.mjs",
     "test:e2e:dist": "node tests/e2e/self-hosted-installation/distribution-20.mjs",
+    "test:e2e:update-recovery": "node tests/e2e/update-recovery-40.mjs",
     "benchmark": "tsx tools/benchmark.ts",
     "update:keygen": "tsx tools/update-builder.ts keygen",
     "update:export-pub": "tsx tools/update-builder.ts export-pub",

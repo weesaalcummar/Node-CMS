@@ -183,10 +183,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     logger,
     audit,
   });
+  const pluginPackages = new PluginPackageService(paths, () => dbManager.get());
   const autoUpdateScheduler = new AutoUpdateScheduler({
     configStore,
     gitReleaseService,
     logger,
+    pluginPackages,
+    releaseManager,
   });
   const updateEngine = new UpdateEngine({
     paths,
@@ -216,7 +219,6 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const jobsCache = new JobsAndCacheService(() => dbManager.get());
   const webhooks = new WebhookService(() => dbManager.get(), vault);
   const migrationCenter = new MigrationCenterService(paths, () => dbManager.get());
-  const pluginPackages = new PluginPackageService(paths, () => dbManager.get());
 
   const ctx: AppContext = {
     paths,

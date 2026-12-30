@@ -1,0 +1,99 @@
+name: Update, Backup, Restart & Recovery Validation (40 x 3 DBs = 120)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'feat/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-recovery-matrix:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: ['sqlite', 'mariadb', 'mysql']
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: baskethunt_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Run 40 update & recovery scenarios (${{ matrix.db }})
+        env:
+          DB_ENGINE: ${{ matrix.db }}
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-4/results
+        run: npm run test:e2e:update-recovery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-recovery-result-${{ matrix.db }}
+          path: docs/evidence/v1.1.9/phase-5-4/results/
+
+  summary-gate:
+    needs: [update-recovery-matrix]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'update-recovery-result-*'
+          path: all-results
+      - name: Enforce 120/120 update & recovery executions
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            let totalPass = 0, engines = 0;
+            const walk = (d) => {
+              if (!fs.existsSync(d)) return;
+              for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const f = path.join(d, e.name);
+                if (e.isDirectory()) walk(f);
+                else if (e.name.startsWith('update-recovery-') && e.name.endsWith('.json')) {
+                  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  console.log(j.dbEngine, j.passed + '/' + j.total, j.metrics);
+                  if (j.passed !== 40) throw new Error(j.dbEngine + ' failed: ' + j.passed + '/40');
+                  totalPass += j.passed;
+                  engines++;
+                }
+              }
+            };
+            walk('all-results');
+            if (engines !== 3 || totalPass !== 120) throw new Error('Expected 120/120 across 3 DB engines, got ' + totalPass + ' across ' + engines);
+            console.log('VERIFIED: 120/120 update & recovery executions passed.');
+          "

@@ -1,6 +1,9 @@
 import type { ConfigStore } from '../config/config-store.js';
 import type { CmsLogger } from '../core/logger.js';
+import type { ReleaseManager } from '../core/release-manager.js';
 import type { GitReleaseService } from './git-release-service.js';
+import type { PluginPackageService } from '../enterprise/plugin-package-service.js';
+import { checkCmsCompatibility } from '../enterprise/plugin-hardening.js';
 
 export const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -8,6 +11,8 @@ export class AutoUpdateScheduler {
   private readonly configStore: ConfigStore;
   private readonly gitReleaseService: GitReleaseService;
   private readonly logger: CmsLogger;
+  private readonly pluginPackages?: PluginPackageService;
+  private readonly releaseManager?: ReleaseManager;
   private readonly intervalMs: number;
   private timer: NodeJS.Timeout | null = null;
   private tickInProgress = false;
@@ -16,11 +21,15 @@ export class AutoUpdateScheduler {
     configStore: ConfigStore;
     gitReleaseService: GitReleaseService;
     logger: CmsLogger;
+    pluginPackages?: PluginPackageService;
+    releaseManager?: ReleaseManager;
     intervalMs?: number;
   }) {
     this.configStore = opts.configStore;
     this.gitReleaseService = opts.gitReleaseService;
     this.logger = opts.logger;
+    this.pluginPackages = opts.pluginPackages;
+    this.releaseManager = opts.releaseManager;
     this.intervalMs = opts.intervalMs ?? (Number(process.env.BH_UPDATE_CHECK_INTERVAL_MS) || DEFAULT_CHECK_INTERVAL_MS);
   }
 
@@ -89,6 +98,24 @@ export class AutoUpdateScheduler {
         if (!Number.isNaN(dueMs) && Date.now() >= dueMs) {
           const targetId = freshPolicy.scheduledReleaseId || freshState.pendingReleaseId;
           if (targetId) {
+            if (this.pluginPackages) {
+              const targetRel = this.releaseManager?.getRegistryEntry(targetId);
+              const targetVer = targetRel?.version || targetId;
+              const compat = checkCmsCompatibility(this.pluginPackages, targetVer);
+              if (!compat.compatible) {
+                this.logger.warn('updater', 'Blocked scheduled activation due to plugin incompatibility', {
+                  targetId,
+                  targetVer,
+                  incompatible: compat.incompatible.map((i) => i.pluginId),
+                });
+                return {
+                  checked,
+                  downloaded,
+                  activated: false,
+                  reason: `plugin_incompatible:${compat.incompatible.map((i) => i.pluginId).join(',')}`,
+                };
+              }
+            }
             await this.gitReleaseService.activateRelease({
               releaseId: targetId,
               actor: freshPolicy.scheduledBy || 'scheduled-updater',
@@ -102,6 +129,23 @@ export class AutoUpdateScheduler {
 
       // 2. Check automatic installation toggle (only if no risky migrations require approval)
       if (freshPolicy.autoInstallEnabled && freshState.pendingReleaseId) {
+        if (this.pluginPackages) {
+          const targetRel = this.releaseManager?.getRegistryEntry(freshState.pendingReleaseId);
+          const targetVer = targetRel?.version || freshState.pendingReleaseId;
+          const compat = checkCmsCompatibility(this.pluginPackages, targetVer);
+          if (!compat.compatible) {
+            this.logger.warn('updater', 'Skipping automatic installation due to plugin incompatibility', {
+              pendingReleaseId: freshState.pendingReleaseId,
+              incompatible: compat.incompatible.map((i) => i.pluginId),
+            });
+            return {
+              checked,
+              downloaded,
+              activated: false,
+              reason: `plugin_incompatible:${compat.incompatible.map((i) => i.pluginId).join(',')}`,
+            };
+          }
+        }
         const pendingMigs = await this.gitReleaseService.inspectPendingMigrationsReadOnly();
         if (pendingMigs.riskyCount === 0) {
           await this.gitReleaseService.activateRelease({
