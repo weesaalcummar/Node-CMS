@@ -25,6 +25,18 @@ import {
 } from './plugin-sdk.js';
 import { validatePluginCompliance, type PluginManifest } from './plugin-validator.js';
 import { getLoadedCompiledPlugins } from './plugin-runtime.js';
+import {
+  assertPluginIdAllowed,
+  checkDependentsBlockingAction,
+  checkPluginDependencies,
+  computePermissionDiff,
+  disableAllPlugins,
+  readInstalledManifest,
+  removeTenantPluginAssignment,
+  reverifyAllInstalled,
+  verifyInstalledPackage,
+  withPluginOperationLock,
+} from './plugin-hardening.js';
 import { PluginManifestSchema, type CompiledPluginManifest, type PluginCurrentPointer, type PluginSignatureEnvelope } from './plugin-package-service.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import {
@@ -57,7 +69,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     const query = req.query as { tab?: string; status?: string; error?: string; staged?: string };
     const tab = String(query.tab || 'overview');
 
-    const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes, trustedPublishers, pluginHistory, tenantsRes, assignmentsRes] =
+    const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes, trustedPublishers, pluginHistory, tenantsRes, assignmentsRes, pluginOperationsRes] =
       await Promise.all([
         buildEnterpriseViewData(req, ctx, 'super_admin'),
         db.query(`SELECT * FROM ${db.table('plugins')} ORDER BY id DESC`),
@@ -68,26 +80,19 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         ctx.pluginPackages.listInstallHistory(undefined, 50).catch(() => []),
         db.query(`SELECT tenant_id, name, slug, status FROM ${db.table('tenants')} WHERE status <> 'retired' ORDER BY name ASC`),
         db.query(`SELECT tenant_id, plugin_id, enabled, assigned_by, updated_at FROM ${db.table('tenant_plugins')} ORDER BY updated_at DESC`).catch(() => ({ rows: [] as Record<string, unknown>[] })),
+        db.query(`SELECT * FROM ${db.table('plugin_operations')} ORDER BY id DESC LIMIT 30`).catch(() => ({ rows: [] as Record<string, unknown>[] })),
       ]);
 
     // Enumerate installed compiled plugins from persistent storage outside CMS releases
     const storage = ctx.pluginPackages.getStoragePaths();
     const runtimeMap = new Map(getLoadedCompiledPlugins().map((r) => [r.pluginId, r]));
-    const compiledPlugins: Array<PluginCurrentPointer & { manifest?: CompiledPluginManifest; runtimeStatus: string; runtimeError?: string; loadedAt?: string; menuCount: number }> = [];
+    const compiledPlugins: Array<PluginCurrentPointer & { manifest?: CompiledPluginManifest; runtimeStatus: string; runtimeError?: string; loadedAt?: string; initDurationMs?: number; menuCount: number }> = [];
     if (fs.existsSync(storage.installedDir)) {
       for (const entry of fs.readdirSync(storage.installedDir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const ptr = ctx.pluginPackages.getPluginPointer(entry.name);
         if (!ptr) continue;
-        let manifest: CompiledPluginManifest | undefined;
-        try {
-          const mfPath = path.join(resolveConfinedPath(storage.installedDir, entry.name), 'releases', ptr.activeVersion, 'plugin.json');
-          if (fs.existsSync(mfPath)) {
-            manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8'))) as CompiledPluginManifest;
-          }
-        } catch {
-          // ignore unreadable manifest
-        }
+        const manifest = readInstalledManifest(ctx.pluginPackages, entry.name, ptr.activeVersion) || undefined;
         const rt = runtimeMap.get(entry.name);
         compiledPlugins.push({
           ...ptr,
@@ -95,13 +100,28 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
           runtimeStatus: rt ? rt.status : ptr.status === 'active' ? 'pending_restart' : ptr.status,
           runtimeError: rt?.error,
           loadedAt: rt?.loadedAt,
+          initDurationMs: rt?.initDurationMs,
           menuCount: rt?.menus.length || 0,
         });
       }
     }
 
+    const pluginStats = {
+      total: compiledPlugins.length,
+      active: compiledPlugins.filter((p) => p.status === 'active').length,
+      inactive: compiledPlugins.filter((p) => p.status === 'disabled' || p.status === 'inactive' || p.status === 'installed').length,
+      failed: compiledPlugins.filter((p) => p.status === 'failed').length,
+      pendingRestart: compiledPlugins.filter((p) => p.status === 'pending_restart' || p.runtimeStatus === 'pending_restart').length,
+    };
+
     // Load staged package preview if administrator just uploaded a verified ZIP
-    let stagedPreview: { stagedId: string; manifest: CompiledPluginManifest; sig: PluginSignatureEnvelope; existingVersion: string | null } | null = null;
+    let stagedPreview: {
+      stagedId: string;
+      manifest: CompiledPluginManifest;
+      sig: PluginSignatureEnvelope;
+      existingVersion: string | null;
+      permissionDiff: { added: string[]; removed: string[]; unchanged: string[] } | null;
+    } | null = null;
     if (query.staged && /^plg_stg_[a-f0-9]{16}$/.test(query.staged)) {
       try {
         const sDir = resolveConfinedPath(storage.stagingDir, query.staged);
@@ -111,11 +131,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
           const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8'))) as CompiledPluginManifest;
           const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8')) as PluginSignatureEnvelope;
           const existing = ctx.pluginPackages.getPluginPointer(manifest.pluginId);
+          const existingMf = existing ? readInstalledManifest(ctx.pluginPackages, manifest.pluginId, existing.activeVersion) : null;
           stagedPreview = {
             stagedId: query.staged,
             manifest,
             sig,
             existingVersion: existing?.activeVersion || null,
+            permissionDiff: existingMf ? computePermissionDiff(existingMf.permissions, manifest.permissions) : null,
           };
         }
       } catch {
@@ -133,8 +155,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       tab,
       plugins: pluginsRes.rows,
       compiledPlugins,
+      pluginStats,
       trustedPublishers,
       pluginHistory,
+      pluginOperations: pluginOperationsRes.rows,
       tenantsList: tenantsRes.rows,
       tenantAssignments: assignmentsRes.rows,
       stagedPreview,
@@ -237,6 +261,11 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         throw new Error('No plugin ZIP file was uploaded.');
       }
       const staged = await ctx.pluginPackages.verifyAndStageZip(tmpZipPath);
+      assertPluginIdAllowed(staged.manifest.pluginId);
+      const depCheck = checkPluginDependencies(ctx.pluginPackages, staged.manifest);
+      if (!depCheck.ok) {
+        throw new Error(`Dependency check failed: ${depCheck.errors.join(' ')}`);
+      }
       await ctx.audit.log({
         eventType: 'plugin.package_verified',
         actorEmail: session.email,
@@ -263,10 +292,32 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent('Administrator confirmation is required to install a compiled plugin.'));
     }
     try {
-      const { pointer, action } = await ctx.pluginPackages.installStagedPackage({
-        stagedId: String(body.staged_id || ''),
-        actorEmail: session.email,
-      });
+      const stagedId = String(body.staged_id || '');
+      const db = ctx.dbManager.get();
+      // Check permission escalation before upgrade
+      const sDir = resolveConfinedPath(ctx.pluginPackages.getStoragePaths().stagingDir, stagedId);
+      const mfPath = path.join(sDir, 'plugin.json');
+      if (fs.existsSync(mfPath)) {
+        const nextMf = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8'))) as CompiledPluginManifest;
+        const existing = ctx.pluginPackages.getPluginPointer(nextMf.pluginId);
+        if (existing) {
+          const prevMf = readInstalledManifest(ctx.pluginPackages, nextMf.pluginId, existing.activeVersion);
+          const diff = prevMf ? computePermissionDiff(prevMf.permissions, nextMf.permissions) : { added: [] };
+          if (diff.added.length > 0 && body.confirm_new_permissions !== 'yes') {
+            return reply.redirect(
+              `/super-admin/plugins?tab=upload&staged=${encodeURIComponent(stagedId)}&error=${encodeURIComponent(
+                `This upgrade requests new permission(s): ${diff.added.join(', ')}. Explicit approval is required.`
+              )}`
+            );
+          }
+        }
+      }
+      const { pointer, action } = await withPluginOperationLock(db, stagedId, 'install', session.email, () =>
+        ctx.pluginPackages.installStagedPackage({
+          stagedId,
+          actorEmail: session.email,
+        })
+      );
       await ctx.audit.log({
         eventType: `plugin.package_${action}`,
         actorEmail: session.email,
@@ -286,7 +337,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
     const { pluginId } = req.params as { pluginId: string };
     try {
-      const ptr = await ctx.pluginPackages.setPluginStatus(pluginId, 'active', session.email);
+      const ptr = await withPluginOperationLock(ctx.dbManager.get(), pluginId, 'activate', session.email, async () => {
+        const check = await verifyInstalledPackage(ctx.pluginPackages, ctx.dbManager.get(), pluginId);
+        if (!check.ok) {
+          throw new Error(`Cannot activate plugin "${pluginId}": ${check.error}`);
+        }
+        return await ctx.pluginPackages.setPluginStatus(pluginId, 'active', session.email);
+      });
       await ctx.audit.log({
         eventType: 'plugin.package_activated',
         actorEmail: session.email,
@@ -306,7 +363,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
     const { pluginId } = req.params as { pluginId: string };
     try {
-      await ctx.pluginPackages.setPluginStatus(pluginId, 'disabled', session.email);
+      const blockers = checkDependentsBlockingAction(ctx.pluginPackages, pluginId);
+      if (blockers.length > 0) {
+        throw new Error(`Cannot deactivate "${pluginId}" while active plugin(s) depend on it: ${blockers.join(', ')}.`);
+      }
+      await withPluginOperationLock(ctx.dbManager.get(), pluginId, 'deactivate', session.email, () =>
+        ctx.pluginPackages.setPluginStatus(pluginId, 'disabled', session.email)
+      );
       await ctx.audit.log({
         eventType: 'plugin.package_deactivated',
         actorEmail: session.email,
@@ -326,7 +389,9 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
     const { pluginId } = req.params as { pluginId: string };
     try {
-      const ptr = await ctx.pluginPackages.rollbackPlugin(pluginId, session.email);
+      const ptr = await withPluginOperationLock(ctx.dbManager.get(), pluginId, 'rollback', session.email, () =>
+        ctx.pluginPackages.rollbackPlugin(pluginId, session.email)
+      );
       await ctx.audit.log({
         eventType: 'plugin.package_rolled_back',
         actorEmail: session.email,
@@ -346,7 +411,13 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     requireValidCsrf(req, session.csrfToken);
     const { pluginId } = req.params as { pluginId: string };
     try {
-      await ctx.pluginPackages.uninstallPlugin(pluginId, session.email);
+      const blockers = checkDependentsBlockingAction(ctx.pluginPackages, pluginId);
+      if (blockers.length > 0) {
+        throw new Error(`Cannot uninstall "${pluginId}" while active plugin(s) depend on it: ${blockers.join(', ')}.`);
+      }
+      await withPluginOperationLock(ctx.dbManager.get(), pluginId, 'uninstall', session.email, () =>
+        ctx.pluginPackages.uninstallPlugin(pluginId, session.email)
+      );
       await ctx.audit.log({
         eventType: 'plugin.package_uninstalled',
         actorEmail: session.email,
@@ -380,6 +451,80 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     } catch (err) {
       return reply.redirect('/super-admin/plugins?tab=assignments&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
     }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/remove-tenant', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    const tenantId = String(body.tenant_id || '');
+    try {
+      await removeTenantPluginAssignment(ctx.dbManager.get(), tenantId, pluginId);
+      await ctx.audit.log({
+        eventType: 'plugin.tenant_assignment_removed',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Removed tenant assignment for plugin ${pluginId} on tenant ${tenantId}`,
+      });
+      return reply.redirect('/super-admin/plugins?tab=assignments&status=tenant_assignment_removed');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=assignments&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/:pluginId/reverify', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { pluginId } = req.params as { pluginId: string };
+    const result = await verifyInstalledPackage(ctx.pluginPackages, ctx.dbManager.get(), pluginId);
+    await ctx.audit.log({
+      eventType: 'plugin.package_reverified',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: result.ok
+        ? `Re-verified plugin ${pluginId} v${result.version} (${result.fileCount} files OK)`
+        : `Integrity check failed for plugin ${pluginId}: ${result.error}`,
+    });
+    if (!result.ok) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(`Verification failed for ${pluginId}: ${result.error}`));
+    }
+    return reply.redirect('/super-admin/plugins?tab=installed&status=package_integrity_verified');
+  });
+
+  app.post('/super-admin/plugins/disable-all', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const disabled = await disableAllPlugins(ctx.pluginPackages, session.email);
+    await ctx.audit.log({
+      eventType: 'plugin.safe_mode_disable_all',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Disabled ${disabled.length} compiled plugin(s) for Safe Mode recovery`,
+    });
+    return reply.redirect('/super-admin/plugins?tab=installed&status=all_plugins_disabled_restart_to_apply');
+  });
+
+  app.post('/super-admin/plugins/reverify-all', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const results = await reverifyAllInstalled(ctx.pluginPackages, ctx.dbManager.get());
+    const failed = results.filter((r) => !r.ok);
+    if (failed.length > 0) {
+      return reply.redirect(
+        '/super-admin/plugins?tab=installed&error=' +
+          encodeURIComponent(`${failed.length} plugin(s) failed verification: ${failed.map((f) => f.pluginId).join(', ')}`)
+      );
+    }
+    return reply.redirect('/super-admin/plugins?tab=installed&status=all_packages_verified');
   });
 
   app.post('/super-admin/plugins/restart', async (req, reply) => {

@@ -1,0 +1,53 @@
+{
+  "generatedAt": "2026-12-30T19:38:20.409Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "driver": "sqlite-in-memory",
+  "results": [
+    {
+      "installedPlugins": 0,
+      "enumAndSortMs": 0.05,
+      "compatCheckMs": 0.04,
+      "fullVerifyAllMs": 0.03,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 0,
+      "rssMB": 79.14,
+      "heapUsedMB": 14.58
+    },
+    {
+      "installedPlugins": 1,
+      "enumAndSortMs": 0.16,
+      "compatCheckMs": 0.1,
+      "fullVerifyAllMs": 0.48,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 1,
+      "rssMB": 81.5,
+      "heapUsedMB": 13.37
+    },
+    {
+      "installedPlugins": 10,
+      "enumAndSortMs": 0.9,
+      "compatCheckMs": 0.66,
+      "fullVerifyAllMs": 2.63,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 10,
+      "rssMB": 86.19,
+      "heapUsedMB": 15.65
+    },
+    {
+      "installedPlugins": 25,
+      "enumAndSortMs": 1.41,
+      "compatCheckMs": 1.2,
+      "fullVerifyAllMs": 5.57,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 25,
+      "rssMB": 94.27,
+      "heapUsedMB": 19.07
+    }
+  ]
+}
