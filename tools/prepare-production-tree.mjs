@@ -69,13 +69,16 @@ function copyFiltered(src, dest, excludeRelPrefixes = []) {
   walk(src, dest, '');
 }
 
-function scanTreeForViolations(treeDir) {
+function scanTreeForViolations(treeDir, allowBundledNodeModules = false) {
   const violations = [];
   const walk = (dir, rel) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
+        if (allowBundledNodeModules && nextRel === 'node_modules') {
+          continue;
+        }
         if (
           ['node_modules', '.git'].includes(entry.name) ||
           (!rel && ['src', 'tests', 'tools', 'private', 'shared', 'artifacts', 'docs'].includes(entry.name))
@@ -85,6 +88,13 @@ function scanTreeForViolations(treeDir) {
         }
         walk(full, nextRel);
       } else if (entry.isFile()) {
+        if (/\.log$/i.test(entry.name)) {
+          const st = fs.statSync(full);
+          if (nextRel !== 'log/stderr.log' || st.size !== 0) {
+            violations.push(`Forbidden or non-empty log file in production tree: ${nextRel} (${st.size} bytes)`);
+          }
+          continue;
+        }
         if (/\.(ts|tsx|jsx|map|sqlite|pem|key|p12|pfx)$/i.test(entry.name)) {
           violations.push(`Forbidden file extension in production tree: ${nextRel}`);
         }
@@ -101,56 +111,45 @@ function scanTreeForViolations(treeDir) {
     }
   };
   walk(treeDir, '');
+  const stderrPath = path.join(treeDir, 'log', 'stderr.log');
+  if (!fs.existsSync(stderrPath)) {
+    violations.push('Missing required empty log/stderr.log in production tree');
+  } else if (fs.statSync(stderrPath).size !== 0) {
+    violations.push('log/stderr.log must be exactly 0 bytes in fresh production tree');
+  }
   return violations;
 }
 
-function buildDeploymentMd(version) {
-  return `# BasketHunt Enterprise CMS v${version} — Production Deployment Guide
+function buildDeploymentMd(version, bundledDeps) {
+  return `# BasketHunt Enterprise CMS v${version} — Zero-Install Production Deployment Guide
 
-This \`production\` branch contains **only** the precompiled application, compiled database migrations, runtime templates/assets, PM2 ecosystem configuration, and production package manifests.
+This \`production\` branch contains the precompiled application, compiled database migrations, runtime templates/assets, empty \`log/stderr.log\`${bundledDeps ? ', and pre-bundled Linux x64 production \`node_modules/\`' : ''}.
 
-## Requirements
-- Ubuntu 24.04 LTS (or Linux x64)
-- Node.js 20+ / 22+ / 24 LTS
-- MariaDB 10.6+ or MySQL 8.0+
-- PM2 + OpenLiteSpeed / OLSPanel reverse proxy
+## Target Environment
+- Ubuntu Linux (Linux x64, glibc)
+- OpenLiteSpeed / OLSPanel Node.js AppServer
+- Node.js 24 or 26
+- MariaDB 10.11+ or MySQL 8.0+
+- Startup file: \`app.cjs\`
 
-## First-Time Deployment
-\`\`\`bash
-git clone --branch production --single-branch <repository-url> baskethunt-cms
-cd baskethunt-cms
-npm ci --omit=dev
-cp .env.example .env
-# Edit .env (PORT, HOST=127.0.0.1, TRUST_PROXY=true, APP_URL, COOKIE_SECURE=true)
-pm2 start ecosystem.config.cjs --env production
-pm2 save
-\`\`\`
-Open your domain to complete the 8-step web installer at \`/install\`.
+## OLSPanel Installation (No Terminal Required)
+1. Download the precompiled Fresh Installation ZIP (or the \`production\` branch ZIP).
+2. Upload and extract it into your hosting application directory.
+3. Select Node.js 24 or 26 in OLSPanel.
+4. Set **Startup File** to \`app.cjs\`.
+5. Start the application.
+6. Open your domain in a browser to complete the installation wizard at \`/install\`.
 
-## Database Migrations
-Migrations run automatically on startup when installed, or can be verified manually:
-\`\`\`bash
-node dist/src/database/migrate-cli.js
-\`\`\`
+${bundledDeps ? '**Zero-install:** All required production dependencies and empty \`log/stderr.log\` are already included — do NOT run \`npm install\` or \`npm run build\`.' : 'Note: Run \`npm ci --omit=dev\` only if installing from an unbundled tree.'}
 
-## Updating Production
-\`\`\`bash
-git pull origin production
-npm ci --omit=dev
-node dist/src/database/migrate-cli.js
-pm2 reload ecosystem.config.cjs --env production
-\`\`\`
-
-## Rollback
-\`\`\`bash
-git checkout <previous-production-commit-sha>
-npm ci --omit=dev
-pm2 reload ecosystem.config.cjs --env production
-\`\`\`
+## Updates & Log Preservation
+- Always update existing installations using the **Update Center** with an **Update ZIP** (never overwrite an existing directory with a Fresh Install ZIP).
+- Existing \`log/stderr.log\`, \`private/\`, \`shared/\`, customer uploads, credentials, and installed plugins are preserved across supported updates and rollbacks.
 `;
 }
 
 const args = parseArgs(process.argv.slice(2));
+const bundleDeps = args['bundle-deps'] === 'true' || args['bundle-deps'] === '1';
 const outDir = path.resolve(args.out || path.join(ROOT, 'artifacts', 'production-tree'));
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const version = String(pkg.version || '1.0.0').trim();
@@ -202,16 +201,33 @@ execFileSync('npm', ['install', '--package-lock-only', '--omit=dev', '--no-audit
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 
-// 4. Write production-specific .gitignore, VERSION, BUILD-INFO.json, DEPLOYMENT.md
+// 4. Always create empty log/stderr.log (0750 / 0640) before Node.js starts (OpenLiteSpeed requirement)
+const prodLogDir = path.join(outDir, 'log');
+fs.mkdirSync(prodLogDir, { recursive: true, mode: 0o750 });
+const prodStderrFile = path.join(prodLogDir, 'stderr.log');
+fs.writeFileSync(prodStderrFile, '', { mode: 0o640 });
+
+// Optionally bundle isolated Linux x64 production-only node_modules
+if (bundleDeps) {
+  console.log('[prod:prepare] Bundling isolated Linux x64 production node_modules (npm ci --omit=dev)...');
+  execFileSync('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=x64'], {
+    cwd: outDir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+// 5. Write production-specific .gitignore, VERSION, BUILD-INFO.json, DEPLOYMENT.md
 fs.writeFileSync(
   path.join(outDir, '.gitignore'),
   [
-    'node_modules/',
+    bundleDeps ? '# node_modules/ intentionally included for zero-install production branch' : 'node_modules/',
     'private/',
     'shared/',
     'releases/',
-    'log/',
+    'log/*',
+    '!log/stderr.log',
     '*.log',
+    '!log/stderr.log',
     '*.sqlite*',
     '.env*',
     '!.env.example',
@@ -247,15 +263,17 @@ fs.writeFileSync(
       entryPoint: 'app.cjs',
       pm2Config: 'ecosystem.config.cjs',
       migrationCli: 'dist/src/database/migrate-cli.js',
+      bundledDependencies: bundleDeps,
+      stderrPlaceholderBytes: 0,
     },
     null,
     2
   ) + '\n'
 );
-fs.writeFileSync(path.join(outDir, 'DEPLOYMENT.md'), buildDeploymentMd(version));
+fs.writeFileSync(path.join(outDir, 'DEPLOYMENT.md'), buildDeploymentMd(version, bundleDeps));
 
-// 5. Strict validation scan
-const violations = scanTreeForViolations(outDir);
+// 6. Strict validation scan
+const violations = scanTreeForViolations(outDir, bundleDeps);
 if (violations.length > 0) {
   console.error('[prod:prepare] Production tree validation FAILED:');
   for (const v of violations) console.error('  -', v);
