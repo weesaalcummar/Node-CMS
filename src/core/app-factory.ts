@@ -674,6 +674,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   // Fix fastifyStatic mount path carefully: verify files exist under public/assets
   app.addHook('onClose', async () => {
+    await logger.flush();
     await dbManager.close();
   });
 

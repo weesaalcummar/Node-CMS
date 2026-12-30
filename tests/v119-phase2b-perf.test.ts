@@ -79,6 +79,28 @@ test('MIG-0010: Phase 2B indexes exist, are idempotent, and satisfy background_j
     );
     const planText = JSON.stringify(plan.rows);
     assert.match(planText, /idx_jobs_poll_due/, `Expected idx_jobs_poll_due in query plan, got ${planText}`);
+    // Verify rollback ownership: down() drops indexes created by 0010 and preserves pre-existing indexes
+    const preDb = new SqliteAdapter({ driver: 'sqlite', prefix: 'bh_', sqlitePath: ':memory:' });
+    try {
+      const preEngine = new MigrationEngine(preDb, tmpLock);
+      await preEngine.runUp(ALL_CMS_MIGRATIONS.slice(0, -1));
+      await preDb.executeDdl(`CREATE INDEX IF NOT EXISTS "idx_tenants_status" ON "${preDb.table('tenants')}" ("status")`);
+      assert.equal(await preDb.indexExists('tenants', 'idx_tenants_status'), true);
+
+      const mig0010 = ALL_CMS_MIGRATIONS[ALL_CMS_MIGRATIONS.length - 1]!;
+      await mig0010.up(preDb);
+      assert.equal(await preDb.indexExists('background_jobs', 'idx_jobs_poll_due'), true);
+
+      await mig0010.down!(preDb);
+      assert.equal(await preDb.indexExists('background_jobs', 'idx_jobs_poll_due'), false, '0010 down() must drop index it created');
+      assert.equal(await preDb.indexExists('tenants', 'idx_tenants_status'), true, '0010 down() must NEVER drop pre-existing index');
+
+      // Reinstall idempotently
+      await mig0010.up(preDb);
+      assert.equal(await preDb.indexExists('background_jobs', 'idx_jobs_poll_due'), true);
+    } finally {
+      await preDb.close();
+    }
   } finally {
     await db.close();
     fs.rmSync(tmpLock, { recursive: true, force: true });
@@ -177,6 +199,21 @@ test('CACHE-02 & PUB-01: negative settings caching, invalidation, and zero dupli
     const res = await als.run(storePub, () => app.inject({ method: 'GET', url: '/' }));
     assert.equal(res.statusCode, 200);
     assert.equal(storePub.dups, 0, `Expected 0 duplicate SQL on GET /, got ${storePub.dups}`);
+
+    // Verify async logger buffers and flushes cleanly
+    ctx.logger.info('perf-test', 'Async log verification line');
+    await ctx.logger.flush();
+    assert.match(fs.readFileSync(ctx.logger.getLogFilePath(), 'utf8'), /Async log verification line/);
+
+    // Verify Tenant Admin pagination, search, and /admin/ip-security loading (section === 'ip')
+    const sess = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'perf-test' });
+    const cookie = `bh_cms_session=${sess.rawToken}`;
+    const ipRes = await app.inject({ method: 'GET', url: '/admin/ip-security?q=nonexistent', headers: { cookie } });
+    assert.equal(ipRes.statusCode, 200);
+    const usrRes = await app.inject({ method: 'GET', url: '/admin/users?page=1&per_page=10&q=Admin', headers: { cookie } });
+    assert.equal(usrRes.statusCode, 200);
+    assert.match(usrRes.body, /Admin User/);
+
     await app.close();
   } finally {
     if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;

@@ -50,6 +50,9 @@ export class CmsLogger {
   private minLevel: LogLevel;
   private logFilePath: string;
   private consoleOutput: boolean;
+  private writeQueue: string[] = [];
+  private flushing = false;
+  private readonly maxQueuedLines = 500;
 
   constructor(logsDir: string, level: LogLevel = 'info', consoleOutput = true) {
     this.minLevel = level;
@@ -74,6 +77,33 @@ export class CmsLogger {
     return this.logFilePath;
   }
 
+  private drainAsync(): void {
+    if (this.flushing || this.writeQueue.length === 0) return;
+    this.flushing = true;
+    const batch = this.writeQueue.splice(0, this.writeQueue.length).join('');
+    fs.promises
+      .appendFile(this.logFilePath, batch, { mode: 0o600 })
+      .catch(() => {
+        // Never crash request handlers on logging failure
+      })
+      .finally(() => {
+        this.flushing = false;
+        if (this.writeQueue.length > 0) {
+          this.drainAsync();
+        }
+      });
+  }
+
+  public async flush(): Promise<void> {
+    if (this.writeQueue.length === 0) return;
+    const batch = this.writeQueue.splice(0, this.writeQueue.length).join('');
+    try {
+      await fs.promises.appendFile(this.logFilePath, batch, { mode: 0o600 });
+    } catch {
+      // Non-fatal
+    }
+  }
+
   private write(level: LogLevel, scope: string, message: string, meta?: Record<string, unknown>): void {
     if (LEVEL_RANK[level] < LEVEL_RANK[this.minLevel]) return;
     const entry: LogEntry = {
@@ -91,11 +121,21 @@ export class CmsLogger {
       else console.log(line);
     }
 
-    try {
-      fs.appendFileSync(this.logFilePath, line + '\n', { mode: 0o600 });
-    } catch {
-      // Never crash request handlers on logging failure
+    // Bounded async buffering for normal logs; immediate durable write for errors (ARCH-01)
+    if (level === 'error') {
+      try {
+        fs.appendFileSync(this.logFilePath, line + '\n', { mode: 0o600 });
+      } catch {
+        // Never crash request handlers on logging failure
+      }
+      return;
     }
+
+    if (this.writeQueue.length >= this.maxQueuedLines) {
+      this.writeQueue.shift();
+    }
+    this.writeQueue.push(line + '\n');
+    this.drainAsync();
   }
 
   public debug(scope: string, message: string, meta?: Record<string, unknown>): void {
