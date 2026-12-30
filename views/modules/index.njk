@@ -24,13 +24,13 @@
     </div>
     <p class="bh-module-desc">{{ m.description }}</p>
     <div class="bh-module-meta">
-      <span>Provider: <strong>{{ 'Central' if m.active_provider == 'central' else 'Local' }}</strong></span>
+      <span class="bh-hint">Mode: <strong style="color:var(--text-primary);">{{ 'External Provider' if m.active_provider == 'central' else 'In-House (Local)' }}</strong></span>
       <span class="bh-pill {% if m.removalUnlocked %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
         {{ icon('lock') if not m.removalUnlocked }} {{ 'Removal Ready' if m.removalUnlocked else 'Removal Locked' }}
       </span>
     </div>
     <div class="bh-actions-row">
-      <a href="/modules/{{ m.module_key }}" class="bh-btn bh-btn-primary bh-btn-sm" style="width:100%;">Manage Module →</a>
+      <a href="/modules/{{ m.module_key }}" class="bh-btn bh-btn-primary bh-btn-sm" style="width:100%;">{{ 'Manage Provider →' if m.active_provider == 'central' else 'Configure Now →' }}</a>
     </div>
   </article>
   {% endfor %}

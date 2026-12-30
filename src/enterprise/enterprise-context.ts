@@ -7,6 +7,7 @@ import { cmsAssetUrl } from '../core/release-assets.js';
 import { BoundedTtlMap } from '../core/bounded-cache.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
+import { getLoadedCompiledPluginMenus, type PluginRegisteredMenu } from './plugin-runtime.js';
 
 export const ACTIVE_TENANT_COOKIE = 'bh_cms_tenant';
 export const ACTIVE_PANEL_COOKIE = 'bh_cms_panel';
@@ -74,6 +75,7 @@ export interface EnterpriseLayoutData {
   authorizedApps: AppLauncherItem[];
   directoryApps: DirectoryAppItem[];
   moduleLinks: Array<{ module_key: string; name: string }>;
+  compiledPluginMenus: PluginRegisteredMenu[];
   tenantAppMenus: TenantAppMenuItem[];
   activeApp: AppLauncherItem;
   activeBranding: EnterpriseBrandingState;
@@ -613,6 +615,11 @@ async function buildEnterpriseViewDataInternal(
     authorizedApps: [singleApp],
     directoryApps,
     moduleLinks,
+    compiledPluginMenus: getLoadedCompiledPluginMenus().filter((m) =>
+      effectivePanelMode === 'super_admin'
+        ? m.scope === 'super_admin' || m.scope === 'both'
+        : m.scope === 'tenant_admin' || m.scope === 'both'
+    ),
     tenantAppMenus,
     activeApp: singleApp,
     activeBranding,

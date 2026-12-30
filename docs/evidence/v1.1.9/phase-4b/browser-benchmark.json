@@ -1,0 +1,67 @@
+{
+  "timestamp": "2026-12-30T16:39:22.335Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "routes": [
+    {
+      "route": "Super Admin Dashboard",
+      "path": "/super-admin",
+      "navMs": 618.47,
+      "fcpMs": 120,
+      "domCompleteMs": 113.4,
+      "transferredBytes": 71821,
+      "jsHeapMB": 1.91
+    },
+    {
+      "route": "Plugin Center",
+      "path": "/super-admin/plugins",
+      "navMs": 544.73,
+      "fcpMs": 56,
+      "domCompleteMs": 51.4,
+      "transferredBytes": 8960,
+      "jsHeapMB": 2.84
+    },
+    {
+      "route": "Update Center",
+      "path": "/super-admin/updates",
+      "navMs": 563.43,
+      "fcpMs": 64,
+      "domCompleteMs": 56.1,
+      "transferredBytes": 37801,
+      "jsHeapMB": 4.21
+    },
+    {
+      "route": "Module Center",
+      "path": "/super-admin/modules",
+      "navMs": 532.1,
+      "fcpMs": 44,
+      "domCompleteMs": 36.4,
+      "transferredBytes": 8625,
+      "jsHeapMB": 5.6
+    },
+    {
+      "route": "Media Library",
+      "path": "/super-admin/media",
+      "navMs": 549.31,
+      "fcpMs": 64,
+      "domCompleteMs": 55.8,
+      "transferredBytes": 17324,
+      "jsHeapMB": 6.22
+    },
+    {
+      "route": "Tenant Admin Users",
+      "path": "/admin/users",
+      "navMs": 542.32,
+      "fcpMs": 48,
+      "domCompleteMs": 44,
+      "transferredBytes": 6971,
+      "jsHeapMB": 8.11
+    }
+  ],
+  "repeatedNavHeapMB": [
+    8.33,
+    8.93,
+    11.79,
+    11.74,
+    14.61
+  ]
+}

@@ -24,41 +24,96 @@
 {# Generic Top Lifecycle Split (shown on modules without dedicated provider consoles; identity/storage/communication show their live consoles directly) #}
 {% if spec.moduleKey != 'identity' and spec.moduleKey != 'storage' and spec.moduleKey != 'communication' %}
 <div class="bh-dashboard-split" style="margin-bottom:14px;">
-  <section class="bh-panel">
+  <section class="bh-panel" x-data="{ configuring: false, providerMode: '{{ 'external' if mod.active_provider == 'central' else 'local' }}' }">
     <div class="bh-panel-header">
-      <h2 class="bh-panel-title">Central Provider Governance (Super Admin Only)</h2>
-      <span class="bh-pill {% if centralMeta.tone == 'green' %}bh-pill-ok{% elif centralMeta.tone == 'amber' %}bh-pill-amber{% else %}bh-pill-slate{% endif %}">{{ centralMeta.label }}</span>
+      <h2 class="bh-panel-title">Provider Configuration</h2>
+      <div class="bh-actions-row">
+        {% if mod.active_provider == 'central' %}
+        <span class="bh-pill bh-pill-blue">External Provider Active</span>
+        {% else %}
+        <span class="bh-pill bh-pill-ok">Local Active</span>
+        {% endif %}
+      </div>
     </div>
     <div class="bh-panel-body">
       {% if not spec.supportsCentralInSingleTenant and operatingMode != 'multi_tenant' %}
       <div class="bh-lock-box" style="margin-bottom:10px;">
         {{ icon('lock') }}
         <div>
-          <strong>Single-Tenant Restriction:</strong> Central Tenant Management connection is unavailable in Single-Tenant Mode.
-          <a href="/operating-mode" class="bh-link-orange">Transition to Multi-Tenant Mode →</a>
+          <strong>Local Active (Single-Tenant Mode):</strong> External central provider connection is unavailable in Single-Tenant Mode.
+          <a href="/super-admin/operating-mode" class="bh-link-orange">Transition to Multi-Tenant Mode →</a>
         </div>
       </div>
       {% else %}
-      <form method="post" action="/super-admin/modules/{{ spec.moduleKey }}/lifecycle" class="bh-form-grid">
-        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-        <div class="bh-field">
-          <label class="bh-label">Central Provider Candidate</label>
-          <input type="text" name="central_provider" class="bh-input" value="{{ mod.central_provider or spec.defaultCentralCandidate }}" />
+      {# Read-Only Provider Status Summary #}
+      <div x-show="!configuring">
+        <div class="bh-profile-grid" style="margin-bottom:14px;">
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Active Mode</span>
+            <span class="bh-profile-field-value" style="font-weight:600;">{{ 'External Central Provider' if mod.active_provider == 'central' else 'In-House (Local Active)' }}</span>
+          </div>
+          <div class="bh-profile-field">
+            <span class="bh-profile-field-label">Configured Provider</span>
+            <span class="bh-profile-field-value {% if not mod.central_provider %}is-empty{% endif %}">{{ mod.central_provider or 'Built-in Local Implementation' }}</span>
+          </div>
+          {% if mod.last_test_at %}
+          <div class="bh-profile-field is-full">
+            <span class="bh-profile-field-label">Last Contract Test</span>
+            <span class="bh-profile-field-value mono">{{ mod.last_test_at | datefmt(timezone) }} — {{ mod.last_test_result }}</span>
+          </div>
+          {% endif %}
         </div>
-        <div class="bh-field">
-          <label class="bh-label">Central Endpoint URL</label>
-          <input type="url" name="central_endpoint" class="bh-input" placeholder="https://central.baskethunt.com/..." />
+        <div class="bh-actions-row">
+          <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" @click="configuring = true">
+            {{ 'Edit Provider' if mod.active_provider == 'central' else 'Configure Now' }}
+          </button>
+          <form method="post" action="/super-admin/modules/{{ spec.moduleKey }}/lifecycle" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <button type="submit" name="action" value="test" class="bh-btn bh-btn-soft bh-btn-sm">Run Contract Test</button>
+          </form>
         </div>
-        <div class="bh-field-full bh-actions-row">
-          <button type="submit" name="action" value="configure_central" class="bh-btn bh-btn-secondary bh-btn-sm">Stage Central Config</button>
-          <button type="submit" name="action" value="activate_central" class="bh-btn bh-btn-primary bh-btn-sm">Verify &amp; Migrate</button>
-          <button type="submit" name="action" value="test" class="bh-btn bh-btn-soft bh-btn-sm">Run Contract Test</button>
+      </div>
+
+      {# Collapsible Provider Configuration Form #}
+      <div x-show="configuring" x-cloak>
+        <div class="bh-actions-row" style="margin-bottom:12px;">
+          <button type="button" class="bh-btn bh-btn-sm" :class="providerMode === 'local' ? 'bh-btn-primary' : 'bh-btn-secondary'" @click="providerMode = 'local'">In-House (Local)</button>
+          <button type="button" class="bh-btn bh-btn-sm" :class="providerMode === 'external' ? 'bh-btn-primary' : 'bh-btn-secondary'" @click="providerMode = 'external'">External Provider</button>
         </div>
-      </form>
+
+        <div x-show="providerMode === 'local'" class="bh-lock-box" style="margin-bottom:12px;">
+          {{ icon('check-circle') }}
+          <div><strong>In-House Local Mode:</strong> Uses the built-in CMS implementation with zero external dependencies. Click below to ensure local implementation is active.</div>
+        </div>
+
+        <form method="post" action="/super-admin/modules/{{ spec.moduleKey }}/lifecycle" class="bh-form-grid">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <div class="bh-field" x-show="providerMode === 'external'">
+            <label class="bh-label">External Provider Candidate</label>
+            <input type="text" name="central_provider" class="bh-input" value="{{ mod.central_provider or spec.defaultCentralCandidate }}" />
+          </div>
+          <div class="bh-field" x-show="providerMode === 'external'">
+            <label class="bh-label">Provider Endpoint URL</label>
+            <input type="url" name="central_endpoint" class="bh-input" placeholder="https://central.baskethunt.com/..." />
+          </div>
+          <div class="bh-field-full bh-actions-row">
+            <template x-if="providerMode === 'external'">
+              <button type="submit" name="action" value="configure_central" class="bh-btn bh-btn-secondary bh-btn-sm">Stage External Config</button>
+            </template>
+            <template x-if="providerMode === 'external'">
+              <button type="submit" name="action" value="activate_central" class="bh-btn bh-btn-primary bh-btn-sm">Verify &amp; Migrate</button>
+            </template>
+            <template x-if="providerMode === 'local'">
+              <button type="submit" name="action" value="reinstall" class="bh-btn bh-btn-primary bh-btn-sm">Keep In-House Local Active</button>
+            </template>
+            <button type="submit" name="action" value="test" class="bh-btn bh-btn-soft bh-btn-sm">Run Contract Test</button>
+            <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="configuring = false">Cancel</button>
+          </div>
+        </form>
+      </div>
       {% endif %}
       <div class="bh-hint" style="margin-top:10px;">
         <strong>Failure behavior:</strong> {{ spec.failureBehavior }}
-        {% if mod.last_test_at %}<br /><strong>Last test:</strong> {{ mod.last_test_at | datefmt(timezone) }} — {{ mod.last_test_result }}{% endif %}
       </div>
     </div>
   </section>

@@ -3646,3 +3646,387 @@ svg {
     border-top: 1px solid var(--border-hairline);
   }
 }
+
+/* ============================================================
+   Plugin Center — Upload Workflow & Dropzone
+   ============================================================ */
+.bh-upload-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.bh-upload-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.bh-upload-step.is-active {
+  border-color: var(--accent, #ff6b00);
+  background: var(--accent-soft, rgba(255, 107, 0, 0.06));
+  color: var(--text-primary);
+}
+
+.bh-upload-step.is-done {
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--text-primary);
+}
+
+.bh-upload-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--bg-hover, #f1f5f9);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.bh-upload-step.is-active .bh-upload-step-num {
+  background: var(--accent, #ff6b00);
+  color: #fff;
+}
+
+.bh-upload-step.is-done .bh-upload-step-num {
+  background: #10b981;
+  color: #fff;
+}
+
+.bh-upload-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.bh-upload-step-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.bh-upload-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  gap: 14px;
+  margin-bottom: 14px;
+  align-items: start;
+}
+
+.bh-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 24px;
+  border: 2px dashed var(--border-strong, #cbd5e1);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-canvas, #f8fafc);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.bh-dropzone:hover,
+.bh-dropzone:focus-within {
+  border-color: var(--accent, #ff6b00);
+  background: rgba(255, 107, 0, 0.03);
+}
+
+.bh-dropzone.is-dragover {
+  border-color: var(--accent, #ff6b00);
+  background: rgba(255, 107, 0, 0.07);
+  box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.14);
+}
+
+.bh-dropzone.has-file {
+  border-style: solid;
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.04);
+}
+
+.bh-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: rgba(255, 107, 0, 0.1);
+  color: var(--accent, #ff6b00);
+}
+
+.bh-dropzone.has-file .bh-dropzone-icon {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.bh-dropzone-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.bh-dropzone-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bh-dropzone-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  max-width: 400px;
+}
+
+.bh-dropzone-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.bh-dropzone-clear {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.bh-dropzone-clear:hover {
+  color: var(--error, #dc2626);
+}
+
+.bh-upload-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+  flex-wrap: wrap;
+}
+
+.bh-upload-footer .bh-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bh-upload-footer .bh-hint svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.bh-upload-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bh-upload-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.bh-upload-checklist li svg {
+  width: 15px;
+  height: 15px;
+  color: #10b981;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.bh-upload-trust-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-canvas, #f8fafc);
+  border: 1px solid var(--border-hairline);
+  margin-bottom: 14px;
+}
+
+.bh-details-panel > summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.bh-details-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bh-details-chevron {
+  display: inline-flex;
+  color: var(--text-muted);
+  transition: transform 150ms ease;
+}
+
+.bh-details-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+
+.bh-details-panel[open] .bh-details-chevron {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 960px) {
+  .bh-upload-layout {
+    grid-template-columns: 1fr;
+  }
+  .bh-upload-steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   Reusable Read-Only Profile Grid & Dialog Modals
+   ============================================================ */
+.bh-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+
+.bh-profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bh-profile-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.bh-profile-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.bh-profile-field-value {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.bh-profile-field-value.is-empty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.bh-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.bh-modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+}
+
+.bh-modal-card.is-wide {
+  max-width: 680px;
+}
+
+.bh-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bh-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bh-modal-body {
+  padding: 18px 20px;
+}
+
+.bh-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-canvas, #f8fafc);
+}
+
+.bh-tenant-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.bh-tenant-link:hover {
+  color: var(--accent, #ff6b00);
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .bh-profile-grid {
+    grid-template-columns: 1fr;
+  }
+}
