@@ -15,7 +15,9 @@
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
       <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ icon('refresh') }}<span>Restart Application</span></button>
     </form>
+    {% if tab != 'upload' %}
     <a href="/super-admin/plugins?tab=upload" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('upload') }}<span>Upload Plugin ZIP</span></a>
+    {% endif %}
   </div>
 </div>
 
@@ -187,6 +189,31 @@
   </section>
 
 {% elif tab == 'upload' %}
+  {# 3-Step Visual Workflow #}
+  <div class="bh-upload-steps" aria-label="Plugin installation steps">
+    <div class="bh-upload-step {% if stagedPreview %}is-done{% else %}is-active{% endif %}">
+      <span class="bh-upload-step-num">{% if stagedPreview %}✓{% else %}1{% endif %}</span>
+      <div>
+        <div class="bh-upload-step-title">Upload &amp; Verify</div>
+        <div class="bh-upload-step-sub">Ed25519 signature &amp; SHA-256 check</div>
+      </div>
+    </div>
+    <div class="bh-upload-step {% if stagedPreview %}is-active{% endif %}">
+      <span class="bh-upload-step-num">2</span>
+      <div>
+        <div class="bh-upload-step-title">Review &amp; Approve</div>
+        <div class="bh-upload-step-sub">Inspect permissions &amp; restart impact</div>
+      </div>
+    </div>
+    <div class="bh-upload-step">
+      <span class="bh-upload-step-num">3</span>
+      <div>
+        <div class="bh-upload-step-title">Install &amp; Activate</div>
+        <div class="bh-upload-step-sub">Persistent storage outside core</div>
+      </div>
+    </div>
+  </div>
+
   {% if stagedPreview %}
   <section class="bh-panel" style="margin-bottom:14px; border-color: var(--accent, #ff6b00);">
     <div class="bh-panel-header">
@@ -226,39 +253,94 @@
   </section>
   {% endif %}
 
-  <section class="bh-panel" style="margin-bottom:14px;" x-data="{ fileName: '', dragOver: false }">
-    <div class="bh-panel-header">
-      <h2 class="bh-panel-title">Upload Compiled Plugin ZIP</h2>
-      <span class="bh-chip-subtle">Ed25519 Signed · SHA-256 Verified</span>
-    </div>
-    <div class="bh-panel-body">
-      <form method="post" action="/super-admin/plugins/package/upload" enctype="multipart/form-data">
-        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-        <label
-          for="plugin_zip_file"
-          @dragover.prevent="dragOver = true"
-          @dragleave.prevent="dragOver = false"
-          @drop.prevent="dragOver = false; if ($event.dataTransfer.files.length) { $refs.zipInput.files = $event.dataTransfer.files; fileName = $event.dataTransfer.files[0].name; }"
-          :style="dragOver ? 'border-color:#ff6b00; background:rgba(255,107,0,0.06);' : ''"
-          style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:28px 18px; border:2px dashed var(--border-color, #cbd5e1); border-radius:10px; cursor:pointer; text-align:center; margin-bottom:14px;"
-        >
-          {{ icon('upload') }}
-          <div style="font-weight:600;">Drop signed <span class="mono">.zip</span> plugin package here or click to browse</div>
-          <div class="bh-hint" x-text="fileName || 'Must contain plugin.json, dist/index.js, checksums.json, and signature.json'"></div>
-          <input x-ref="zipInput" id="plugin_zip_file" name="plugin_zip" type="file" accept=".zip,application/zip" required style="display:none;" @change="fileName = $event.target.files[0] ? $event.target.files[0].name : ''" />
-        </label>
-        <div class="bh-actions-row">
-          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('shield-check') }}<span>Verify Signature &amp; Preview Package</span></button>
-          <span class="bh-hint">No plugin code is executed during upload or preview.</span>
+  <div class="bh-upload-layout">
+    <section
+      class="bh-panel"
+      x-data="{
+        fileName: '',
+        fileSize: '',
+        dragOver: false,
+        setFile(f) {
+          if (!f) { this.fileName = ''; this.fileSize = ''; return; }
+          this.fileName = f.name;
+          const kb = f.size / 1024;
+          this.fileSize = kb >= 1024 ? (kb / 1024).toFixed(2) + ' MB' : Math.max(1, Math.round(kb)) + ' KB';
+        },
+        clearFile() {
+          this.$refs.zipInput.value = '';
+          this.setFile(null);
+        }
+      }"
+    >
+      <div class="bh-panel-header">
+        <div>
+          <h2 class="bh-panel-title">Upload Compiled Plugin ZIP</h2>
+          <div class="bh-hint" style="margin-top:2px;">Upload a production-ready signed package to preview before installation.</div>
         </div>
-      </form>
-    </div>
-  </section>
+        <span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Ed25519 Signed</span>
+      </div>
+      <div class="bh-panel-body">
+        <form method="post" action="/super-admin/plugins/package/upload" enctype="multipart/form-data">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <label
+            for="plugin_zip_file"
+            class="bh-dropzone"
+            :class="{ 'is-dragover': dragOver, 'has-file': !!fileName }"
+            @dragover.prevent="dragOver = true"
+            @dragleave.prevent="dragOver = false"
+            @drop.prevent="dragOver = false; if ($event.dataTransfer.files.length) { $refs.zipInput.files = $event.dataTransfer.files; setFile($event.dataTransfer.files[0]); }"
+          >
+            <span class="bh-dropzone-icon">
+              <template x-if="!fileName">{{ icon('upload') }}</template>
+              <template x-if="fileName">{{ icon('check-circle') }}</template>
+            </span>
+            <div class="bh-dropzone-title" x-text="fileName ? 'Package ready for verification' : 'Drop your signed plugin .zip package here'"></div>
+            <div class="bh-dropzone-sub" x-show="!fileName">Or click below to browse from your computer. Compiled ESM packages only — no npm install or server builds required.</div>
+            <span class="bh-btn bh-btn-secondary bh-btn-sm" x-show="!fileName">{{ icon('upload') }}<span>Browse .zip File</span></span>
+            <div class="bh-dropzone-file" x-show="fileName" x-cloak>
+              <span class="mono" x-text="fileName"></span>
+              <span class="bh-hint" x-text="fileSize"></span>
+              <button type="button" class="bh-dropzone-clear" title="Remove selected file" aria-label="Remove selected file" @click.prevent.stop="clearFile()">×</button>
+            </div>
+            <input x-ref="zipInput" id="plugin_zip_file" name="plugin_zip" type="file" accept=".zip,application/zip" required style="display:none;" @change="setFile($event.target.files[0] || null)" />
+          </label>
+          <div class="bh-upload-footer">
+            <span class="bh-hint">{{ icon('lock') }} Zero plugin code is executed during upload or preview.</span>
+            <button type="submit" class="bh-btn bh-btn-primary">{{ icon('shield-check') }}<span>Verify Signature &amp; Preview Package</span></button>
+          </div>
+        </form>
+      </div>
+    </section>
 
-  <details class="bh-panel">
-    <summary class="bh-panel-header" style="cursor:pointer; list-style:none;">
-      <h2 class="bh-panel-title">Legacy Manifest Compliance Validator</h2>
-      <span class="bh-hint">Expand to validate JSON manifests</span>
+    <aside class="bh-panel">
+      <div class="bh-panel-header">
+        <h2 class="bh-panel-title">Package Requirements</h2>
+      </div>
+      <div class="bh-panel-body">
+        <div class="bh-upload-trust-box">
+          <div>
+            <div style="font-size:12.5px; font-weight:600; color:var(--text-primary);">{{ trustedPublishers.length if trustedPublishers else 0 }} Trusted Publisher(s)</div>
+            <div class="bh-hint">Active Ed25519 keys verified on install &amp; boot.</div>
+          </div>
+          <a href="/super-admin/plugins?tab=publishers" class="bh-btn bh-btn-secondary bh-btn-sm">Manage →</a>
+        </div>
+        <ul class="bh-upload-checklist">
+          <li>{{ icon('check-circle') }}<span><strong class="mono">plugin.json</strong> — Validated v1.0 manifest with permissions &amp; SDK version.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">dist/index.js</strong> — Compiled ESM entry point exporting <span class="mono">register(sdk)</span>.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">checksums.json</strong> — Per-file SHA-256 integrity map for every archive file.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">signature.json</strong> — Valid Ed25519 signature from a trusted publisher key.</span></li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+
+  <details class="bh-panel bh-details-panel">
+    <summary class="bh-panel-header">
+      <div>
+        <h2 class="bh-panel-title">Legacy Manifest Compliance Validator</h2>
+        <div class="bh-hint" style="margin-top:2px;">Optional static check for raw JSON plugin manifests and governance rules.</div>
+      </div>
+      <span class="bh-details-chevron">{{ icon('chevron-down') }}</span>
     </summary>
     <div class="bh-panel-body" x-data="{ manifestJson: '' }">
       <form method="post" action="/super-admin/plugins/validate-install" class="bh-form-grid">
