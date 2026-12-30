@@ -266,8 +266,10 @@ function validateCompiledArtifacts(rootDir) {
   };
 }
 
-function validateProductionDependencies(rootDir) {
-  const pkgPath = path.join(rootDir, 'package.json');
+function validateProductionDependencies(rootDir, activeReleaseDir) {
+  const relPkgPath = activeReleaseDir ? path.join(activeReleaseDir, 'package.json') : null;
+  const rootPkgPath = path.join(rootDir, 'package.json');
+  const pkgPath = relPkgPath && fs.existsSync(relPkgPath) ? relPkgPath : rootPkgPath;
   let req;
   try {
     req = createRequire(fs.existsSync(pkgPath) ? pkgPath : path.join(rootDir, 'app.cjs'));
@@ -284,6 +286,16 @@ function validateProductionDependencies(rootDir) {
     try {
       req.resolve(modName);
     } catch {
+      // Fall back to root resolver only if active release doesn't declare its own node_modules
+      if (pkgPath !== rootPkgPath && fs.existsSync(rootPkgPath)) {
+        try {
+          const rootReq = createRequire(rootPkgPath);
+          rootReq.resolve(modName);
+          continue;
+        } catch {
+          // Still missing
+        }
+      }
       missing.push(modName);
     }
   }
@@ -329,7 +341,7 @@ function startupPreflight(rootDirInput) {
     };
   }
 
-  const deps = validateProductionDependencies(rootDir);
+  const deps = validateProductionDependencies(rootDir, compiled.compiledServer ? path.dirname(path.dirname(path.dirname(compiled.compiledServer))) : undefined);
   if (!deps.ok) {
     return {
       ok: false,

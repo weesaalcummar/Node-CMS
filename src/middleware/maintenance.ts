@@ -9,16 +9,32 @@ export interface MaintenanceState {
   startedAt: string;
 }
 
+const MAINTENANCE_CACHE_TTL_MS = 500;
+
 export class MaintenanceMode {
   private readonly paths: AppPaths;
+  private cachedState: MaintenanceState | null | undefined = undefined;
+  private cacheExpiresAt = 0;
 
   constructor(paths: AppPaths) {
     this.paths = paths;
   }
 
+  public invalidateCache(): void {
+    this.cachedState = undefined;
+    this.cacheExpiresAt = 0;
+  }
+
   public getState(): MaintenanceState | null {
+    const now = Date.now();
+    if (this.cachedState !== undefined && now < this.cacheExpiresAt) {
+      return this.cachedState;
+    }
     const state = readJsonIfExists<MaintenanceState>(this.paths.maintenanceFile);
-    return state?.active ? state : null;
+    const activeState = state?.active ? state : null;
+    this.cachedState = activeState;
+    this.cacheExpiresAt = now + MAINTENANCE_CACHE_TTL_MS;
+    return activeState;
   }
 
   public isActive(): boolean {
@@ -26,16 +42,15 @@ export class MaintenanceMode {
   }
 
   public enable(reason: string, jobId?: string): void {
-    atomicWriteJson(
-      this.paths.maintenanceFile,
-      {
-        active: true,
-        reason,
-        jobId,
-        startedAt: new Date().toISOString(),
-      } satisfies MaintenanceState,
-      0o640
-    );
+    const state: MaintenanceState = {
+      active: true,
+      reason,
+      jobId,
+      startedAt: new Date().toISOString(),
+    };
+    atomicWriteJson(this.paths.maintenanceFile, state, 0o640);
+    this.cachedState = state;
+    this.cacheExpiresAt = Date.now() + MAINTENANCE_CACHE_TTL_MS;
   }
 
   public disable(): void {
@@ -45,6 +60,9 @@ export class MaintenanceMode {
       }
     } catch {
       // Non-fatal
+    } finally {
+      this.cachedState = null;
+      this.cacheExpiresAt = Date.now() + MAINTENANCE_CACHE_TTL_MS;
     }
   }
 }

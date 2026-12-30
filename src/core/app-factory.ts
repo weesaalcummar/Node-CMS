@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { AppPaths } from './paths.js';
 import { createAppPaths, ensurePrivateDirectories } from './paths.js';
+import { resolveTrustProxyConfig } from '../middleware/security.js';
 import { SUPER_ADMIN_LEGACY_GET_PREFIXES, SUPER_ADMIN_PREFIX, superAdminUrl } from './routes-registry.js';
 import { ConfigStore } from '../config/config-store.js';
 import { DatabaseManager } from '../database/database-manager.js';
@@ -57,6 +58,8 @@ import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { PluginPackageService } from '../enterprise/plugin-package-service.js';
+import { loadActiveCompiledPlugins } from '../enterprise/plugin-runtime.js';
 import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
@@ -162,9 +165,9 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   const releaseManager = new ReleaseManager(paths, options.requestReload);
   const maintenance = new MaintenanceMode(paths);
-  if (existingConfig?.installed && dbManager.isConnected() && maintenance.isActive()) {
-    maintenance.disable();
-  }
+  // Do NOT unconditionally clear maintenance mode here (UPD-01):
+  // Manually enabled maintenance must be preserved across restarts.
+  // Only updater-owned maintenance is cleared by activation-queue.ts after health + active-release verification.
   const sessions = new SessionService(() => dbManager.get());
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
@@ -213,6 +216,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const jobsCache = new JobsAndCacheService(() => dbManager.get());
   const webhooks = new WebhookService(() => dbManager.get(), vault);
   const migrationCenter = new MigrationCenterService(paths, () => dbManager.get());
+  const pluginPackages = new PluginPackageService(paths, () => dbManager.get());
 
   const ctx: AppContext = {
     paths,
@@ -235,6 +239,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     jobsCache,
     webhooks,
     migrationCenter,
+    pluginPackages,
     media: undefined as unknown as MediaService,
     bootTime: Date.now(),
   };
@@ -242,17 +247,18 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   const app = Fastify({
     logger: false,
-    trustProxy: process.env.TRUST_PROXY !== 'false',
+    trustProxy: resolveTrustProxyConfig(process.env.TRUST_PROXY),
     bodyLimit: 1024 * 1024 * 2, // 2 MB for forms/JSON; uploads stream via multipart
   });
 
   app.decorate('ctx', ctx);
 
-  // Configure Nunjucks template engine with strict automatic HTML escaping
+  // Configure Nunjucks template engine with strict automatic HTML escaping.
+  // Enable compiled template caching unless explicitly running in NODE_ENV=development (ARCH-10).
   const env = nunjucks.configure(paths.viewsDir, {
     autoescape: true,
     throwOnUndefined: false,
-    noCache: process.env.NODE_ENV !== 'production',
+    noCache: process.env.NODE_ENV === 'development',
   });
   const hashAsset = (relPath: string): string => {
     try {
@@ -311,6 +317,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       },
     },
     crossOriginEmbedderPolicy: false,
+    referrerPolicy: { policy: 'same-origin' },
     hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
   });
 
@@ -340,10 +347,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     prefixAvoidTrailingSlash: true,
     wildcard: false,
     decorateReply: false,
-    maxAge: process.env.NODE_ENV === 'production' ? '30d' : '1d',
+    maxAge: process.env.NODE_ENV === 'production' ? '30d' : '7d',
     setHeaders: (res, filePath) => {
       if (/\.(css|js|svg|png|webp|woff2?)$/i.test(filePath)) {
-        res.header('Cache-Control', 'public, max-age=604800');
+        res.header(
+          'Cache-Control',
+          process.env.NODE_ENV === 'production' ? 'public, max-age=2592000' : 'public, max-age=604800'
+        );
       }
     },
   });
@@ -351,6 +361,20 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   // Global request lifecycle: block private paths, handle maintenance, attach session
   app.addHook('onRequest', async (req, reply) => {
     const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+
+    // Fast-path bypass for immutable fingerprinted assets, static assets, and liveness probes (ARCH-02)
+    if (
+      urlPath.startsWith('/cms-assets/') ||
+      urlPath.startsWith('/assets/') ||
+      urlPath === '/livez' ||
+      urlPath === '/readyz'
+    ) {
+      if (urlPath === '/livez' || urlPath === '/readyz') {
+        reply.header('X-Robots-Tag', 'noindex, nofollow');
+        reply.header('Cache-Control', 'no-store, private');
+      }
+      return;
+    }
 
     // Hard block attempts to probe internal/private/source files
     const blockedPrefixes = [
@@ -567,6 +591,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerApiRoutes(app, ctx);
   registerTenantAdminRoutes(app, ctx);
   registerPublicGatewayRoutes(app, ctx);
+  await loadActiveCompiledPlugins(app, ctx, ctx.pluginPackages);
 
   if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
     autoUpdateScheduler.start();
@@ -655,6 +680,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   // Fix fastifyStatic mount path carefully: verify files exist under public/assets
   app.addHook('onClose', async () => {
+    await logger.flush();
     await dbManager.close();
   });
 

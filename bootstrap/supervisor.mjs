@@ -263,21 +263,110 @@ async function startRelease(attemptRollback = true) {
 
     if (attemptRollback && pointer && isSafeVersionDir(pointer.previousVersion)) {
       // On the first upgrade the previous build is the root installation.
-      const rootVersion = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version;
+      let rootVersion = null;
+      try {
+        rootVersion = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version;
+      } catch {
+        rootVersion = null;
+      }
       const prev = resolveReleaseEntry(pointer.previousVersion) ||
-        (pointer.previousVersion === rootVersion ? resolveDefaultEntry() : null);
+        (rootVersion && pointer.previousVersion === rootVersion ? resolveDefaultEntry() : null);
       if (prev) {
         logBootstrap('warn', 'Initiating automatic startup rollback to previous release', {
           from: pointer.activeVersion,
           to: pointer.previousVersion,
         });
+        // Restore exact previous release commit metadata from trusted persisted records (UPD-02).
+        // IMPORTANT: Never substitute BUILD-INFO.json's source `commitSha` for `productionCommitSha`.
+        let prevProdSha = pointer.previousProductionCommitSha || null;
+        let prevSrcSha = pointer.previousSourceCommitSha || null;
+        if (!prevProdSha || !prevSrcSha) {
+          try {
+            const registryPath = path.join(SHARED_ROOT, 'update-state', 'releases-registry.json');
+            if (fs.existsSync(registryPath)) {
+              const reg = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+              const match = Array.isArray(reg?.releases)
+                ? reg.releases.find((r) => r && r.releaseId === pointer.previousVersion)
+                : null;
+              if (match) {
+                if (!prevProdSha && match.productionCommitSha) prevProdSha = match.productionCommitSha;
+                if (!prevSrcSha && match.sourceCommitSha) prevSrcSha = match.sourceCommitSha;
+              }
+            }
+          } catch {
+            // Leave missing fields explicitly unverified
+          }
+        }
+        if (!prevProdSha || !prevSrcSha) {
+          try {
+            const buildInfoPath = path.join(prev.releaseDir, 'BUILD-INFO.json');
+            if (fs.existsSync(buildInfoPath)) {
+              const bi = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+              if (!prevProdSha && typeof bi.productionCommitSha === 'string' && bi.productionCommitSha.trim()) {
+                prevProdSha = bi.productionCommitSha.trim();
+              }
+              if (!prevSrcSha && typeof bi.sourceCommitSha === 'string' && bi.sourceCommitSha.trim()) {
+                prevSrcSha = bi.sourceCommitSha.trim();
+              } else if (!prevSrcSha && typeof bi.commitSha === 'string' && bi.commitSha.trim()) {
+                prevSrcSha = bi.commitSha.trim();
+              }
+            }
+          } catch {
+            // Non-fatal: leave missing fields explicitly unverified
+          }
+        }
+        const metadataVerified = Boolean(prevProdSha);
         writePointerAtomic({
           activatedAt: new Date().toISOString(),
           activeVersion: pointer.previousVersion,
           previousVersion: pointer.activeVersion,
           rolledBackAt: new Date().toISOString(),
           rollbackReason: `Startup failure in ${pointer.activeVersion}: ${err instanceof Error ? err.message : String(err)}`,
+          ...(prevProdSha ? { productionCommitSha: prevProdSha } : {}),
+          ...(prevSrcSha ? { sourceCommitSha: prevSrcSha } : {}),
+          ...(pointer.productionCommitSha ? { previousProductionCommitSha: pointer.productionCommitSha } : {}),
+          ...(pointer.sourceCommitSha ? { previousSourceCommitSha: pointer.sourceCommitSha } : {}),
+          metadataUnverified: !metadataVerified,
         });
+
+        // Reconcile pending updater-owned maintenance marker so recovered release can exit maintenance once healthy.
+        // Handles both pre-existing markers and queued activations missing a marker (activation.json).
+        // Never alters manual maintenance (different jobId).
+        try {
+          const pendingClearFile = path.join(SHARED_ROOT, 'update-state', 'pending-maintenance-clear.json');
+          const activationFile = path.join(SHARED_ROOT, 'update-state', 'activation.json');
+          const writeMarkerAtomic = (meta) => {
+            const tmpClear = `${pendingClearFile}.tmp-${process.pid}`;
+            fs.writeFileSync(tmpClear, JSON.stringify(meta, null, 2), { mode: 0o640 });
+            fs.renameSync(tmpClear, pendingClearFile);
+          };
+          if (fs.existsSync(pendingClearFile)) {
+            const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8'));
+            if (pendingMeta && pendingMeta.targetId === pointer.activeVersion) {
+              writeMarkerAtomic({
+                ...pendingMeta,
+                targetId: pointer.previousVersion,
+                recoveredFrom: pointer.activeVersion,
+                action: 'auto-rollback',
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          } else if (fs.existsSync(activationFile)) {
+            const plan = JSON.parse(fs.readFileSync(activationFile, 'utf8'));
+            if (plan && plan.release === pointer.activeVersion && (plan.status === 'restarting' || plan.status === 'running')) {
+              writeMarkerAtomic({
+                jobId: plan.id,
+                planId: plan.id,
+                targetId: pointer.previousVersion,
+                recoveredFrom: pointer.activeVersion,
+                action: 'auto-rollback',
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        } catch {
+          // Leave marker intact if unreadable for operator inspection
+        }
         await startRelease(false);
         return;
       }
@@ -291,7 +380,13 @@ async function stopActiveServer() {
   if (!activeServer) return;
   try {
     if (typeof activeServer.close === 'function') {
-      await activeServer.close();
+      await Promise.race([
+        activeServer.close(),
+        new Promise((_, reject) => {
+          const t = setTimeout(() => reject(new Error('Active server close timed out after 10s')), 10000);
+          t.unref?.();
+        }),
+      ]);
     }
   } catch (err) {
     logBootstrap('warn', 'Error closing active server during reload/shutdown', {
@@ -351,7 +446,13 @@ process.on('SIGHUP', () => {
 startRelease(true).then(() => {
   const socket = process.env.SOCKET_PATH?.trim();
   if (socket) {
-    if (fs.existsSync(socket)) fs.unlinkSync(socket);
+    try {
+      if (fs.existsSync(socket)) fs.unlinkSync(socket);
+    } catch (err) {
+      logBootstrap('warn', 'Could not remove existing Unix socket before listen', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     listener.listen(socket);
   } else {
     listener.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0');

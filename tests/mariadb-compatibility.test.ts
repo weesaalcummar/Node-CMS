@@ -8,6 +8,7 @@ import { ConfigStore } from '../src/config/config-store.js';
 import { MariaDbAdapter } from '../src/database/mariadb-adapter.js';
 import { SqliteAdapter } from '../src/database/sqlite-adapter.js';
 import { MigrationEngine, MigrationExecutionError } from '../src/database/migrations.js';
+import { ALL_CMS_MIGRATIONS } from '../src/database/all-migrations.js';
 import {
   acquireExclusiveLock,
   columnExists,
@@ -406,7 +407,7 @@ test('SQLite partial installation mid-0003 resumes cleanly without duplicate adm
       const migrations = await verifyDb.query<{ id: string; status: string }>(
         `SELECT id, status FROM "${verifyDb.table('schema_migrations')}" ORDER BY id ASC`
       );
-      assert.equal(migrations.rows.length, 9);
+      assert.equal(migrations.rows.length, ALL_CMS_MIGRATIONS.length);
       assert.ok(migrations.rows.every((r) => r.status === 'applied'));
 
       const admins = await verifyDb.query<{ email: string }>(

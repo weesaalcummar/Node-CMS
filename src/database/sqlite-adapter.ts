@@ -37,13 +37,18 @@ function openSqlite(filePath: string): { db: SqliteDatabase; version: string } {
   db.exec('PRAGMA cache_size = -16384;');
   db.exec('PRAGMA temp_store = MEMORY;');
   if (filePath !== ':memory:') {
-    try {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    } catch {
-      // Ignore if not currently in WAL mode
+    if (process.env.BH_SQLITE_WAL === 'true') {
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA synchronous = NORMAL;');
+    } else {
+      try {
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Ignore if not currently in WAL mode
+      }
+      db.exec('PRAGMA journal_mode = DELETE;');
+      db.exec('PRAGMA synchronous = FULL;');
     }
-    db.exec('PRAGMA journal_mode = DELETE;');
-    db.exec('PRAGMA synchronous = FULL;');
   }
   const row = db.prepare('SELECT sqlite_version() AS ver').all()[0];
   return { db, version: String(row?.ver || 'unknown') };
@@ -63,6 +68,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   private readonly version: string;
   private readonly filePath: string;
   private inTransaction = false;
+  private txQueue: Promise<void> = Promise.resolve();
 
   constructor(config: DbConfig) {
     this.prefix = validateTablePrefix(config.prefix || 'bh_');
@@ -86,12 +92,21 @@ export class SqliteAdapter implements DatabaseAdapter {
   ): Promise<QueryResult<T>> {
     const stmt = this.db.prepare(sql);
     const normParams = params.map(normalizeParam);
-    const trimmed = sql.trim().toUpperCase();
+    // Strip SQL comments and single-quoted string literals before classifying read queries (DB-05)
+    const stripped = sql
+      .replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/g, '')
+      .trim()
+      .toUpperCase();
+    const unquoted = stripped
+      .replace(/'(?:''|[^'])*'/g, "''")
+      .replace(/--[^\n]*/g, ' ')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ');
     if (
-      trimmed.startsWith('SELECT') ||
-      trimmed.startsWith('PRAGMA') ||
-      trimmed.startsWith('WITH') ||
-      trimmed.startsWith('EXPLAIN')
+      stripped.startsWith('SELECT') ||
+      stripped.startsWith('PRAGMA') ||
+      stripped.startsWith('WITH') ||
+      stripped.startsWith('EXPLAIN') ||
+      /\bRETURNING\b/.test(unquoted)
     ) {
       const rows = stmt.all(...normParams) as T[];
       return { rows, affectedRows: 0, insertId: null };
@@ -365,6 +380,59 @@ export class SqliteAdapter implements DatabaseAdapter {
       canDropTable,
       warnings,
     };
+  }
+
+  public async withTransaction<T>(fn: (tx: DatabaseAdapter) => Promise<T>): Promise<T> {
+    // Serialize transactions on the single SQLite connection so concurrent callers never interleave (DB-01).
+    let release!: () => void;
+    const prev = this.txQueue;
+    this.txQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    this.db.exec('BEGIN IMMEDIATE;');
+    this.inTransaction = true;
+    const self = this;
+    const txAdapter: DatabaseAdapter = {
+      driver: this.driver,
+      prefix: this.prefix,
+      table: (name) => this.table(name),
+      query: (sql, params) => self.query(sql, params),
+      executeDdl: (sql) => self.executeDdl(sql),
+      ping: () => self.ping(),
+      listTables: () => self.listTables(),
+      dumpTableRows: (t) => self.dumpTableRows(t),
+      getTableColumns: (t) => self.getTableColumns(t),
+      tableExists: (t, o) => self.tableExists(t, o),
+      columnExists: (t, c, o) => self.columnExists(t, c, o),
+      indexExists: (t, i, o) => self.indexExists(t, i, o),
+      foreignKeyExists: (t, f, o) => self.foreignKeyExists(t, f, o),
+      constraintExists: (t, c, o) => self.constraintExists(t, c, o),
+      exportSchemaDdl: (t) => self.exportSchemaDdl(t),
+      listIndexes: (t) => self.listIndexes(t),
+      listViews: () => self.listViews(),
+      checkCompatibility: (p, k) => self.checkCompatibility(p, k),
+      beginTransaction: async () => { /* already inside transaction */ },
+      commit: async () => { /* managed by withTransaction */ },
+      rollback: async () => { /* managed by withTransaction */ },
+      withTransaction: async <R>(nested: (t: DatabaseAdapter) => Promise<R>) => nested(txAdapter),
+      close: async () => { /* managed by withTransaction */ },
+    };
+    try {
+      const result = await fn(txAdapter);
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      this.inTransaction = false;
+      release();
+    }
   }
 
   public async beginTransaction(): Promise<void> {
