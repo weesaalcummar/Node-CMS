@@ -1,0 +1,149 @@
+{
+  "generatedAt": "2026-12-30T21:36:54.399Z",
+  "routes": [
+    {
+      "route": "/",
+      "status": 200,
+      "sidebarW": null,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/organization-profile",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/operating-mode",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/tenants",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/updates",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/migrations",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/plugins?tab=overview",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/plugins?tab=installed",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/plugins?tab=upload",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/plugins?tab=permissions",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/modules",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/themes",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/design",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/security",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/audit",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/media",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/super-admin/settings",
+      "status": 200,
+      "sidebarW": 200,
+      "overflow": false
+    },
+    {
+      "route": "/admin/users",
+      "status": 200,
+      "sidebarW": null,
+      "overflow": false
+    }
+  ],
+  "viewports": [
+    {
+      "viewport": "360x740",
+      "overflow": false
+    },
+    {
+      "viewport": "390x844",
+      "overflow": false
+    },
+    {
+      "viewport": "768x1024",
+      "overflow": false
+    },
+    {
+      "viewport": "1024x768",
+      "overflow": false
+    },
+    {
+      "viewport": "1366x768",
+      "overflow": false
+    },
+    {
+      "viewport": "1440x900",
+      "overflow": false
+    },
+    {
+      "viewport": "1920x1080",
+      "overflow": false
+    }
+  ]
+}
