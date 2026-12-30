@@ -82,12 +82,13 @@ test('MIG-0010: Phase 2B indexes exist, are idempotent, and satisfy background_j
     // Verify rollback ownership: down() drops indexes created by 0010 and preserves pre-existing indexes
     const preDb = new SqliteAdapter({ driver: 'sqlite', prefix: 'bh_', sqlitePath: ':memory:' });
     try {
+      const mig0010 = ALL_CMS_MIGRATIONS.find((m) => m.id === '0010_phase2b_indexes_and_perf')!;
+      const mig0010Idx = ALL_CMS_MIGRATIONS.indexOf(mig0010);
       const preEngine = new MigrationEngine(preDb, tmpLock);
-      await preEngine.runUp(ALL_CMS_MIGRATIONS.slice(0, -1));
+      await preEngine.runUp(ALL_CMS_MIGRATIONS.slice(0, mig0010Idx));
       await preDb.executeDdl(`CREATE INDEX IF NOT EXISTS "idx_tenants_status" ON "${preDb.table('tenants')}" ("status")`);
       assert.equal(await preDb.indexExists('tenants', 'idx_tenants_status'), true);
 
-      const mig0010 = ALL_CMS_MIGRATIONS[ALL_CMS_MIGRATIONS.length - 1]!;
       await mig0010.up(preDb);
       assert.equal(await preDb.indexExists('background_jobs', 'idx_jobs_poll_due'), true);
 
