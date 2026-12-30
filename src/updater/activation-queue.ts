@@ -104,31 +104,51 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
       .finally(() => { pending = undefined; });
   }
   app.addHook('onReady', async () => {
+    const dbHealthy = ctx.dbManager.isConnected() && (await ctx.dbManager.get().ping().catch(() => ({ ok: false }))).ok;
     const plan = read();
     if (plan && (plan.status === 'restarting' || plan.status === 'running')) {
-      const ok = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release) &&
-        ctx.dbManager.isConnected() && (await ctx.dbManager.get().ping()).ok;
+      const releaseMatches = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release);
+      const ok = releaseMatches && dbHealthy;
       if (!ok && ctx.releaseManager.getActiveVersion() !== plan.release) {
         const entry = ctx.releaseManager.getRegistryEntry(plan.release);
-        if (entry) ctx.releaseManager.upsertRegistryEntry({...entry,status:'failed'});
+        if (entry) ctx.releaseManager.upsertRegistryEntry({ ...entry, status: 'failed' });
       }
-      save({...plan, status:ok ? 'completed' : 'failed'});
-      if (ctx.maintenance.getState()?.jobId === plan.id) ctx.maintenance.disable();
+      save({ ...plan, status: ok ? 'completed' : 'failed' });
+      // Clear ONLY updater-owned maintenance matching this plan when verified healthy & intended release active.
+      if (ok && ctx.maintenance.getState()?.jobId === plan.id) {
+        ctx.maintenance.disable();
+      }
     }
-    // Clear maintenance-clear marker left by direct gitReleaseService activate/rollback reloads (UPD-01).
-    // Note: app-factory.ts:166-168 also clears stale maintenance.json on healthy boot.
+
+    // Single authoritative recovery for direct gitReleaseService activate/rollback reloads (UPD-01).
+    // Preserves manually enabled maintenance (mismatched/missing jobId) and leaves marker intact on mismatch/unhealthy boot.
     const pendingClearFile = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
     if (fs.existsSync(pendingClearFile)) {
       try {
-        const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8')) as { jobId?: string; targetId?: string };
-        const healthy = ctx.dbManager.isConnected() && (await ctx.dbManager.get().ping()).ok;
+        const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8')) as {
+          jobId?: string;
+          targetId?: string;
+          action?: string;
+        };
+        const expectedRelease = pendingMeta.targetId || pendingMeta.jobId;
+        const releaseMatches =
+          Boolean(expectedRelease) &&
+          (ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, expectedRelease!) ||
+            ctx.releaseManager.getActiveVersion() === expectedRelease);
         const currentMaint = ctx.maintenance.getState();
-        if (healthy && (!currentMaint || !pendingMeta.jobId || currentMaint.jobId === pendingMeta.jobId)) {
-          if (currentMaint) ctx.maintenance.disable();
-          fs.unlinkSync(pendingClearFile);
+
+        if (dbHealthy && releaseMatches) {
+          if (currentMaint && pendingMeta.jobId && currentMaint.jobId === pendingMeta.jobId) {
+            ctx.maintenance.disable();
+            fs.unlinkSync(pendingClearFile);
+          } else if (!currentMaint) {
+            // Maintenance already absent (e.g., stale marker after confirmed healthy boot on expected release)
+            fs.unlinkSync(pendingClearFile);
+          }
+          // If currentMaint exists with a different jobId (manual or unrelated maintenance), leave both untouched.
         }
       } catch {
-        // Leave marker for inspection if unreadable
+        // Leave unreadable marker in place for operator inspection
       }
     }
     timer = setInterval(tick, 2000);

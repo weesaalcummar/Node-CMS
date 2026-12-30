@@ -276,19 +276,46 @@ async function startRelease(attemptRollback = true) {
           from: pointer.activeVersion,
           to: pointer.previousVersion,
         });
-        // Preserve commit provenance from previous release BUILD-INFO.json (UPD-02)
-        let prevProdSha = null;
-        let prevSrcSha = null;
-        try {
-          const buildInfoPath = path.join(prev.releaseDir, 'BUILD-INFO.json');
-          if (fs.existsSync(buildInfoPath)) {
-            const bi = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-            prevProdSha = bi.productionCommitSha || bi.commitSha || null;
-            prevSrcSha = bi.sourceCommitSha || null;
+        // Restore exact previous release commit metadata from trusted persisted records (UPD-02).
+        // IMPORTANT: Never substitute BUILD-INFO.json's source `commitSha` for `productionCommitSha`.
+        let prevProdSha = pointer.previousProductionCommitSha || null;
+        let prevSrcSha = pointer.previousSourceCommitSha || null;
+        if (!prevProdSha || !prevSrcSha) {
+          try {
+            const registryPath = path.join(SHARED_ROOT, 'update-state', 'releases-registry.json');
+            if (fs.existsSync(registryPath)) {
+              const reg = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+              const match = Array.isArray(reg?.releases)
+                ? reg.releases.find((r) => r && r.releaseId === pointer.previousVersion)
+                : null;
+              if (match) {
+                if (!prevProdSha && match.productionCommitSha) prevProdSha = match.productionCommitSha;
+                if (!prevSrcSha && match.sourceCommitSha) prevSrcSha = match.sourceCommitSha;
+              }
+            }
+          } catch {
+            // Leave missing fields explicitly unverified
           }
-        } catch {
-          // Non-fatal: continue rollback with available metadata
         }
+        if (!prevProdSha || !prevSrcSha) {
+          try {
+            const buildInfoPath = path.join(prev.releaseDir, 'BUILD-INFO.json');
+            if (fs.existsSync(buildInfoPath)) {
+              const bi = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+              if (!prevProdSha && typeof bi.productionCommitSha === 'string' && bi.productionCommitSha.trim()) {
+                prevProdSha = bi.productionCommitSha.trim();
+              }
+              if (!prevSrcSha && typeof bi.sourceCommitSha === 'string' && bi.sourceCommitSha.trim()) {
+                prevSrcSha = bi.sourceCommitSha.trim();
+              } else if (!prevSrcSha && typeof bi.commitSha === 'string' && bi.commitSha.trim()) {
+                prevSrcSha = bi.commitSha.trim();
+              }
+            }
+          } catch {
+            // Non-fatal: leave missing fields explicitly unverified
+          }
+        }
+        const metadataVerified = Boolean(prevProdSha);
         writePointerAtomic({
           activatedAt: new Date().toISOString(),
           activeVersion: pointer.previousVersion,
@@ -297,6 +324,9 @@ async function startRelease(attemptRollback = true) {
           rollbackReason: `Startup failure in ${pointer.activeVersion}: ${err instanceof Error ? err.message : String(err)}`,
           ...(prevProdSha ? { productionCommitSha: prevProdSha } : {}),
           ...(prevSrcSha ? { sourceCommitSha: prevSrcSha } : {}),
+          ...(pointer.productionCommitSha ? { previousProductionCommitSha: pointer.productionCommitSha } : {}),
+          ...(pointer.sourceCommitSha ? { previousSourceCommitSha: pointer.sourceCommitSha } : {}),
+          metadataUnverified: !metadataVerified,
         });
         await startRelease(false);
         return;

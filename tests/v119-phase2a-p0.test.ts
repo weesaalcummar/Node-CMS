@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import type { FastifyRequest } from 'fastify';
 import { getClientIp, isSameOriginRequest, resolveTrustProxyConfig } from '../src/middleware/security.js';
 import { SqliteAdapter } from '../src/database/sqlite-adapter.js';
+import { MariaDbAdapter } from '../src/database/mariadb-adapter.js';
 import { JobsAndCacheService } from '../src/enterprise/jobs-cache.js';
 import { createCmsApp } from '../src/core/app-factory.js';
 import { MigrationEngine } from '../src/database/migrations.js';
 import { ALL_CMS_MIGRATIONS } from '../src/database/all-migrations.js';
+import type { DatabaseAdapter, DbConfig } from '../src/database/types.js';
 
 function fakeReq(overrides: Partial<{
   ip: string;
@@ -21,6 +24,132 @@ function fakeReq(overrides: Partial<{
     socket: { remoteAddress: overrides.remoteAddress ?? '203.0.113.10' },
     headers: overrides.headers ?? {},
   } as unknown as FastifyRequest;
+}
+
+function parseMysqlUrl(rawUrl: string, prefix: string): DbConfig {
+  const u = new URL(rawUrl);
+  return {
+    driver: 'mariadb',
+    host: u.hostname,
+    port: Number(u.port || 3306),
+    database: u.pathname.replace(/^\//, ''),
+    user: decodeURIComponent(u.username || 'root'),
+    password: decodeURIComponent(u.password || ''),
+    prefix,
+    tls: u.searchParams.get('tls') === 'true' || u.searchParams.get('ssl') === 'true',
+  };
+}
+
+async function runConcurrencySuite(db: DatabaseAdapter, lockDir: string): Promise<void> {
+  const engine = new MigrationEngine(db, lockDir);
+  await engine.runUp(ALL_CMS_MIGRATIONS);
+
+  // DB-01: Concurrent withTransaction isolation
+  const tbl = db.table('tx_iso_test');
+  await db.executeDdl(
+    db.driver === 'mariadb'
+      ? `CREATE TABLE IF NOT EXISTS \`${tbl}\` (id INT AUTO_INCREMENT PRIMARY KEY, val VARCHAR(64) NOT NULL) ENGINE=InnoDB`
+      : `CREATE TABLE IF NOT EXISTS "${tbl}" (id INTEGER PRIMARY KEY AUTOINCREMENT, val TEXT NOT NULL)`
+  );
+  await db.query(`DELETE FROM ${tbl}`);
+
+  const pRollback = db
+    .withTransaction(async (tx) => {
+      await tx.query(`INSERT INTO ${tbl} (val) VALUES (?)`, ['should-rollback']);
+      await new Promise((r) => setTimeout(r, 25));
+      throw new Error('intentional rollback');
+    })
+    .catch(() => 'rolled-back');
+
+  const pCommit = db.withTransaction(async (tx) => {
+    await tx.query(`INSERT INTO ${tbl} (val) VALUES (?)`, ['should-commit']);
+    return 'committed';
+  });
+
+  const [r1, r2] = await Promise.all([pRollback, pCommit]);
+  assert.equal(r1, 'rolled-back');
+  assert.equal(r2, 'committed');
+
+  const txRows = await db.query<{ val: string }>(`SELECT val FROM ${tbl}`);
+  assert.deepEqual(txRows.rows.map((r) => r.val), ['should-commit']);
+
+  // DB-02: Atomic job claim, lease fencing, lease renewal, and abandoned-claim recovery
+  const jobsA = new JobsAndCacheService(() => db);
+  const jobsB = new JobsAndCacheService(() => db);
+  let runs = 0;
+  const handler = async () => {
+    runs += 1;
+    await new Promise((r) => setTimeout(r, 25));
+    return { handled: true };
+  };
+  jobsA.registerHandler('test_atomic_live', handler);
+  jobsB.registerHandler('test_atomic_live', handler);
+
+  const { jobId } = await jobsA.enqueue({
+    jobType: 'test_atomic_live',
+    tenantId: 'tn_test',
+    idempotencyKey: `atomic-${Date.now()}-${Math.random()}`,
+  });
+
+  const [resA, resB] = await Promise.all([jobsA.processNextBatch(5), jobsB.processNextBatch(5)]);
+  assert.equal(runs, 1);
+  assert.equal(resA.processed + resB.processed, 1);
+
+  const check = await db.query<{ status: string; attempts: number }>(
+    `SELECT status, attempts FROM ${db.table('background_jobs')} WHERE job_id = ?`,
+    [jobId]
+  );
+  assert.equal(check.rows[0]?.status, 'completed');
+  assert.equal(Number(check.rows[0]?.attempts), 1);
+
+  // Fencing test: simulate worker A losing its lease mid-flight and worker B reclaiming the job
+  const fencedJobId = `job_fence_${Date.now()}`;
+  const pastIso = new Date(Date.now() - 60_000).toISOString();
+  await db.query(
+    `INSERT INTO ${db.table('background_jobs')}
+      (job_id, queue_name, job_type, tenant_id, app_id, priority, status, attempts, max_attempts, scheduled_for, result_json, created_at)
+     VALUES (?, 'default', 'test_fence', 'tn_test', 'central-cms', 5, 'running', 1, 3, ?, ?, ?)`,
+    [fencedJobId, pastIso, JSON.stringify({ _claimToken: 'clm_stale_worker' }), pastIso]
+  );
+  // Stale worker cannot renew expired/mismatched claim
+  assert.equal(await jobsA.renewJobLease(fencedJobId, 'clm_wrong_token', 60_000), false);
+
+  let releaseWorkerA!: () => void;
+  const workerAEntered = new Promise<void>((r) => {
+    jobsA.registerHandler('test_fence', async () => {
+      r();
+      await new Promise<void>((res) => {
+        releaseWorkerA = res;
+      });
+      return { from: 'workerA' };
+    });
+  });
+  jobsB.registerHandler('test_fence', async () => ({ from: 'workerB' }));
+
+  const runA = jobsA.processNextBatch(5);
+  await workerAEntered;
+
+  // Force worker A's lease to expire while it's still running
+  await db.query(
+    `UPDATE ${db.table('background_jobs')} SET scheduled_for = ? WHERE job_id = ?`,
+    [new Date(Date.now() - 10_000).toISOString(), fencedJobId]
+  );
+
+  // Worker B reclaims and completes the job
+  const runB = await jobsB.processNextBatch(5);
+  assert.equal(runB.processed, 1);
+
+  // Now worker A finally finishes — its fenced completion write MUST NOT overwrite worker B!
+  releaseWorkerA();
+  const resFenceA = await runA;
+  assert.equal(resFenceA.fenced, 1);
+
+  const finalRow = await db.query<{ status: string; result_json: string }>(
+    `SELECT status, result_json FROM ${db.table('background_jobs')} WHERE job_id = ?`,
+    [fencedJobId]
+  );
+  assert.equal(finalRow.rows[0]?.status, 'completed');
+  assert.equal(JSON.parse(finalRow.rows[0]!.result_json).from, 'workerB');
 }
 
 test('SEC-01: getClientIp trusts req.ip instead of spoofable leftmost X-Forwarded-For', () => {
@@ -48,153 +177,76 @@ test('SEC-02: isSameOriginRequest rejects null origin, cross-site fetch, and unt
   const origTrust = process.env.TRUST_PROXY;
   try {
     process.env.TRUST_PROXY = 'loopback';
-
-    // Rejects sandboxed Origin: null
-    assert.equal(
-      isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'null' } })),
-      false
-    );
-
-    // Rejects cross-site Origin
-    assert.equal(
-      isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'https://evil.example' } })),
-      false
-    );
-
-    // Allows matching Origin
-    assert.equal(
-      isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'https://cms.example.com' } })),
-      true
-    );
-
-    // Rejects spoofed X-Forwarded-Host from non-loopback untrusted remoteAddress
+    assert.equal(isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'null' } })), false);
+    assert.equal(isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'https://evil.example' } })), false);
+    assert.equal(isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', origin: 'https://cms.example.com' } })), true);
     assert.equal(
       isSameOriginRequest(
         fakeReq({
           ip: '203.0.113.99',
           remoteAddress: '203.0.113.99',
-          headers: {
-            host: 'cms.example.com',
-            'x-forwarded-host': 'evil.example',
-            origin: 'https://evil.example',
-          },
+          headers: { host: 'cms.example.com', 'x-forwarded-host': 'evil.example', origin: 'https://evil.example' },
         })
       ),
       false
     );
-
-    // Allows X-Forwarded-Host from loopback trusted proxy
     assert.equal(
       isSameOriginRequest(
         fakeReq({
           ip: '198.51.100.7',
           remoteAddress: '127.0.0.1',
-          headers: {
-            host: '127.0.0.1:3000',
-            'x-forwarded-host': 'cms.example.com',
-            origin: 'https://cms.example.com',
-          },
+          headers: { host: '127.0.0.1:3000', 'x-forwarded-host': 'cms.example.com', origin: 'https://cms.example.com' },
         })
       ),
       true
     );
-
-    // Rejects explicit cross-site Sec-Fetch-Site when Origin is omitted
-    assert.equal(
-      isSameOriginRequest(
-        fakeReq({ headers: { host: 'cms.example.com', 'sec-fetch-site': 'cross-site' } })
-      ),
-      false
-    );
+    assert.equal(isSameOriginRequest(fakeReq({ headers: { host: 'cms.example.com', 'sec-fetch-site': 'cross-site' } })), false);
   } finally {
     if (origTrust === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = origTrust;
   }
 });
 
-test('DB-01: withTransaction isolates concurrent transactions so rollback never corrupts sibling commit', async () => {
+test('DB-01 & DB-02 (SQLite): transaction isolation, atomic claims, fencing tokens & lease recovery', async () => {
+  const tmpLock = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-db-sqlite-'));
   const db = new SqliteAdapter({ driver: 'sqlite', prefix: 'bh_', sqlitePath: ':memory:' });
   try {
-    await db.executeDdl('CREATE TABLE bh_tx_test (id INTEGER PRIMARY KEY AUTOINCREMENT, val TEXT NOT NULL)');
-
-    const pRollback = db
-      .withTransaction(async (tx) => {
-        await tx.query('INSERT INTO bh_tx_test (val) VALUES (?)', ['should-rollback']);
-        await new Promise((r) => setTimeout(r, 25));
-        throw new Error('intentional rollback');
-      })
-      .catch(() => 'rolled-back');
-
-    const pCommit = db.withTransaction(async (tx) => {
-      await tx.query('INSERT INTO bh_tx_test (val) VALUES (?)', ['should-commit']);
-      return 'committed';
-    });
-
-    const [r1, r2] = await Promise.all([pRollback, pCommit]);
-    assert.equal(r1, 'rolled-back');
-    assert.equal(r2, 'committed');
-
-    const rows = await db.query<{ val: string }>('SELECT val FROM bh_tx_test');
-    assert.deepEqual(rows.rows.map((r) => r.val), ['should-commit']);
-  } finally {
-    await db.close();
-  }
-});
-
-test('DB-02: background job worker claims jobs atomically and recovers abandoned running claims', async () => {
-  const tmpLock = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-db02-'));
-  const db = new SqliteAdapter({ driver: 'sqlite', prefix: 'bh_', sqlitePath: ':memory:' });
-  try {
-    const engine = new MigrationEngine(db, tmpLock);
-    await engine.runUp(ALL_CMS_MIGRATIONS);
-
-    const jobsA = new JobsAndCacheService(() => db);
-    const jobsB = new JobsAndCacheService(() => db);
-    let runs = 0;
-    const handler = async () => {
-      runs += 1;
-      await new Promise((r) => setTimeout(r, 25));
-      return { handled: true };
-    };
-    jobsA.registerHandler('test_atomic', handler);
-    jobsB.registerHandler('test_atomic', handler);
-
-    const { jobId } = await jobsA.enqueue({
-      jobType: 'test_atomic',
-      tenantId: 'tn_test',
-      idempotencyKey: 'atomic-once-1',
-    });
-
-    // Two workers race to process the same job — handler must run exactly once
-    const [resA, resB] = await Promise.all([jobsA.processNextBatch(5), jobsB.processNextBatch(5)]);
-    assert.equal(runs, 1);
-    assert.equal(resA.processed + resB.processed, 1);
-
-    const check = await db.query<{ status: string; attempts: number }>(
-      `SELECT status, attempts FROM ${db.table('background_jobs')} WHERE job_id = ?`,
-      [jobId]
-    );
-    assert.equal(check.rows[0]?.status, 'completed');
-    assert.equal(Number(check.rows[0]?.attempts), 1);
-
-    // Abandoned running job with expired lease must be recovered and executed
-    const pastIso = new Date(Date.now() - 60_000).toISOString();
-    await db.query(
-      `INSERT INTO ${db.table('background_jobs')}
-        (job_id, queue_name, job_type, tenant_id, app_id, priority, status, attempts, max_attempts, scheduled_for, created_at)
-       VALUES (?, 'default', 'test_atomic', 'tn_test', 'central-cms', 5, 'running', 1, 3, ?, ?)`,
-      ['job_abandoned_1', pastIso, pastIso]
-    );
-    const rec = await jobsA.processNextBatch(5);
-    assert.equal(rec.processed, 1);
-    assert.equal(runs, 2);
+    await runConcurrencySuite(db, tmpLock);
   } finally {
     await db.close();
     fs.rmSync(tmpLock, { recursive: true, force: true });
   }
 });
 
-test('UPD-01: pending-maintenance-clear.json clears maintenance mode after verified healthy startup', async () => {
+for (const [label, envVar] of [
+  ['MariaDB', 'TEST_MARIADB_URL'],
+  ['MySQL', 'TEST_MYSQL_URL'],
+] as const) {
+  const url = process.env[envVar];
+  test(
+    `DB-01 & DB-02 (Live ${label}): transaction isolation, atomic claims, fencing tokens & lease recovery`,
+    { skip: !url ? `${envVar} not set in this environment` : false },
+    async () => {
+      const tmpLock = fs.mkdtempSync(path.join(os.tmpdir(), `bh-db-${label.toLowerCase()}-`));
+      const prefix = `bhc${String(Date.now()).slice(-5)}_`;
+      const db = new MariaDbAdapter(parseMysqlUrl(url!, prefix));
+      try {
+        await runConcurrencySuite(db, tmpLock);
+      } finally {
+        const tables = await db.listTables();
+        for (const t of tables) {
+          if (t.startsWith(prefix)) {
+            await db.executeDdl(`DROP TABLE IF EXISTS \`${t}\``).catch(() => {});
+          }
+        }
+        await db.close();
+        fs.rmSync(tmpLock, { recursive: true, force: true });
+      }
+    }
+  );
+}
+
+test('UPD-01: preserves manual maintenance, keeps marker on mismatched release, clears only matching healthy release', async () => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd01-'));
   const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
   const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
@@ -212,19 +264,35 @@ test('UPD-01: pending-maintenance-clear.json clears maintenance mode after verif
       admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
     });
 
-    ctx.maintenance.enable('Activating test release', 'rel-test-1');
-    const clearMarker = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
-    fs.writeFileSync(clearMarker, JSON.stringify({ jobId: 'rel-test-1', targetId: 'rel-test-1', action: 'activate' }));
-    assert.equal(ctx.maintenance.isActive(), true);
-
+    // 1. Manual maintenance MUST survive healthy reboot
+    ctx.maintenance.enable('Manual operator maintenance', 'manual-op-1');
     await app.close();
+    const r1 = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await r1.app.ready();
+    assert.equal(r1.ctx.maintenance.isActive(), true, 'Manual maintenance must NOT be unconditionally cleared on boot');
+    assert.equal(r1.ctx.maintenance.getState()?.jobId, 'manual-op-1');
 
-    // Reboot simulates supervisor starting new healthy release
-    const reboot = await createCmsApp({ appRoot: workDir, consoleLogging: false });
-    await reboot.app.ready();
-    assert.equal(reboot.ctx.maintenance.isActive(), false);
+    // 2. Mismatched target release MUST NOT clear updater maintenance or unlink marker
+    r1.ctx.maintenance.enable('Activating wrong release', 'rel-expected');
+    const clearMarker = path.join(r1.ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
+    fs.writeFileSync(clearMarker, JSON.stringify({ jobId: 'rel-expected', targetId: '9.9.9-wrong', action: 'activate' }));
+    await r1.app.close();
+    const r2 = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await r2.app.ready();
+    assert.equal(r2.ctx.maintenance.isActive(), true, 'Mismatched release must keep maintenance enabled');
+    assert.equal(fs.existsSync(clearMarker), true, 'Marker must remain on release mismatch');
+
+    // 3. Matching healthy release clears updater-owned maintenance and unlinks marker
+    const relDir = path.join(r2.ctx.paths.releasesRoot, '1.1.9-match');
+    fs.mkdirSync(relDir, { recursive: true });
+    r2.ctx.maintenance.enable('Activating matching release', 'rel-match');
+    fs.writeFileSync(clearMarker, JSON.stringify({ jobId: 'rel-match', targetId: '1.1.9-match', action: 'activate' }));
+    await r2.app.close();
+    const r3 = await createCmsApp({ appRoot: workDir, releaseDir: relDir, consoleLogging: false });
+    await r3.app.ready();
+    assert.equal(r3.ctx.maintenance.isActive(), false);
     assert.equal(fs.existsSync(clearMarker), false);
-    await reboot.app.close();
+    await r3.app.close();
   } finally {
     if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
     else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
@@ -232,4 +300,174 @@ test('UPD-01: pending-maintenance-clear.json clears maintenance mode after verif
     else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
     fs.rmSync(workDir, { recursive: true, force: true });
   }
+});
+
+test('UPD-02: supervisor rollback preserves distinct source vs production SHAs and never substitutes commitSha', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd02-'));
+  try {
+    const sharedDir = path.join(tmpDir, 'shared');
+    const stateDir = path.join(sharedDir, 'update-state');
+    const relPrev = path.join(tmpDir, 'releases', '1.1.7');
+    const relBad = path.join(tmpDir, 'releases', '1.1.9');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(path.join(relPrev, 'dist', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(relBad, 'dist', 'src'), { recursive: true });
+
+    fs.copyFileSync(path.join(process.cwd(), 'package.json'), path.join(tmpDir, 'package.json'));
+    fs.mkdirSync(path.join(tmpDir, 'bootstrap'), { recursive: true });
+    fs.copyFileSync(path.join(process.cwd(), 'bootstrap', 'supervisor.mjs'), path.join(tmpDir, 'bootstrap', 'supervisor.mjs'));
+
+    // Previous release has ONLY source `commitSha` in BUILD-INFO.json (no productionCommitSha)
+    fs.writeFileSync(path.join(relPrev, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.7', commitSha: 'src1111' }));
+    fs.writeFileSync(
+      path.join(relPrev, 'dist', 'src', 'server.js'),
+      `export async function startServer() { return { close: async () => {} }; }\n`
+    );
+    // Bad release crashes on boot to trigger automatic rollback
+    fs.writeFileSync(
+      path.join(relBad, 'dist', 'src', 'server.js'),
+      `export async function startServer() { throw new Error('boom-bad-release'); }\n`
+    );
+    const pointerPath = path.join(tmpDir, 'current-release.json');
+    fs.writeFileSync(
+      pointerPath,
+      JSON.stringify({
+        activeVersion: '1.1.9',
+        previousVersion: '1.1.7',
+        productionCommitSha: 'prod2222',
+        sourceCommitSha: 'src2222',
+        activatedAt: new Date().toISOString(),
+      })
+    );
+
+    // Run supervisor in a short subprocess (exits cleanly via SIGTERM after rollback pointer is written)
+    const runner = path.join(tmpDir, 'run-sup.mjs');
+    fs.writeFileSync(
+      runner,
+      `import { spawn } from 'node:child_process';
+       import fs from 'node:fs';
+       const child = spawn(process.execPath, ['bootstrap/supervisor.mjs'], {
+         cwd: ${JSON.stringify(tmpDir)},
+         env: { ...process.env, BH_SHARED_ROOT: ${JSON.stringify(sharedDir)}, BH_RELEASES_ROOT: ${JSON.stringify(path.join(tmpDir, 'releases'))}, PORT: '0', HOST: '127.0.0.1' },
+       });
+       const deadline = Date.now() + 8000;
+       while (Date.now() < deadline) {
+         const p = JSON.parse(fs.readFileSync(${JSON.stringify(pointerPath)}, 'utf8'));
+         if (p.activeVersion === '1.1.7') { child.kill('SIGTERM'); process.exit(0); }
+         await new Promise(r => setTimeout(r, 100));
+       }
+       child.kill('SIGTERM');
+       process.exit(1);`
+    );
+    execFileSync(process.execPath, [runner], { timeout: 10000 });
+    const ptr = JSON.parse(fs.readFileSync(pointerPath, 'utf8'));
+    assert.equal(ptr.activeVersion, '1.1.7');
+    assert.equal(ptr.sourceCommitSha, 'src1111');
+    assert.equal(ptr.productionCommitSha, undefined, 'Must NEVER substitute source commitSha for productionCommitSha');
+    assert.equal(ptr.metadataUnverified, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('UPD-03: rollbackToBackup rejects missing target release without mutating pointer', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd03-'));
+  const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_AUTO_UPDATER = 'true';
+  try {
+    for (const dir of ['views', 'public', 'migrations']) {
+      const s = path.join(process.cwd(), dir);
+      if (fs.existsSync(s)) fs.cpSync(s, path.join(workDir, dir), { recursive: true });
+    }
+    const { app, ctx } = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'UPD03 Test', siteUrl: 'http://127.0.0.1', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
+    });
+    const backup = await ctx.backupService.createBackup({ version: '9.8.7', triggerType: 'manual', createdBy: 'test' });
+    await assert.rejects(
+      () => ctx.updateEngine.rollbackToBackup(backup.backup_id, 'a@b.test'),
+      /missing from releases/i
+    );
+    assert.equal(ctx.maintenance.isActive(), false, 'Maintenance must be cleared after rejected rollback');
+    await app.close();
+  } finally {
+    if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
+    else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
+    if (origDis === undefined) delete process.env.BH_DISABLE_AUTO_UPDATER;
+    else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('UPD-04: gitReleaseService.activateRelease throws and rolls back pointer/config on installations.version failure', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd04-'));
+  const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_AUTO_UPDATER = 'true';
+  try {
+    for (const dir of ['views', 'public', 'migrations']) {
+      const s = path.join(process.cwd(), dir);
+      if (fs.existsSync(s)) fs.cpSync(s, path.join(workDir, dir), { recursive: true });
+    }
+    const { app, ctx } = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'UPD04 Test', siteUrl: 'http://127.0.0.1', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
+    });
+
+    const relId = '1.1.8-upd04';
+    const relDir = path.join(ctx.paths.releasesRoot, relId);
+    fs.mkdirSync(path.join(relDir, 'dist', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
+    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: 'p4', sourceCommitSha: 's4' }));
+    fs.writeFileSync(path.join(relDir, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
+
+    ctx.releaseManager.switchReleaseAtomic('1.1.8-base', 'test', undefined, { productionCommitSha: 'pb', sourceCommitSha: 'sb' });
+    ctx.releaseManager.upsertRegistryEntry({
+      releaseId: relId,
+      version: '1.1.8',
+      productionCommitSha: 'p4',
+      sourceCommitSha: 's4',
+      buildTimestamp: new Date().toISOString(),
+      downloadedAt: new Date().toISOString(),
+      validationStatus: 'valid',
+      status: 'staged',
+    });
+
+    // Inject failure ONLY on installations.version update
+    const db = ctx.dbManager.get();
+    const origQuery = db.query.bind(db);
+    db.query = async (sql, params) => {
+      if (/UPDATE\s+bh_installations\s+SET\s+version/i.test(sql)) {
+        throw new Error('simulated-installations-sync-failure');
+      }
+      return origQuery(sql, params);
+    };
+
+    await assert.rejects(
+      () => ctx.gitReleaseService.activateRelease({ releaseId: relId, actor: 'a@b.test', skipRestart: true }),
+      /simulated-installations-sync-failure/
+    );
+    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.8-base', 'Pointer must roll back on sync failure');
+    assert.equal(ctx.maintenance.isActive(), false, 'Maintenance must be disabled on failed activate');
+    await app.close();
+  } finally {
+    if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
+    else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
+    if (origDis === undefined) delete process.env.BH_DISABLE_AUTO_UPDATER;
+    else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('UPD-05: app.cjs validates runtime dependencies from active release directory', () => {
+  const appCjsSrc = fs.readFileSync(path.join(process.cwd(), 'app.cjs'), 'utf8');
+  assert.match(appCjsSrc, /function validateProductionDependencies\(rootDir, activeReleaseDir\)/);
+  assert.match(appCjsSrc, /validateProductionDependencies\(rootDir, compiled\.compiledServer/);
 });

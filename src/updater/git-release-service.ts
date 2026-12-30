@@ -1089,6 +1089,56 @@ export class GitReleaseService {
 
       const db = this.opts.getDb();
       let backupId: string | null = null;
+      let migrationsAttempted = false;
+      const prevConfigVersion = cfg.version;
+      const prevPointer = this.opts.releaseManager.getPointer();
+      let switchedPointer = false;
+      let configUpdated = false;
+
+      const recoverActivation = async (cause: unknown): Promise<never> => {
+        const errors: string[] = [cause instanceof Error ? cause.message : String(cause)];
+        if (switchedPointer && prevPointer?.activeVersion) {
+          try {
+            this.opts.releaseManager.switchReleaseAtomic(
+              prevPointer.activeVersion,
+              options.actor,
+              'Automatic recovery after activation failure',
+              {
+                productionCommitSha: prevPointer.productionCommitSha,
+                sourceCommitSha: prevPointer.sourceCommitSha,
+              }
+            );
+          } catch (ptrErr) {
+            const msg = `Release pointer recovery failed: ${ptrErr instanceof Error ? ptrErr.message : String(ptrErr)}`;
+            errors.push(msg);
+            this.appendDeployLog('error', msg, { targetId, prevVersion: prevPointer.activeVersion });
+          }
+        }
+        if (configUpdated) {
+          try {
+            this.opts.configStore.update({ version: prevConfigVersion });
+          } catch (cfgErr) {
+            const msg = `Config version recovery failed: ${cfgErr instanceof Error ? cfgErr.message : String(cfgErr)}`;
+            errors.push(msg);
+            this.appendDeployLog('error', msg, { targetId, prevConfigVersion });
+          }
+        }
+        if (migrationsAttempted && backupId) {
+          try {
+            await this.opts.backupService.restoreBackup(backupId, {
+              restoreConfig: true,
+              preserveSessions: true,
+            });
+            this.opts.configStore.load();
+          } catch (restoreErr) {
+            const msg = `Automatic DB backup recovery FAILED (backupId=${backupId}): ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`;
+            errors.push(msg);
+            this.appendDeployLog('error', msg, { backupId, targetId });
+          }
+        }
+        throw new UpdateError(errors.join(' | '), 'activate-recovery');
+      };
+
       if (db) {
         const ping = await db.ping();
         if (!ping.ok) {
@@ -1112,53 +1162,36 @@ export class GitReleaseService {
           );
         }
         if (pending.length > 0) {
-          await migEngine.runUp(ALL_CMS_MIGRATIONS, { allowRisky: Boolean(options.approveRiskyMigrations) });
+          migrationsAttempted = true;
+          try {
+            await migEngine.runUp(ALL_CMS_MIGRATIONS, { allowRisky: Boolean(options.approveRiskyMigrations) });
+          } catch (migErr) {
+            await recoverActivation(migErr);
+          }
         }
       }
 
-      const prevPointer = this.opts.releaseManager.getPointer();
-      let pointer;
+      let pointer!: ReturnType<ReleaseManager['switchReleaseAtomic']>;
       try {
         pointer = this.opts.releaseManager.switchReleaseAtomic(targetId, options.actor, undefined, {
           productionCommitSha: regEntry?.productionCommitSha,
           sourceCommitSha: regEntry?.sourceCommitSha,
         });
-      } catch (err) {
-        if (prevPointer?.activeVersion) {
-          this.opts.releaseManager.switchReleaseAtomic(
-            prevPointer.activeVersion,
-            options.actor,
-            'Automatic recovery after switch failure',
-            {
-              productionCommitSha: prevPointer.productionCommitSha,
-              sourceCommitSha: prevPointer.sourceCommitSha,
-            }
-          );
-        }
-        // Restore DB backup if switch failed after migrations (UPD-04)
-        if (backupId) {
-          await this.opts.backupService
-            .restoreBackup(backupId, { restoreConfig: true, preserveSessions: true })
-            .catch((restoreErr) => {
-              this.appendDeployLog('error', `Automatic DB restore after switch failure failed: ${String(restoreErr)}`, {
-                backupId,
-                targetId,
-              });
-            });
-        }
-        throw err;
-      }
+        switchedPointer = true;
 
-      // Keep configStore and installations version synchronized with activated release (UPD-04)
-      const targetVersion = regEntry?.version || targetId;
-      this.opts.configStore.update({ version: targetVersion });
-      if (db) {
-        await db
-          .query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+        // Keep configStore and installations version synchronized with activated release (UPD-04).
+        // Do NOT silently swallow synchronization errors.
+        const targetVersion = regEntry?.version || targetId;
+        this.opts.configStore.update({ version: targetVersion });
+        configUpdated = true;
+        if (db) {
+          await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
             targetVersion,
             new Date().toISOString(),
-          ])
-          .catch(() => {});
+          ]);
+        }
+      } catch (err) {
+        await recoverActivation(err);
       }
 
       // Sync standalone maintenance template to root dist/ so existing root supervisors serve the updated branded 503 page

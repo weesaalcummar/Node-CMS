@@ -163,9 +163,9 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   const releaseManager = new ReleaseManager(paths, options.requestReload);
   const maintenance = new MaintenanceMode(paths);
-  if (existingConfig?.installed && dbManager.isConnected() && maintenance.isActive()) {
-    maintenance.disable();
-  }
+  // Do NOT unconditionally clear maintenance mode here (UPD-01):
+  // Manually enabled maintenance must be preserved across restarts.
+  // Only updater-owned maintenance is cleared by activation-queue.ts after health + active-release verification.
   const sessions = new SessionService(() => dbManager.get());
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
