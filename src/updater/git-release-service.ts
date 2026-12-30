@@ -1061,6 +1061,7 @@ export class GitReleaseService {
     );
 
     let maintenanceEnabled = false;
+    let backupRecoveryFailed = false;
     try {
       const state = this.getState();
       const targetId = options.releaseId || state.pendingReleaseId;
@@ -1131,9 +1132,15 @@ export class GitReleaseService {
             });
             this.opts.configStore.load();
           } catch (restoreErr) {
+            backupRecoveryFailed = true;
             const msg = `Automatic DB backup recovery FAILED (backupId=${backupId}): ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`;
             errors.push(msg);
             this.appendDeployLog('error', msg, { backupId, targetId });
+            // Keep CMS safely blocked in maintenance mode when DB recovery fails.
+            this.opts.maintenance?.enable(
+              `CRITICAL: Automatic database backup recovery failed (backupId=${backupId}). Manual intervention required.`,
+              `recovery-failed-${targetId}`
+            );
           }
         }
         throw new UpdateError(errors.join(' | '), 'activate-recovery');
@@ -1245,7 +1252,7 @@ export class GitReleaseService {
 
       return { pointer, backupId };
     } catch (err) {
-      if (maintenanceEnabled) {
+      if (maintenanceEnabled && !backupRecoveryFailed) {
         this.opts.maintenance?.disable();
       }
       throw err;
@@ -1267,6 +1274,7 @@ export class GitReleaseService {
     );
 
     let maintenanceEnabled = false;
+    let backupRecoveryFailed = false;
     try {
       const targetId = options.targetReleaseId || this.opts.releaseManager.getPreviousVersion();
       if (!targetId) {
@@ -1276,19 +1284,56 @@ export class GitReleaseService {
         throw new UpdateError(`Target rollback release "${targetId}" is missing from releases/.`, 'rollback');
       }
 
+      const prevPointer = this.opts.releaseManager.getPointer();
+      const prevConfigVersion = this.opts.configStore.get()?.version || null;
+
       this.opts.maintenance?.enable(`Rolling back BasketHunt CMS to ${targetId}`, targetId);
       maintenanceEnabled = true;
 
       const regEntry = this.opts.releaseManager.getRegistryEntry(targetId);
-      const pointer = this.opts.releaseManager.switchReleaseAtomic(
-        targetId,
-        options.actor,
-        options.reason || `Manual rollback to ${targetId}`,
-        {
-          productionCommitSha: regEntry?.productionCommitSha,
-          sourceCommitSha: regEntry?.sourceCommitSha,
+      const targetVersion = regEntry?.version || targetId;
+      let pointer!: ReturnType<ReleaseManager['switchReleaseAtomic']>;
+      let switched = false;
+      let configUpdated = false;
+      try {
+        pointer = this.opts.releaseManager.switchReleaseAtomic(
+          targetId,
+          options.actor,
+          options.reason || `Manual rollback to ${targetId}`,
+          {
+            productionCommitSha: regEntry?.productionCommitSha,
+            sourceCommitSha: regEntry?.sourceCommitSha,
+          }
+        );
+        switched = true;
+
+        // Synchronize configStore & installations.version with rolled-back release (preserve migration history & user data)
+        this.opts.configStore.update({ version: targetVersion });
+        configUpdated = true;
+        const db = this.opts.getDb();
+        if (db) {
+          await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+            targetVersion,
+            new Date().toISOString(),
+          ]);
         }
-      );
+      } catch (syncErr) {
+        if (switched && prevPointer?.activeVersion) {
+          this.opts.releaseManager.switchReleaseAtomic(
+            prevPointer.activeVersion,
+            options.actor,
+            'Automatic recovery after rollback version sync failure',
+            {
+              productionCommitSha: prevPointer.productionCommitSha,
+              sourceCommitSha: prevPointer.sourceCommitSha,
+            }
+          );
+        }
+        if (configUpdated && prevConfigVersion) {
+          this.opts.configStore.update({ version: prevConfigVersion });
+        }
+        throw syncErr;
+      }
 
       this.saveState({
         currentCommitSha: regEntry?.productionCommitSha || null,

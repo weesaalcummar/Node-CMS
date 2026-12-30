@@ -282,12 +282,20 @@ test('UPD-01: preserves manual maintenance, keeps marker on mismatched release, 
     assert.equal(r2.ctx.maintenance.isActive(), true, 'Mismatched release must keep maintenance enabled');
     assert.equal(fs.existsSync(clearMarker), true, 'Marker must remain on release mismatch');
 
-    // 3. Matching healthy release clears updater-owned maintenance and unlinks marker
+    // 3. Running releaseDir differs from active pointer -> MUST NOT clear maintenance or unlink marker
     const relDir = path.join(r2.ctx.paths.releasesRoot, '1.1.9-match');
     fs.mkdirSync(relDir, { recursive: true });
     r2.ctx.maintenance.enable('Activating matching release', 'rel-match');
     fs.writeFileSync(clearMarker, JSON.stringify({ jobId: 'rel-match', targetId: '1.1.9-match', action: 'activate' }));
     await r2.app.close();
+    const rDiffPtr = await createCmsApp({ appRoot: workDir, releaseDir: relDir, consoleLogging: false });
+    await rDiffPtr.app.ready();
+    assert.equal(rDiffPtr.ctx.maintenance.isActive(), true, 'Pointer/dir mismatch must keep maintenance enabled');
+    assert.equal(fs.existsSync(clearMarker), true, 'Marker must remain when active pointer differs from running releaseDir');
+
+    // 4. Matching healthy release (BOTH releaseDir AND active pointer match) clears updater-owned maintenance and unlinks marker
+    rDiffPtr.ctx.releaseManager.switchReleaseAtomic('1.1.9-match', 'test');
+    await rDiffPtr.app.close();
     const r3 = await createCmsApp({ appRoot: workDir, releaseDir: relDir, consoleLogging: false });
     await r3.app.ready();
     assert.equal(r3.ctx.maintenance.isActive(), false);
@@ -339,6 +347,11 @@ test('UPD-02: supervisor rollback preserves distinct source vs production SHAs a
         activatedAt: new Date().toISOString(),
       })
     );
+    const pendingClearPath = path.join(stateDir, 'pending-maintenance-clear.json');
+    fs.writeFileSync(
+      pendingClearPath,
+      JSON.stringify({ jobId: '1.1.9', targetId: '1.1.9', action: 'activate' })
+    );
 
     // Run supervisor in a short subprocess (exits cleanly via SIGTERM after rollback pointer is written)
     const runner = path.join(tmpDir, 'run-sup.mjs');
@@ -365,6 +378,11 @@ test('UPD-02: supervisor rollback preserves distinct source vs production SHAs a
     assert.equal(ptr.sourceCommitSha, 'src1111');
     assert.equal(ptr.productionCommitSha, undefined, 'Must NEVER substitute source commitSha for productionCommitSha');
     assert.equal(ptr.metadataUnverified, true);
+    const reconciled = JSON.parse(fs.readFileSync(pendingClearPath, 'utf8'));
+    assert.equal(reconciled.targetId, '1.1.7', 'Supervisor must reconcile pending marker to recovered release');
+    assert.equal(reconciled.recoveredFrom, '1.1.9');
+    assert.equal(reconciled.action, 'auto-rollback');
+    assert.equal(reconciled.jobId, '1.1.9', 'Must preserve updater jobId to match updater-owned maintenance');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -470,4 +488,127 @@ test('UPD-05: app.cjs validates runtime dependencies from active release directo
   const appCjsSrc = fs.readFileSync(path.join(process.cwd(), 'app.cjs'), 'utf8');
   assert.match(appCjsSrc, /function validateProductionDependencies\(rootDir, activeReleaseDir\)/);
   assert.match(appCjsSrc, /validateProductionDependencies\(rootDir, compiled\.compiledServer/);
+});
+
+test('UPD-06: gitReleaseService.rollbackRelease synchronizes pointer, configStore, and installations.version', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd06-'));
+  const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_AUTO_UPDATER = 'true';
+  try {
+    for (const dir of ['views', 'public', 'migrations']) {
+      const s = path.join(process.cwd(), dir);
+      if (fs.existsSync(s)) fs.cpSync(s, path.join(workDir, dir), { recursive: true });
+    }
+    const { app, ctx } = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'UPD06 Test', siteUrl: 'http://127.0.0.1', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
+    });
+
+    const relOld = '1.1.7-old';
+    const relNew = '1.1.8-new';
+    for (const [relId, ver] of [[relOld, '1.1.7'], [relNew, '1.1.8']] as const) {
+      const d = path.join(ctx.paths.releasesRoot, relId);
+      fs.mkdirSync(path.join(d, 'dist', 'src'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: ver }));
+      fs.writeFileSync(path.join(d, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
+      ctx.releaseManager.upsertRegistryEntry({
+        releaseId: relId,
+        version: ver,
+        productionCommitSha: `prod-${ver}`,
+        sourceCommitSha: `src-${ver}`,
+        buildTimestamp: new Date().toISOString(),
+        downloadedAt: new Date().toISOString(),
+        validationStatus: 'valid',
+        status: relId === relNew ? 'active' : 'previous',
+      });
+    }
+    ctx.releaseManager.switchReleaseAtomic(relNew, 'test', undefined, { productionCommitSha: 'prod-1.1.8', sourceCommitSha: 'src-1.1.8' });
+    ctx.configStore.update({ version: '1.1.8' });
+
+    await ctx.gitReleaseService.rollbackRelease({ targetReleaseId: relOld, actor: 'a@b.test', skipRestart: true });
+    assert.equal(ctx.releaseManager.getActiveVersion(), relOld);
+    assert.equal(ctx.configStore.get()?.version, '1.1.7');
+    const inst = await ctx.dbManager.get().query<{ version: string }>(`SELECT version FROM ${ctx.dbManager.get().table('installations')} LIMIT 1`);
+    assert.equal(inst.rows[0]?.version, '1.1.7');
+    await app.close();
+  } finally {
+    if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
+    else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
+    if (origDis === undefined) delete process.env.BH_DISABLE_AUTO_UPDATER;
+    else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('UPD-07: failed DB backup restoration keeps CMS safely blocked in maintenance mode', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd07-'));
+  const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_AUTO_UPDATER = 'true';
+  try {
+    for (const dir of ['views', 'public', 'migrations']) {
+      const s = path.join(process.cwd(), dir);
+      if (fs.existsSync(s)) fs.cpSync(s, path.join(workDir, dir), { recursive: true });
+    }
+    const { app, ctx } = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'UPD07 Test', siteUrl: 'http://127.0.0.1', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
+    });
+
+    const relId = '1.1.8-upd07';
+    const relDir = path.join(ctx.paths.releasesRoot, relId);
+    fs.mkdirSync(path.join(relDir, 'dist', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
+    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: 'p7', sourceCommitSha: 's7' }));
+    fs.writeFileSync(path.join(relDir, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
+    ctx.releaseManager.upsertRegistryEntry({
+      releaseId: relId,
+      version: '1.1.8',
+      productionCommitSha: 'p7',
+      sourceCommitSha: 's7',
+      buildTimestamp: new Date().toISOString(),
+      downloadedAt: new Date().toISOString(),
+      validationStatus: 'valid',
+      status: 'staged',
+    });
+
+    // Force a pending migration failure AND backup restore failure
+    const db = ctx.dbManager.get();
+    await db.query(`DELETE FROM ${db.table('schema_migrations')} WHERE id = '0009_comm_outbox_idempotency_and_storage_configs'`);
+    const origQuery = db.query.bind(db);
+    db.query = async (sql, params) => {
+      if (/INSERT INTO.*schema_migrations/i.test(sql) && Array.isArray(params) && String(params[0] || '').includes('0009')) {
+        throw new Error('simulated-migration-failure');
+      }
+      return origQuery(sql, params);
+    };
+    const origRestore = ctx.backupService.restoreBackup.bind(ctx.backupService);
+    ctx.backupService.restoreBackup = async () => {
+      throw new Error('simulated-backup-restore-failure');
+    };
+
+    await assert.rejects(
+      () => ctx.gitReleaseService.activateRelease({ releaseId: relId, actor: 'a@b.test', skipRestart: true }),
+      /Automatic DB backup recovery FAILED/
+    );
+    assert.equal(ctx.maintenance.isActive(), true, 'CMS MUST remain blocked in maintenance when DB restore fails');
+    assert.match(ctx.maintenance.getState()?.reason || '', /CRITICAL: Automatic database backup recovery failed/);
+
+    db.query = origQuery;
+    ctx.backupService.restoreBackup = origRestore;
+    await app.close();
+  } finally {
+    if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
+    else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
+    if (origDis === undefined) delete process.env.BH_DISABLE_AUTO_UPDATER;
+    else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 });

@@ -328,6 +328,29 @@ async function startRelease(attemptRollback = true) {
           ...(pointer.sourceCommitSha ? { previousSourceCommitSha: pointer.sourceCommitSha } : {}),
           metadataUnverified: !metadataVerified,
         });
+
+        // Reconcile pending updater-owned maintenance marker so recovered release can exit maintenance once healthy.
+        // Never alters manual maintenance (different jobId).
+        try {
+          const pendingClearFile = path.join(SHARED_ROOT, 'update-state', 'pending-maintenance-clear.json');
+          if (fs.existsSync(pendingClearFile)) {
+            const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8'));
+            if (pendingMeta && pendingMeta.targetId === pointer.activeVersion) {
+              const recoveredMeta = {
+                ...pendingMeta,
+                targetId: pointer.previousVersion,
+                recoveredFrom: pointer.activeVersion,
+                action: 'auto-rollback',
+                updatedAt: new Date().toISOString(),
+              };
+              const tmpClear = `${pendingClearFile}.tmp-${process.pid}`;
+              fs.writeFileSync(tmpClear, JSON.stringify(recoveredMeta, null, 2), { mode: 0o640 });
+              fs.renameSync(tmpClear, pendingClearFile);
+            }
+          }
+        } catch {
+          // Leave marker intact if unreadable for operator inspection
+        }
         await startRelease(false);
         return;
       }

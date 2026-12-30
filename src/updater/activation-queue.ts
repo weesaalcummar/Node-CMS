@@ -121,6 +121,7 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
     }
 
     // Single authoritative recovery for direct gitReleaseService activate/rollback reloads (UPD-01).
+    // Requires BOTH running releaseDir AND active release pointer to match expectedRelease.
     // Preserves manually enabled maintenance (mismatched/missing jobId) and leaves marker intact on mismatch/unhealthy boot.
     const pendingClearFile = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
     if (fs.existsSync(pendingClearFile)) {
@@ -129,15 +130,34 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
           jobId?: string;
           targetId?: string;
           action?: string;
+          recoveredVersion?: string;
         };
         const expectedRelease = pendingMeta.targetId || pendingMeta.jobId;
-        const releaseMatches =
-          Boolean(expectedRelease) &&
-          (ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, expectedRelease!) ||
-            ctx.releaseManager.getActiveVersion() === expectedRelease);
+        const activePointerVer = ctx.releaseManager.getActiveVersion();
+        const dirMatches = Boolean(expectedRelease) && ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, expectedRelease!);
+        const pointerMatches = Boolean(expectedRelease) && activePointerVer === expectedRelease;
+        const releaseMatches = dirMatches && pointerMatches;
         const currentMaint = ctx.maintenance.getState();
 
         if (dbHealthy && releaseMatches) {
+          // On automatic startup rollback recovery, synchronize configStore & installations.version too.
+          if (pendingMeta.action === 'auto-rollback' && expectedRelease) {
+            const regEntry = ctx.releaseManager.getRegistryEntry(expectedRelease);
+            const recoveredVer = pendingMeta.recoveredVersion || regEntry?.version || expectedRelease;
+            try {
+              ctx.configStore.update({ version: recoveredVer });
+              const db = ctx.dbManager.get();
+              await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+                recoveredVer,
+                new Date().toISOString(),
+              ]);
+            } catch (syncErr) {
+              ctx.logger.error('activation', `Auto-rollback version sync failed: ${String(syncErr)}`);
+              // Keep maintenance enabled when version synchronization fails
+              return;
+            }
+          }
+
           if (currentMaint && pendingMeta.jobId && currentMaint.jobId === pendingMeta.jobId) {
             ctx.maintenance.disable();
             fs.unlinkSync(pendingClearFile);
