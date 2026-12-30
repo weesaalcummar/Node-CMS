@@ -2,7 +2,7 @@
 {% from "components/icons.njk" import icon %}
 {% block content %}
 <div class="bh-inst-card"
-     x-data="installerWizard({{ 'true' if hasFailures else 'false' }}, {{ 'true' if allowSqlitePreview else 'false' }})"
+     x-data="installerWizard({{ 'true' if hasFailures else 'false' }}, {{ 'true' if allowSqlitePreview else 'false' }}, {{ 'true' if ownershipRequired else 'false' }}, {{ 'true' if ownershipVerified else 'false' }})"
      data-suggested-url="{{ suggestedUrl }}">
 
   <!-- 8-step progress indicator -->
@@ -40,12 +40,36 @@
         </button>
       </div>
 
+      {% if ownershipRequired %}
+      <div x-show="!ownershipVerified" class="bh-card" style="padding:16px; margin-bottom:16px; border:1px solid var(--border-strong, #e2e8f0); background:var(--surface-subtle, rgba(0,0,0,0.02));">
+        <div style="font-weight:600; margin-bottom:6px;">Verify Installation Ownership</div>
+        <p class="bh-hint" style="margin:0 0 10px;">
+          To prevent unauthorized takeover of this uninstalled CMS, enter the unique setup token stored in
+          <span class="mono">{{ installTokenPath }}</span> (accessible via your hosting panel File Manager — no SSH required).
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <input class="bh-input mono" id="install_token" type="password" x-model="installToken" placeholder="Paste 64-character setup token" autocomplete="off" style="flex:1; min-width:260px;" />
+          <button type="button" class="bh-btn bh-btn-secondary" @click="verifyOwnership()" :disabled="verifyingOwnership || !installToken.trim()">
+            <span x-text="verifyingOwnership ? 'Verifying...' : 'Verify Ownership'"></span>
+          </button>
+        </div>
+        <div x-show="ownershipError" x-cloak class="bh-alert bh-alert-error" role="alert" style="margin-top:10px;">
+          {{ icon('x-circle') }}
+          <span x-text="ownershipError"></span>
+        </div>
+      </div>
+      <div x-show="ownershipVerified" x-cloak class="bh-alert bh-alert-ok" style="margin-bottom:16px;">
+        {{ icon('check-circle') }}
+        <span>Installation ownership verified for this browser session.</span>
+      </div>
+      {% endif %}
+
       <div id="req-checks-container">
         {% include "installer/partials/req-checks.njk" %}
       </div>
 
       <div class="bh-inst-footer-row" style="justify-content:flex-end;">
-        <button type="button" class="bh-btn bh-btn-primary" :disabled="hasFailures" @click="goStep(2)">
+        <button type="button" class="bh-btn bh-btn-primary" :disabled="hasFailures || (ownershipRequired && !ownershipVerified)" @click="goStep(2)">
           <span>Next</span>
         </button>
       </div>

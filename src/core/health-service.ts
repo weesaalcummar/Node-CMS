@@ -11,6 +11,7 @@ export interface LivenessReport {
   product: string;
   version: string;
   uptimeSeconds: number;
+  bootInstanceId?: string;
   nodeVersion: string;
   timestamp: string;
 }
@@ -70,6 +71,7 @@ export function probeLiveness(ctx: AppContext): LivenessReport {
     product: PRODUCT_ID,
     version: CMS_VERSION,
     uptimeSeconds: Math.floor((Date.now() - ctx.bootTime) / 1000),
+    bootInstanceId: String(ctx.bootTime),
     nodeVersion: process.version,
     timestamp: new Date().toISOString(),
   };

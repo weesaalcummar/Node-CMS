@@ -19,6 +19,7 @@ import { ALL_CMS_MIGRATIONS } from '../database/all-migrations.js';
 import { getPrimaryTenantId, PRIMARY_TENANT_ID, seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
 import { parseAndValidateEd25519PublicKey } from '../updater/crypto.js';
 import { UpdateTrustStore } from '../updater/trust-store.js';
+import { clearInstallOwnershipArtifacts } from './ownership.js';
 import { hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { CMS_VERSION, PRODUCT_ID, SUPPORTED_LANGUAGES, SUPPORTED_TIMEZONES } from '../core/constants.js';
 import { AppError, ConflictError, ValidationError } from '../core/errors.js';
@@ -703,6 +704,7 @@ export class InstallerService {
         database: dbConfig,
       };
       this.configStore.save(storedConfig);
+      clearInstallOwnershipArtifacts(this.paths);
       steps.push('Saved configuration and disabled installer');
 
       await adapter.close();

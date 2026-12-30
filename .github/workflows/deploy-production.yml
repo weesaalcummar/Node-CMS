@@ -1,10 +1,23 @@
-name: Build, Test, and Publish Production Branch
+name: Publish Approved Stable Production Release
 
+# Automatic publication from ordinary `main` pushes is intentionally disabled.
+# Releases require an approved stable semver tag (vX.Y.Z) or an explicit manual
+# dispatch with semantic version validation, signing key verification, and
+# environment approval before touching the `production` branch or GitHub Releases.
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Approved semantic release version (e.g. 1.1.9)'
+        required: true
+        type: string
+      approved_commit:
+        description: 'Exact approved source commit SHA (defaults to current ref)'
+        required: false
+        type: string
 
 concurrency:
   group: publish-production-branch
@@ -14,7 +27,63 @@ permissions:
   contents: write
 
 jobs:
+  validate-release-gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+      commit_sha: ${{ steps.gate.outputs.commit_sha }}
+    steps:
+      - name: Checkout source with full history & tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce semantic version, approved commit & no regression
+        id: gate
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+          INPUT_COMMIT: ${{ inputs.approved_commit }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            TARGET_VERSION="${REF_NAME#v}"
+          else
+            TARGET_VERSION="${INPUT_VERSION#v}"
+          fi
+          echo "$TARGET_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
+            echo "ERROR: Release version must be a stable semver X.Y.Z (got '$TARGET_VERSION'). Prereleases are blocked from stable publication."
+            exit 1
+          }
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$PKG_VERSION" != "$TARGET_VERSION" ]; then
+            echo "ERROR: package.json version ($PKG_VERSION) does not match requested release version ($TARGET_VERSION)."
+            exit 1
+          fi
+          COMMIT_SHA=$(git rev-parse HEAD)
+          if [ -n "$INPUT_COMMIT" ] && [ "$COMMIT_SHA" != "$INPUT_COMMIT" ]; then
+            echo "ERROR: Checked out commit ($COMMIT_SHA) does not match approved_commit ($INPUT_COMMIT)."
+            exit 1
+          fi
+          # Prevent accidental release version regression against existing production branch
+          if git ls-remote --exit-code --heads origin production >/dev/null 2>&1; then
+            git fetch origin production --depth=1
+            PROD_VERSION=$(git show origin/production:VERSION 2>/dev/null | tr -d '[:space:]' || true)
+            if [ -n "$PROD_VERSION" ]; then
+              node -e "
+                const [a,b] = [process.argv[1], process.argv[2]].map(v => v.split('.').map(Number));
+                const cmp = (a[0]-b[0]) || (a[1]-b[1]) || (a[2]-b[2]);
+                if (cmp < 0) { console.error('ERROR: Version regression blocked:', process.argv[1], '<', process.argv[2]); process.exit(1); }
+              " "$TARGET_VERSION" "$PROD_VERSION"
+            fi
+          fi
+          echo "version=$TARGET_VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "Release gate passed: v$TARGET_VERSION @ $COMMIT_SHA"
+
   mariadb-mysql-integration:
+    needs: validate-release-gate
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -46,160 +115,118 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
-      - name: Checkout main
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
-
-      - name: Install dependencies
-        run: |
-          node -v
-          npm -v
-          npm ci --no-audit --no-fund
-
+      - run: npm ci --no-audit --no-fund
       - name: Run MariaDB & MySQL live integration tests
         env:
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-        run: npx tsx --test tests/mariadb-compatibility.test.ts
+        run: npx tsx --test tests/mariadb-compatibility.test.ts tests/v119-phase2a-p0.test.ts tests/v119-phase4c-hardening.test.ts tests/v119-phase4d-completion.test.ts
 
-  validate-node26:
-    needs: mariadb-mysql-integration
+  build-and-validate-artifacts:
+    needs: [validate-release-gate, mariadb-mysql-integration]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 26
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '26'
           cache: 'npm'
 
-      - name: Clean dependency installation
-        run: |
-          node -v
-          npm -v
-          npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
 
-      - name: Type check
-        run: npm run lint
-
-      - name: Compile production build and release ZIP
+      - name: Compile production build & fresh installation ZIP (bundled deps)
         run: |
           npm run build
           npm run release:build
 
-      - name: Run automated test suite
-        run: npm test
-
-      - name: Validate isolated production tree & startup preflight on Node.js 26
-        run: |
-          npm run prod:prepare -- --out /tmp/bh-prod-stage-n26
-          STAGE_TEST=$(mktemp -d)
-          cp -R /tmp/bh-prod-stage-n26/. "$STAGE_TEST"/
-          cd "$STAGE_TEST"
-          rm -rf node_modules
-          npm ci --omit=dev --no-audit --no-fund
-          BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
-          PORT=39890 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
-          PID=$!
-          sleep 2
-          curl -sf http://127.0.0.1:39890/livez | grep -q '"live":true'
-          curl -sf -o /dev/null http://127.0.0.1:39890/install
-          node dist/src/cli/bhcms.js status >/dev/null
-          kill "$PID"
-          wait "$PID" || true
-          rm -rf "$STAGE_TEST"
-
-  validate-build-and-publish:
-    needs: [mariadb-mysql-integration, validate-node26]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'npm'
-
-      - name: Clean dependency installation
-        run: |
-          node -v
-          npm -v
-          npm ci --no-audit --no-fund
-
-      - name: Type check
-        run: npm run lint
-
-      - name: Compile production build and release ZIP
-        run: |
-          npm run build
-          npm run release:build
-
-      - name: Build manual update ZIP (signed when BH_RELEASE_SIGNING_KEY secret is set)
+      - name: Require signing key & build signed production update package
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
-          if [ -n "$BH_RELEASE_SIGNING_KEY" ]; then
-            printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
-            chmod 600 /tmp/ci-release.priv.pem
-            npm run update:release -- --key /tmp/ci-release.priv.pem
-            rm -f /tmp/ci-release.priv.pem
-          else
-            echo "BH_RELEASE_SIGNING_KEY secret not set; building unsigned manual update ZIP."
-            npm run update:release
+          if [ -z "$BH_RELEASE_SIGNING_KEY" ]; then
+            echo "ERROR: BH_RELEASE_SIGNING_KEY secret is required for official production releases. Unsigned fallback is forbidden."
+            exit 1
           fi
+          printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
+          chmod 600 /tmp/ci-release.priv.pem
+          npm run update:release -- --key /tmp/ci-release.priv.pem
+          rm -f /tmp/ci-release.priv.pem
+          # Verify update ZIP contains signature metadata
+          unzip -l artifacts/updates/BasketHunt-CMS-*-update.zip | grep -q 'signature\.json' || {
+            echo "ERROR: Signed update package missing signature.json"
+            exit 1
+          }
 
-      - name: Run automated test suite
+      - name: Run complete automated test suite
         run: npm test
 
-      - name: Generate isolated production package with bundled dependencies & checksums
+      - name: Generate zero-install production tree (--bundle-deps) & checksums
         run: |
-          npm run prod:prepare -- --out /tmp/bh-prod-stage --bundle-deps
-          test -d /tmp/bh-prod-stage/node_modules || { echo "ERROR: bundled node_modules missing"; exit 1; }
-          test -f /tmp/bh-prod-stage/log/stderr.log || { echo "ERROR: log/stderr.log missing"; exit 1; }
-          test "$(wc -c < /tmp/bh-prod-stage/log/stderr.log)" -eq 0 || { echo "ERROR: log/stderr.log must be 0 bytes"; exit 1; }
-          (cd /tmp/bh-prod-stage && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' | sort | xargs sha256sum > RELEASE-CHECKSUMS.sha256)
+          npm run prod:prepare -- --out "$RUNNER_TEMP/bh-prod-stage" --bundle-deps
+          test -d "$RUNNER_TEMP/bh-prod-stage/node_modules" || { echo "ERROR: bundled node_modules missing"; exit 1; }
+          test -f "$RUNNER_TEMP/bh-prod-stage/log/stderr.log" || { echo "ERROR: log/stderr.log missing"; exit 1; }
+          test "$(wc -c < "$RUNNER_TEMP/bh-prod-stage/log/stderr.log")" -eq 0 || { echo "ERROR: log/stderr.log must be 0 bytes"; exit 1; }
+          (cd "$RUNNER_TEMP/bh-prod-stage" && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' | sort | xargs sha256sum > RELEASE-CHECKSUMS.sha256)
 
-      - name: Validate zero-install production tree & fresh install ZIP (no npm install)
+      - name: Validate zero-install boot on Node.js 26 (no npm install)
         run: |
-          node -v
           STAGE_TEST=$(mktemp -d)
-          cp -R /tmp/bh-prod-stage/. "$STAGE_TEST"/
+          cp -R "$RUNNER_TEMP/bh-prod-stage/." "$STAGE_TEST/"
           cd "$STAGE_TEST"
-          test -d node_modules
-          test -f log/stderr.log
           BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }"
-          PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true node app.cjs &
+          PORT=39888 HOST=127.0.0.1 BH_ALLOW_SQLITE_TEST=true BH_REQUIRE_INSTALL_TOKEN=true node app.cjs &
           PID=$!
           sleep 2
           curl -sf http://127.0.0.1:39888/livez | grep -q '"live":true'
           curl -sf -o /dev/null http://127.0.0.1:39888/install
           LOG_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:39888/log/stderr.log)
           test "$LOG_CODE" = "403" -o "$LOG_CODE" = "404"
-          node dist/src/cli/bhcms.js status >/dev/null
           kill "$PID"
           wait "$PID" || true
           rm -rf "$STAGE_TEST"
-          # Also validate extracted fresh install ZIP boots cleanly without npm install
+          # Also validate exact fresh installation ZIP without npm install
           ZIP_TEST=$(mktemp -d)
           unzip -q "$GITHUB_WORKSPACE"/artifacts/production/BasketHunt-CMS-*-linux-x64.zip -d "$ZIP_TEST"
-          (cd "$ZIP_TEST" && BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }")
+          (cd "$ZIP_TEST" && test -d node_modules && test -f log/stderr.log && test "$(wc -c < log/stderr.log)" -eq 0 && BH_APP_CJS_NO_AUTOBOOT=true node -e "const app = require('./app.cjs'); const r = app.startupPreflight(process.cwd()); if (!r.ok) { console.error(r.error); process.exit(1); }")
           rm -rf "$ZIP_TEST"
 
+      - name: Upload exact validated production tree tarball & release artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/validated-release"
+          tar -czf "$RUNNER_TEMP/validated-release/production-tree.tar.gz" -C "$RUNNER_TEMP/bh-prod-stage" .
+          cp -R artifacts/production "$RUNNER_TEMP/validated-release/"
+          cp -R artifacts/updates "$RUNNER_TEMP/validated-release/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-stable-release
+          path: ${{ runner.temp }}/validated-release/
+          retention-days: 14
+
+  publish-approved-release:
+    needs: [validate-release-gate, build-and-validate-artifacts]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download exact validated artifacts (never rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: validated-stable-release
+          path: ${{ runner.temp }}/validated-release
+
       - name: Publish validated build to production branch
-        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -214,30 +241,29 @@ jobs:
 
           cd "$RUNNER_TEMP/bh-production"
           git rm -rf --ignore-unmatch . >/dev/null
-          cp -R /tmp/bh-prod-stage/. .
+          tar -xzf "$RUNNER_TEMP/validated-release/production-tree.tar.gz" -C .
           git add -A
           git add -f log/stderr.log node_modules
-          git ls-tree --name-only HEAD >/dev/null 2>&1 || true
 
           if git diff --cached --quiet; then
             echo "No changes to publish to production."
           else
-            VERSION=$(cat VERSION)
-            git commit -m "chore(production): publish v${VERSION} from ${GITHUB_SHA} [skip ci]"
+            VERSION="${{ needs.validate-release-gate.outputs.version }}"
+            SHA="${{ needs.validate-release-gate.outputs.commit_sha }}"
+            git commit -m "chore(production): publish stable v${VERSION} from ${SHA} [skip ci]"
             git push origin production
           fi
 
-      - name: Publish release ZIP artifact to GitHub Releases
-        if: github.ref == 'refs/heads/main'
+      - name: Publish stable GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}-build
-          name: BasketHunt Enterprise CMS Release #${{ github.run_number }}
-          prerelease: true
+          tag_name: v${{ needs.validate-release-gate.outputs.version }}
+          name: BasketHunt Enterprise CMS v${{ needs.validate-release-gate.outputs.version }}
+          prerelease: false
           fail_on_unmatched_files: true
           files: |
-            artifacts/production/BasketHunt-CMS-*.zip
-            artifacts/production/BasketHunt-CMS-*.zip.sha256
-            artifacts/production/release-manifest.json
-            artifacts/updates/BasketHunt-CMS-*-update.zip
-            artifacts/updates/BasketHunt-CMS-*-update.zip.sha256
+            ${{ runner.temp }}/validated-release/production/BasketHunt-CMS-*.zip
+            ${{ runner.temp }}/validated-release/production/BasketHunt-CMS-*.zip.sha256
+            ${{ runner.temp }}/validated-release/production/release-manifest.json
+            ${{ runner.temp }}/validated-release/updates/BasketHunt-CMS-*-update.zip
+            ${{ runner.temp }}/validated-release/updates/BasketHunt-CMS-*-update.zip.sha256

@@ -207,6 +207,36 @@ fs.mkdirSync(prodLogDir, { recursive: true, mode: 0o750 });
 const prodStderrFile = path.join(prodLogDir, 'stderr.log');
 fs.writeFileSync(prodStderrFile, '', { mode: 0o640 });
 
+function pruneNonLinuxPrebuilds(nodeModulesDir) {
+  let removed = 0;
+  const walk = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        // Remove non-Linux prebuilds AND third-party test fixture dirs containing non-ASCII/symlink filenames
+        // that break `unzip` on GitHub branch archives (e.g., @fastify/send/test/fixtures).
+        if (
+          /^(win32|darwin|android|ios)-/i.test(entry.name) ||
+          /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name) ||
+          (entry.name === 'fixtures' && /\/test\/fixtures$/.test(full.replace(/\\/g, '/')))
+        ) {
+          fs.rmSync(full, { recursive: true, force: true });
+          removed += 1;
+          continue;
+        }
+        walk(full);
+      } else if (entry.isFile() && /\.(exe|dll|dylib|pdb)$/i.test(entry.name)) {
+        fs.rmSync(full, { force: true });
+        removed += 1;
+      }
+    }
+  };
+  walk(nodeModulesDir);
+  return removed;
+}
+
 // Optionally bundle isolated Linux x64 production-only node_modules
 if (bundleDeps) {
   console.log('[prod:prepare] Bundling isolated Linux x64 production node_modules (npm ci --omit=dev)...');
@@ -214,6 +244,10 @@ if (bundleDeps) {
     cwd: outDir,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const pruned = pruneNonLinuxPrebuilds(path.join(outDir, 'node_modules'));
+  if (pruned > 0) {
+    console.log(`[prod:prepare] Pruned ${pruned} non-Linux prebuild entries from bundled node_modules.`);
+  }
 }
 
 // 5. Write production-specific .gitignore, VERSION, BUILD-INFO.json, DEPLOYMENT.md

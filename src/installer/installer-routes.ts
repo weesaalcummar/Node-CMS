@@ -16,10 +16,35 @@ import {
 } from '../middleware/security.js';
 
 import { InstallerDiagnosticError } from './installer-service.js';
+import {
+  INSTALL_SESSION_COOKIE_NAME,
+  claimInstallOwnershipSession,
+  ensureInstallToken,
+  getInstallTokenPath,
+  isInstallOwnershipRequired,
+  isValidInstallOwnershipSession,
+  verifyInstallTokenValue,
+} from './ownership.js';
 import { formatFingerprint, parseAndValidateEd25519PublicKey } from '../updater/crypto.js';
+import path from 'node:path';
 
 export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): void {
   const allowSqliteDriver = () => process.env.BH_ALLOW_SQLITE_TEST === 'true';
+
+  if (!ctx.configStore.isInstalled() && isInstallOwnershipRequired()) {
+    const ensured = ensureInstallToken(ctx.paths);
+    if (ensured.created) {
+      ctx.logger.info('installer', 'Generated per-installation ownership token', {
+        tokenFile: path.relative(ctx.paths.appRoot, ensured.tokenFile) || 'private/config/install-token.txt',
+      });
+    }
+  }
+
+  function hasValidOwnership(req: FastifyRequest): boolean {
+    if (!isInstallOwnershipRequired()) return true;
+    const cookieVal = req.cookies?.[INSTALL_SESSION_COOKIE_NAME];
+    return isValidInstallOwnershipSession(ctx.paths, ctx.configStore.getSessionSecret(), cookieVal);
+  }
 
   function issueToken(req: FastifyRequest, reply: FastifyReply) {
     const token = generateSignedCsrfToken(ctx.configStore.getSessionSecret());
@@ -32,7 +57,7 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
   }
 
   const originError = 'Installer origin mismatch. Check APP_URL and the public Host forwarded by the reverse proxy.';
-  function checkInstaller(req: FastifyRequest) {
+  function checkInstaller(req: FastifyRequest, requireOwnership = true) {
     if (!originAllowed(req)) return {code:'INSTALL_ORIGIN', error:originError};
     const body = req.body as Record<string, unknown> | undefined;
     // Some proxies drop custom headers. Accept only a signed, unexpired body or header token.
@@ -40,8 +65,36 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
     if (typeof token !== 'string' || !verifySignedCsrfToken(token, ctx.configStore.getSessionSecret())) {
       return {code:'INSTALL_CSRF', error:'Installer token expired. Please try again.'};
     }
+    if (requireOwnership && !hasValidOwnership(req)) {
+      return {
+        code: 'INSTALL_OWNERSHIP_REQUIRED',
+        error: 'Installation ownership verification required. Enter the unique setup token from private/config/install-token.txt.',
+      };
+    }
     return null;
   }
+
+  app.post('/install/verify-ownership', async (req, reply) => {
+    if (ctx.configStore.isInstalled()) return reply.code(403).send({ ok: false, error: 'Installer is permanently disabled.' });
+    const failure = checkInstaller(req, false);
+    if (failure) return reply.code(403).send({ ok: false, ...failure });
+    ensureInstallToken(ctx.paths);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const candidate = body.install_token ?? body.token;
+    if (!verifyInstallTokenValue(ctx.paths, candidate)) {
+      ctx.logger.warn('installer', 'Invalid installation ownership token attempt');
+      return reply.code(403).send({
+        ok: false,
+        code: 'INSTALL_OWNERSHIP_INVALID',
+        error: 'Invalid setup token. Check private/config/install-token.txt in your hosting File Manager and try again.',
+      });
+    }
+    const existingCookie = req.cookies?.[INSTALL_SESSION_COOKIE_NAME];
+    const claimed = claimInstallOwnershipSession(ctx.paths, ctx.configStore.getSessionSecret(), existingCookie);
+    reply.setCookie(INSTALL_SESSION_COOKIE_NAME, claimed.cookieValue, resolveCookieOptions(req, 2 * 3600));
+    ctx.logger.info('installer', 'Installation ownership verified');
+    return reply.send({ ok: true, ownershipVerified: true });
+  });
 
   app.get('/install/csrf', async (req, reply) => {
     if (ctx.configStore.isInstalled()) return reply.code(403).send({ok:false,error:'Installer is disabled.'});
@@ -52,6 +105,14 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get('/install', async (req, reply) => {
     if (ctx.configStore.isInstalled()) {
       return reply.redirect('/login');
+    }
+    const ownershipRequired = isInstallOwnershipRequired();
+    let tokenFileRelative = 'private/config/install-token.txt';
+    if (ownershipRequired) {
+      const ensured = ensureInstallToken(ctx.paths);
+      tokenFileRelative = path.relative(ctx.paths.appRoot, ensured.tokenFile) || tokenFileRelative;
+    } else {
+      tokenFileRelative = path.relative(ctx.paths.appRoot, getInstallTokenPath(ctx.paths)) || tokenFileRelative;
     }
     const csrfToken = issueToken(req, reply);
     const sysChecks = runSystemChecks(ctx.paths);
@@ -70,6 +131,9 @@ export function registerInstallerRoutes(app: FastifyInstance, ctx: AppContext): 
       languages: SUPPORTED_LANGUAGES,
       suggestedUrl: `${proto}://${host}`,
       allowSqlitePreview: allowSqliteDriver(),
+      ownershipRequired,
+      ownershipVerified: hasValidOwnership(req),
+      installTokenPath: tokenFileRelative,
     });
   });
 
