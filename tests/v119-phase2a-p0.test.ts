@@ -612,3 +612,183 @@ test('UPD-07: failed DB backup restoration keeps CMS safely blocked in maintenan
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('UPD-08: E2E queued activation via POST /super-admin/updates/git/activate creates recovery marker and strictly verifies pointer+dir', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd08-'));
+  const origAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  const origDis = process.env.BH_DISABLE_AUTO_UPDATER;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_DISABLE_AUTO_UPDATER = 'true';
+  try {
+    for (const dir of ['views', 'public', 'migrations']) {
+      const s = path.join(process.cwd(), dir);
+      if (fs.existsSync(s)) fs.cpSync(s, path.join(workDir, dir), { recursive: true });
+    }
+    const { app, ctx } = await createCmsApp({ appRoot: workDir, consoleLogging: false });
+    await ctx.installerService.executeInstall({
+      db: { driver: 'sqlite', prefix: 'bh_' },
+      site: { siteName: 'UPD08 Test', siteUrl: 'http://127.0.0.1', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
+    });
+
+    const relOld = '1.1.8-base';
+    const relNew = '1.1.8-queued';
+    for (const relId of [relOld, relNew]) {
+      const d = path.join(ctx.paths.releasesRoot, relId);
+      fs.mkdirSync(path.join(d, 'dist', 'src'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
+      fs.writeFileSync(path.join(d, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: `prod-${relId}`, sourceCommitSha: `src-${relId}` }));
+      fs.writeFileSync(path.join(d, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
+      ctx.releaseManager.upsertRegistryEntry({
+        releaseId: relId,
+        version: '1.1.8',
+        productionCommitSha: `prod-${relId}`,
+        sourceCommitSha: `src-${relId}`,
+        buildTimestamp: new Date().toISOString(),
+        downloadedAt: new Date().toISOString(),
+        validationStatus: 'valid',
+        status: relId === relOld ? 'active' : 'staged',
+      });
+    }
+    ctx.releaseManager.switchReleaseAtomic(relOld, 'test', undefined, { productionCommitSha: `prod-${relOld}`, sourceCommitSha: `src-${relOld}` });
+    await app.ready();
+
+    // Authenticate through the actual login session
+    const sess = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', userAgent: 'test-upd08' });
+    const cookie = `bh_cms_session=${sess.rawToken}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/super-admin/updates/git/activate',
+      headers: {
+        cookie,
+        host: '127.0.0.1',
+        origin: 'http://127.0.0.1',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({
+        _csrf: sess.csrfToken,
+        release_id: relNew,
+        action: 'now',
+        confirm_activate: 'yes',
+        confirm_password: 'StrongPass!12345',
+      }).toString(),
+    });
+    assert.equal(res.statusCode, 302, `Expected redirect from queued activate route, got ${res.statusCode}`);
+    assert.equal(res.headers.location, '/super-admin/updates?status=git_activated');
+
+    // Wait for the real activationQueue background tick (no manufactured markers!)
+    const markerFile = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
+    const actFile = path.join(ctx.paths.updateStateDir, 'activation.json');
+    let actPlan: { id: string; status: string; release: string } | null = null;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(actFile)) {
+        const parsed = JSON.parse(fs.readFileSync(actFile, 'utf8'));
+        if (parsed.status === 'restarting') {
+          actPlan = parsed;
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.ok(actPlan, 'activationQueue should transition plan to restarting');
+    assert.equal(fs.existsSync(markerFile), true, 'Queued activation MUST produce pending-maintenance-clear.json automatically');
+    const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    assert.equal(marker.jobId, actPlan!.id);
+    assert.equal(marker.targetId, relNew);
+    assert.equal(ctx.maintenance.isActive(), true);
+    await app.close();
+
+    // 1. Mismatched pointer (releaseDir=relNew, pointer=relOld) -> must NOT mark completed or clear maintenance
+    const rMismatch = await createCmsApp({ appRoot: workDir, releaseDir: path.join(ctx.paths.releasesRoot, relNew), consoleLogging: false });
+    rMismatch.ctx.releaseManager.switchReleaseAtomic(relOld, 'test', undefined, { productionCommitSha: `prod-${relOld}`, sourceCommitSha: `src-${relOld}` });
+    await rMismatch.app.ready();
+    assert.equal(rMismatch.ctx.maintenance.isActive(), true, 'Maintenance must stay active when pointer mismatches running releaseDir');
+    const mismatchAct = JSON.parse(fs.readFileSync(actFile, 'utf8'));
+    assert.equal(mismatchAct.status, 'failed');
+    await rMismatch.app.close();
+
+    // 2. Restore plan to restarting and boot with matching BOTH pointer AND releaseDir -> completes and clears maintenance
+    fs.writeFileSync(actFile, JSON.stringify({ ...mismatchAct, status: 'restarting' }));
+    const rGood = await createCmsApp({ appRoot: workDir, releaseDir: path.join(ctx.paths.releasesRoot, relNew), consoleLogging: false });
+    rGood.ctx.releaseManager.switchReleaseAtomic(relNew, 'test', undefined, { productionCommitSha: `prod-${relNew}`, sourceCommitSha: `src-${relNew}` });
+    await rGood.app.ready();
+    assert.equal(rGood.ctx.maintenance.isActive(), false, 'Matching healthy queued activation must exit maintenance');
+    assert.equal(fs.existsSync(markerFile), false, 'Recovery marker must be unlinked after verified boot');
+    assert.equal(JSON.parse(fs.readFileSync(actFile, 'utf8')).status, 'completed');
+    await rGood.app.close();
+  } finally {
+    if (origAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
+    else process.env.BH_ALLOW_SQLITE_TEST = origAllow;
+    if (origDis === undefined) delete process.env.BH_DISABLE_AUTO_UPDATER;
+    else process.env.BH_DISABLE_AUTO_UPDATER = origDis;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('UPD-09: supervisor auto-rollback reconciles marker from activation.json when no pre-existing marker exists', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-upd09-'));
+  try {
+    const sharedDir = path.join(tmpDir, 'shared');
+    const stateDir = path.join(sharedDir, 'update-state');
+    const relPrev = path.join(tmpDir, 'releases', '1.1.7');
+    const relBad = path.join(tmpDir, 'releases', '1.1.9');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(path.join(relPrev, 'dist', 'src'), { recursive: true });
+    fs.mkdirSync(path.join(relBad, 'dist', 'src'), { recursive: true });
+
+    fs.copyFileSync(path.join(process.cwd(), 'package.json'), path.join(tmpDir, 'package.json'));
+    fs.mkdirSync(path.join(tmpDir, 'bootstrap'), { recursive: true });
+    fs.copyFileSync(path.join(process.cwd(), 'bootstrap', 'supervisor.mjs'), path.join(tmpDir, 'bootstrap', 'supervisor.mjs'));
+
+    fs.writeFileSync(path.join(relPrev, 'dist', 'src', 'server.js'), 'export async function startServer() { return { close: async () => {} }; }\n');
+    fs.writeFileSync(path.join(relBad, 'dist', 'src', 'server.js'), 'export async function startServer() { throw new Error("boom-no-marker"); }\n');
+
+    const pointerPath = path.join(tmpDir, 'current-release.json');
+    fs.writeFileSync(
+      pointerPath,
+      JSON.stringify({
+        activeVersion: '1.1.9',
+        previousVersion: '1.1.7',
+        activatedAt: new Date().toISOString(),
+      })
+    );
+    // ONLY activation.json exists — NO pending-maintenance-clear.json!
+    fs.writeFileSync(
+      path.join(stateDir, 'activation.json'),
+      JSON.stringify({ id: 'git-no-marker', release: '1.1.9', status: 'restarting' })
+    );
+
+    const pendingClearPath = path.join(stateDir, 'pending-maintenance-clear.json');
+    assert.equal(fs.existsSync(pendingClearPath), false);
+
+    const runner = path.join(tmpDir, 'run-sup-nomarker.mjs');
+    fs.writeFileSync(
+      runner,
+      `import { spawn } from 'node:child_process';
+       import fs from 'node:fs';
+       const child = spawn(process.execPath, ['bootstrap/supervisor.mjs'], {
+         cwd: ${JSON.stringify(tmpDir)},
+         env: { ...process.env, BH_SHARED_ROOT: ${JSON.stringify(sharedDir)}, BH_RELEASES_ROOT: ${JSON.stringify(path.join(tmpDir, 'releases'))}, PORT: '0', HOST: '127.0.0.1' },
+       });
+       const deadline = Date.now() + 8000;
+       while (Date.now() < deadline) {
+         const p = JSON.parse(fs.readFileSync(${JSON.stringify(pointerPath)}, 'utf8'));
+         if (p.activeVersion === '1.1.7' && fs.existsSync(${JSON.stringify(pendingClearPath)})) {
+           child.kill('SIGTERM'); process.exit(0);
+         }
+         await new Promise(r => setTimeout(r, 100));
+       }
+       child.kill('SIGTERM');
+       process.exit(1);`
+    );
+    execFileSync(process.execPath, [runner], { timeout: 10000 });
+    const marker = JSON.parse(fs.readFileSync(pendingClearPath, 'utf8'));
+    assert.equal(marker.jobId, 'git-no-marker');
+    assert.equal(marker.targetId, '1.1.7');
+    assert.equal(marker.recoveredFrom, '1.1.9');
+    assert.equal(marker.action, 'auto-rollback');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

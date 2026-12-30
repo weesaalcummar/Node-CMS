@@ -330,22 +330,38 @@ async function startRelease(attemptRollback = true) {
         });
 
         // Reconcile pending updater-owned maintenance marker so recovered release can exit maintenance once healthy.
+        // Handles both pre-existing markers and queued activations missing a marker (activation.json).
         // Never alters manual maintenance (different jobId).
         try {
           const pendingClearFile = path.join(SHARED_ROOT, 'update-state', 'pending-maintenance-clear.json');
+          const activationFile = path.join(SHARED_ROOT, 'update-state', 'activation.json');
+          const writeMarkerAtomic = (meta) => {
+            const tmpClear = `${pendingClearFile}.tmp-${process.pid}`;
+            fs.writeFileSync(tmpClear, JSON.stringify(meta, null, 2), { mode: 0o640 });
+            fs.renameSync(tmpClear, pendingClearFile);
+          };
           if (fs.existsSync(pendingClearFile)) {
             const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8'));
             if (pendingMeta && pendingMeta.targetId === pointer.activeVersion) {
-              const recoveredMeta = {
+              writeMarkerAtomic({
                 ...pendingMeta,
                 targetId: pointer.previousVersion,
                 recoveredFrom: pointer.activeVersion,
                 action: 'auto-rollback',
                 updatedAt: new Date().toISOString(),
-              };
-              const tmpClear = `${pendingClearFile}.tmp-${process.pid}`;
-              fs.writeFileSync(tmpClear, JSON.stringify(recoveredMeta, null, 2), { mode: 0o640 });
-              fs.renameSync(tmpClear, pendingClearFile);
+              });
+            }
+          } else if (fs.existsSync(activationFile)) {
+            const plan = JSON.parse(fs.readFileSync(activationFile, 'utf8'));
+            if (plan && plan.release === pointer.activeVersion && (plan.status === 'restarting' || plan.status === 'running')) {
+              writeMarkerAtomic({
+                jobId: plan.id,
+                planId: plan.id,
+                targetId: pointer.previousVersion,
+                recoveredFrom: pointer.activeVersion,
+                action: 'auto-rollback',
+                updatedAt: new Date().toISOString(),
+              });
             }
           }
         } catch {

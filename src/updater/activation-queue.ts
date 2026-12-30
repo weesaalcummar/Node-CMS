@@ -83,9 +83,24 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
       }
       ctx.maintenance.enable('Server maintenance', plan.id);
       await ctx.gitReleaseService.activateRelease({
-        releaseId:plan.release, actor:plan.actor, approveRiskyMigrations:plan.approveRisky, skipRestart:true
+        releaseId: plan.release,
+        actor: plan.actor,
+        approveRiskyMigrations: plan.approveRisky,
+        skipRestart: true,
       });
-      save({...plan, status:'restarting'});
+      // Unified recovery marker shared by direct, queued, and scheduled activations (UPD-01).
+      atomicWriteJson(
+        path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json'),
+        {
+          jobId: plan.id,
+          planId: plan.id,
+          targetId: plan.release,
+          action: 'activate',
+          activatedAt: new Date().toISOString(),
+        },
+        0o640
+      );
+      save({ ...plan, status: 'restarting' });
       ctx.releaseManager.requestApplicationReload('Approved CMS update');
     } catch (error) {
       if (ctx.maintenance.getState()?.jobId === plan.id) ctx.maintenance.disable();
@@ -105,22 +120,26 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
   }
   app.addHook('onReady', async () => {
     const dbHealthy = ctx.dbManager.isConnected() && (await ctx.dbManager.get().ping().catch(() => ({ ok: false }))).ok;
+    const activePointerVer = ctx.releaseManager.getActiveVersion();
     const plan = read();
     if (plan && (plan.status === 'restarting' || plan.status === 'running')) {
-      const releaseMatches = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release);
-      const ok = releaseMatches && dbHealthy;
-      if (!ok && ctx.releaseManager.getActiveVersion() !== plan.release) {
+      // Strict queued activation verification: BOTH running releaseDir AND active pointer must match plan.release.
+      const dirMatches = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release);
+      const pointerMatches = activePointerVer === plan.release;
+      const ok = dirMatches && pointerMatches && dbHealthy;
+      if (!ok && activePointerVer !== plan.release) {
         const entry = ctx.releaseManager.getRegistryEntry(plan.release);
         if (entry) ctx.releaseManager.upsertRegistryEntry({ ...entry, status: 'failed' });
       }
       save({ ...plan, status: ok ? 'completed' : 'failed' });
-      // Clear ONLY updater-owned maintenance matching this plan when verified healthy & intended release active.
+      // Only clear updater-owned maintenance here when verified healthy & matching BOTH dir and pointer.
+      // On failed/rolled-back boots, leave clearance to the reconciled pending-maintenance-clear.json below.
       if (ok && ctx.maintenance.getState()?.jobId === plan.id) {
         ctx.maintenance.disable();
       }
     }
 
-    // Single authoritative recovery for direct gitReleaseService activate/rollback reloads (UPD-01).
+    // Single authoritative recovery for direct, queued, scheduled, and auto-rolled-back reloads (UPD-01).
     // Requires BOTH running releaseDir AND active release pointer to match expectedRelease.
     // Preserves manually enabled maintenance (mismatched/missing jobId) and leaves marker intact on mismatch/unhealthy boot.
     const pendingClearFile = path.join(ctx.paths.updateStateDir, 'pending-maintenance-clear.json');
@@ -133,7 +152,6 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
           recoveredVersion?: string;
         };
         const expectedRelease = pendingMeta.targetId || pendingMeta.jobId;
-        const activePointerVer = ctx.releaseManager.getActiveVersion();
         const dirMatches = Boolean(expectedRelease) && ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, expectedRelease!);
         const pointerMatches = Boolean(expectedRelease) && activePointerVer === expectedRelease;
         const releaseMatches = dirMatches && pointerMatches;
@@ -169,6 +187,26 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
         }
       } catch {
         // Leave unreadable marker in place for operator inspection
+      }
+    } else if (dbHealthy && plan && plan.status === 'failed' && activePointerVer && activePointerVer !== plan.release) {
+      // Fallback recovery when a queued activation auto-rolled back without a pre-existing marker:
+      // clear ONLY if maintenance is explicitly owned by this failed plan AND running releaseDir matches active pointer.
+      const dirMatchesRecovered = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, activePointerVer);
+      const currentMaint = ctx.maintenance.getState();
+      if (dirMatchesRecovered && currentMaint && currentMaint.jobId === plan.id) {
+        const regEntry = ctx.releaseManager.getRegistryEntry(activePointerVer);
+        const recoveredVer = regEntry?.version || activePointerVer;
+        try {
+          ctx.configStore.update({ version: recoveredVer });
+          const db = ctx.dbManager.get();
+          await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+            recoveredVer,
+            new Date().toISOString(),
+          ]);
+          ctx.maintenance.disable();
+        } catch (syncErr) {
+          ctx.logger.error('activation', `Fallback auto-rollback version sync failed: ${String(syncErr)}`);
+        }
       }
     }
     timer = setInterval(tick, 2000);
