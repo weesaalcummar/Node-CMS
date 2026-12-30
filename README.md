@@ -1,6 +1,24 @@
-# BasketHunt Enterprise CMS (v1.0.0)
+# BasketHunt Enterprise CMS
 
 Lightweight, standalone Node.js modular CMS foundation built with TypeScript (strict), Fastify, Nunjucks (autoescape SSR), HTMX, Alpine.js, and MariaDB/MySQL compatibility (plus built-in Node.js `node:sqlite` support for local preview and disposable automated testing).
+
+## DOWNLOAD BASKETHUNT ENTERPRISE CMS
+
+| Package | Purpose | Notes |
+| --- | --- | --- |
+| **Fresh Installation ZIP** (`BasketHunt-CMS-v*-linux-x64.zip`) | New OLSPanel / OpenLiteSpeed Linux x64 install | Precompiled, includes production `node_modules/` and empty `log/stderr.log` — no `npm install` or build required |
+| **Update ZIP** (`BasketHunt-CMS-v*-update.zip`) | Upgrading an existing installation | Upload in **Update Center**; excludes `log/`, `private/`, and `shared/` so customer data is preserved |
+| **`production` Branch ZIP** | Precompiled deployment tree | Built automatically by GitHub Actions (GitHub ZIP adds a wrapper folder) |
+| **`main` Branch Source** | Development source code | Requires `npm install && npm run build` |
+
+### OLSPanel Zero-Install Walkthrough (No Terminal Required)
+1. Download the precompiled Fresh Installation ZIP (or `production` branch ZIP).
+2. Upload and extract it inside your application directory.
+3. Select **Node.js 24** or **26** in OLSPanel.
+4. Set **Startup File** to `app.cjs`.
+5. Start the application and open your domain to complete the browser installation wizard at `/install`.
+
+> Note: Existing installations must ALWAYS be updated via the **Update Center** using an Update ZIP — never overwrite an existing directory directly with a Fresh Installation ZIP.
 
 ## Phase 1 Scope
 
