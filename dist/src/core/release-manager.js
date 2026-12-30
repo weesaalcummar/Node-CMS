@@ -62,6 +62,7 @@ export class ReleaseManager {
         const prev = current?.activeVersion && current.activeVersion !== nextVersion
             ? current.activeVersion
             : current?.previousVersion ?? CMS_VERSION;
+        const switchingFromCurrent = Boolean(current?.activeVersion && current.activeVersion !== nextVersion);
         const pointer = {
             activeVersion: nextVersion,
             previousVersion: prev === nextVersion ? null : prev,
@@ -70,6 +71,16 @@ export class ReleaseManager {
             ...(rollbackReason ? { rolledBackAt: new Date().toISOString(), rollbackReason } : {}),
             ...(meta?.productionCommitSha ? { productionCommitSha: meta.productionCommitSha } : {}),
             ...(meta?.sourceCommitSha ? { sourceCommitSha: meta.sourceCommitSha } : {}),
+            ...(switchingFromCurrent && current?.productionCommitSha
+                ? { previousProductionCommitSha: current.productionCommitSha }
+                : current?.previousProductionCommitSha
+                    ? { previousProductionCommitSha: current.previousProductionCommitSha }
+                    : {}),
+            ...(switchingFromCurrent && current?.sourceCommitSha
+                ? { previousSourceCommitSha: current.sourceCommitSha }
+                : current?.previousSourceCommitSha
+                    ? { previousSourceCommitSha: current.previousSourceCommitSha }
+                    : {}),
         };
         atomicWriteJson(this.paths.pointerFile, pointer, 0o640);
         // Update registry statuses

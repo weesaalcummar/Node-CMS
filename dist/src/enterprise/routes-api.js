@@ -18,7 +18,7 @@ async function authenticateApiCaller(req, reply, ctx, missingAuthMessage = 'Auth
         }
         const keyHash = crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
         const db = ctx.dbManager.get();
-        const res = await db.query(`SELECT k.key_id, k.tenant_id, k.name, k.scopes_json, k.status, t.status AS tenant_status
+        const res = await db.query(`SELECT k.key_id, k.tenant_id, k.name, k.scopes_json, k.status, k.last_used_at, t.status AS tenant_status
          FROM ${db.table('api_keys')} k
          JOIN ${db.table('tenants')} t ON t.tenant_id = k.tenant_id
         WHERE k.key_hash = ? LIMIT 1`, [keyHash]);
@@ -52,7 +52,14 @@ async function authenticateApiCaller(req, reply, ctx, missingAuthMessage = 'Auth
         catch {
             scopes = [];
         }
-        await db.query(`UPDATE ${db.table('api_keys')} SET last_used_at = ? WHERE key_id = ?`, [new Date().toISOString(), row.key_id]);
+        // Throttle api_keys.last_used_at writes to max 1/minute per key (DB-17)
+        const lastUsedMs = row.last_used_at ? Date.parse(String(row.last_used_at)) : 0;
+        if (!Number.isFinite(lastUsedMs) || Date.now() - lastUsedMs >= 60_000) {
+            await db.query(`UPDATE ${db.table('api_keys')} SET last_used_at = ? WHERE key_id = ?`, [
+                new Date().toISOString(),
+                row.key_id,
+            ]);
+        }
         return { ok: true, tenantId: row.tenant_id, actor: `api_key:${row.name}`, authType: 'api_key', scopes };
     }
     if (req.cmsSession) {

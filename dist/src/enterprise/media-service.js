@@ -142,6 +142,48 @@ function mapMediaRow(row, extMeta) {
     const optimizedSizeBytes = derivatives?.primaryOptimizedBytes && derivatives.primaryOptimizedBytes > 0
         ? derivatives.primaryOptimizedBytes
         : null;
+    const VARIANT_LABELS = {
+        thumb_150: '150px WebP Thumbnail',
+        grid_320: '320px WebP Grid',
+        med_640: '640px WebP Medium Preview',
+        lg_1280: '1280px WebP Large Preview',
+        avatar_40: '40px WebP Avatar',
+        avatar_80: '80px WebP Avatar',
+        avatar_160: '160px WebP Avatar',
+        avatar_320: '320px WebP Avatar',
+        header_logo: 'Header Logo Variant',
+        collapse_logo: 'Sidebar Icon Variant',
+        web_480: '480px WebP Responsive',
+        web_768: '768px WebP Responsive',
+        web_1024: '1024px WebP Responsive',
+        web_1536: '1536px WebP Responsive',
+        web_1920: '1920px WebP Responsive',
+    };
+    const origBytes = Number(row.size_bytes || 0);
+    const rawVariants = derivatives?.variants || {};
+    const variantDetails = Object.entries(rawVariants)
+        .filter(([, v]) => Boolean(v && v.bytes > 0))
+        .map(([key, v]) => ({
+        key,
+        label: VARIANT_LABELS[key] || key,
+        width: v.width,
+        height: v.height,
+        bytes: v.bytes,
+        sizeFormatted: formatBytes(v.bytes),
+        mime: v.mime,
+    }));
+    const preferredPreviewKey = (rawVariants.med_640 && 'med_640') ||
+        (rawVariants.grid_320 && 'grid_320') ||
+        (rawVariants.avatar_80 && 'avatar_80') ||
+        (rawVariants.header_logo && 'header_logo') ||
+        (variantDetails[0]?.key ?? null);
+    const previewVariantObj = preferredPreviewKey ? rawVariants[preferredPreviewKey] : undefined;
+    const previewVariantBytes = previewVariantObj ? previewVariantObj.bytes : null;
+    const previewSavingsPercent = previewVariantBytes !== null && origBytes > 0
+        ? Math.round(((origBytes - previewVariantBytes) / origBytes) * 1000) / 10
+        : 0;
+    const totalVariantsBytes = derivatives?.optimizedTotalBytes ?? variantDetails.reduce((acc, v) => acc + v.bytes, 0);
+    const totalStorageBytes = origBytes + totalVariantsBytes;
     return {
         id: Number(row.id),
         file_id: row.file_id,
@@ -190,6 +232,16 @@ function mapMediaRow(row, extMeta) {
         optimizedSizeBytes,
         optimizedSizeFormatted: optimizedSizeBytes !== null ? formatBytes(optimizedSizeBytes) : null,
         savingsPercent: derivatives?.savingsPercent ?? 0,
+        previewVariantKey: preferredPreviewKey,
+        previewVariantLabel: preferredPreviewKey ? VARIANT_LABELS[preferredPreviewKey] || preferredPreviewKey : null,
+        previewVariantBytes,
+        previewVariantSizeFormatted: previewVariantBytes !== null ? formatBytes(previewVariantBytes) : null,
+        previewSavingsPercent,
+        totalVariantsBytes,
+        totalVariantsFormatted: formatBytes(totalVariantsBytes),
+        totalStorageBytes,
+        totalStorageFormatted: formatBytes(totalStorageBytes),
+        variantDetails,
         derivatives,
     };
 }

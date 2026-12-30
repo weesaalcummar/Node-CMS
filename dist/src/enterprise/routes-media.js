@@ -77,9 +77,12 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
         ctx.media.getTenantMediaStats(tenantId),
         getStorageState(ctx),
     ]);
-    const selectedId = String(query.selected || '').trim();
+    const selectedId = String(query.selected || query.item || '').trim();
     const selectedItem = (selectedId ? items.find((i) => i.file_id === selectedId) || (await ctx.media.getMediaItem(selectedId, tenantId)) : null) ||
         null;
+    const selectedIdx = selectedItem ? items.findIndex((i) => i.file_id === selectedItem.file_id) : -1;
+    const prevItemId = selectedIdx > 0 ? items[selectedIdx - 1]?.file_id || null : null;
+    const nextItemId = selectedIdx >= 0 && selectedIdx < items.length - 1 ? items[selectedIdx + 1]?.file_id || null : null;
     const statusMessages = {
         uploaded: 'Media uploaded and cataloged in Media Library.',
         updated: 'Media metadata and visibility updated.',
@@ -99,6 +102,9 @@ async function renderMediaLibraryPage(req, reply, ctx, panelMode) {
         stats,
         storageState,
         selectedItem,
+        selectedIndex: selectedIdx >= 0 ? selectedIdx + 1 : 0,
+        prevItemId,
+        nextItemId,
         viewMode,
         filters: {
             type: typeFilter,
@@ -167,6 +173,49 @@ async function handleMediaUpload(req, reply, ctx, panelMode) {
         return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent(err instanceof Error ? err.message : 'Media upload failed.'));
     }
 }
+function sanitizeMediaItemForModal(item) {
+    return {
+        file_id: item.file_id,
+        original_name: item.original_name,
+        title: item.title,
+        alt_text: item.alt_text,
+        caption: item.caption,
+        description: item.description || '',
+        isDecorative: Boolean(item.isDecorative),
+        needsReview: Boolean(item.needsReview),
+        visibility: item.visibility,
+        mime_type: item.mime_type,
+        size_bytes: item.size_bytes,
+        sizeFormatted: item.sizeFormatted,
+        dimensionsText: item.dimensionsText || null,
+        provider: item.provider,
+        owner_email: item.owner_email,
+        created_at: item.created_at,
+        processing_status: item.processing_status || null,
+        checksum_sha256: item.checksum_sha256,
+        isImage: item.isImage,
+        isVideo: item.isVideo,
+        isAudio: item.isAudio,
+        isPdf: item.isPdf,
+        previewUrl: item.previewUrl,
+        thumbnailUrl: item.thumbnailUrl,
+        thumb150Url: item.thumb150Url,
+        med640Url: item.med640Url,
+        lg1280Url: item.lg1280Url,
+        deliveryUrl: item.deliveryUrl,
+        publicUrl: item.publicUrl,
+        optimizationStatus: item.optimizationStatus,
+        optimizedSizeFormatted: item.optimizedSizeFormatted,
+        savingsPercent: item.savingsPercent,
+        previewVariantKey: item.previewVariantKey,
+        previewVariantLabel: item.previewVariantLabel,
+        previewVariantSizeFormatted: item.previewVariantSizeFormatted,
+        previewSavingsPercent: item.previewSavingsPercent,
+        totalVariantsFormatted: item.totalVariantsFormatted,
+        totalStorageFormatted: item.totalStorageFormatted,
+        variantDetails: item.variantDetails,
+    };
+}
 async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
     if (!requireAuth(req, reply, ctx))
         return;
@@ -192,7 +241,10 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
         isDecorative: body.is_decorative === 'on' || body.is_decorative === 'true' || body.is_decorative === '1',
         visibility: body.visibility === 'public' ? 'public' : 'private',
     });
+    const wantsJson = String(req.headers.accept || '').includes('application/json');
     if (!updated) {
+        if (wantsJson)
+            return reply.code(404).send({ ok: false, error: 'Media item not found in active tenant.' });
         return reply.redirect(`${mediaBasePath}?error=` + encodeURIComponent('Media item not found in active tenant.'));
     }
     await ctx.audit.log({
@@ -202,6 +254,9 @@ async function handleMediaMetadataUpdate(req, reply, ctx, panelMode) {
         ipAddress: getClientIp(req),
         summary: `Updated Media metadata for ${updated.original_name} (visibility: ${updated.visibility})`,
     });
+    if (wantsJson) {
+        return reply.send({ ok: true, item: sanitizeMediaItemForModal(updated) });
+    }
     return reply.redirect(`${mediaBasePath}?status=updated&selected=${encodeURIComponent(updated.file_id)}`);
 }
 async function handleMediaMetadataRegenerate(req, reply, ctx, panelMode) {
@@ -447,6 +502,27 @@ export function registerMediaRoutes(app, ctx) {
     });
     app.post('/super-admin/media/:fileId/delete', (req, reply) => handleMediaDelete(req, reply, ctx, 'super_admin'));
     app.post('/super-admin/media/:fileId/use-branding', (req, reply) => handleUseMediaForBranding(req, reply, ctx, 'super_admin'));
+    // On-demand attachment JSON endpoint for Media Library modal
+    const handleGetMediaItemJson = async (req, reply, panelMode) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        if (panelMode === 'super_admin' && !requireSuperAdmin(req, reply))
+            return;
+        const session = req.cmsSession;
+        const enterprise = await buildEnterpriseViewData(req, ctx, panelMode);
+        const tenantId = enterprise.activeTenant.tenant_id;
+        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+            return reply.code(403).send({ ok: false, error: 'Unauthorized tenant scope.' });
+        }
+        const { fileId } = req.params;
+        const item = await ctx.media.getMediaItem(fileId, tenantId);
+        if (!item) {
+            return reply.code(404).send({ ok: false, error: 'Media item not found.' });
+        }
+        return reply.send({ ok: true, item: sanitizeMediaItemForModal(item) });
+    };
+    app.get('/super-admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'super_admin'));
+    app.get('/admin/media/item/:fileId', (req, reply) => handleGetMediaItemJson(req, reply, 'tenant_admin'));
     // Media Picker JSON endpoint (used by Super Admin Design picker modal)
     app.get('/super-admin/media/picker', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))

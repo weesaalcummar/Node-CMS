@@ -39,18 +39,88 @@ export function registerTenantAdminRoutes(app, ctx) {
                 message: ipEval.reason || 'Access to this protected application resource is restricted by IP/VPN security policy.',
             });
         }
-        const [usersRes, themesRes, rulesRes, vpnConnections, auditsRes] = await Promise.all([
-            db.query(`SELECT a.id, a.full_name, a.email, a.status, tm.role_slug
-           FROM ${db.table('tenant_memberships')} tm
-           JOIN ${db.table('administrators')} a ON a.id = tm.admin_id
-          WHERE tm.tenant_id = ?
-          ORDER BY a.id ASC`, [tenantId]),
-            db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC`),
-            db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ? ORDER BY scope DESC, id ASC`, [tenantId]),
-            listTenantVpnConnections(ctx, tenantId),
-            ctx.audit.listRecentForTenant(tenantId, 30),
-        ]);
+        // Server-side pagination & search parameters (no hardcoded truncation; every authorized record remains accessible)
         const query = req.query;
+        const page = Math.max(1, Number.parseInt(String(query.page || '1'), 10) || 1);
+        const perPage = Math.max(10, Math.min(100, Number.parseInt(String(query.per_page || '50'), 10) || 50));
+        const offset = (page - 1) * perPage;
+        const search = String(query.q || '').trim().slice(0, 120);
+        const likeSearch = search ? `%${search}%` : '';
+        // Load only data required for the active tab (DB-10)
+        const needUsers = section === 'users';
+        const needThemes = section === 'branding';
+        const needSecurity = section === 'ip';
+        const needAudits = section === 'audit';
+        let usersRows = [];
+        let usersTotal = 0;
+        let themesRows = [];
+        let rulesRows = [];
+        let rulesTotal = 0;
+        let vpnConnections = [];
+        let auditsRows = [];
+        let auditsTotal = 0;
+        if (needUsers) {
+            const whereSearch = search ? ` AND (a.full_name LIKE ? OR a.email LIKE ? OR tm.role_slug LIKE ?)` : '';
+            const searchParams = search ? [likeSearch, likeSearch, likeSearch] : [];
+            const [cntRes, listRes] = await Promise.all([
+                db.query(`SELECT COUNT(*) AS cnt
+             FROM ${db.table('tenant_memberships')} tm
+             JOIN ${db.table('administrators')} a ON a.id = tm.admin_id
+            WHERE tm.tenant_id = ?${whereSearch}`, [tenantId, ...searchParams]),
+                db.query(`SELECT a.id, a.full_name, a.email, a.status, tm.role_slug
+             FROM ${db.table('tenant_memberships')} tm
+             JOIN ${db.table('administrators')} a ON a.id = tm.admin_id
+            WHERE tm.tenant_id = ?${whereSearch}
+            ORDER BY a.id ASC
+            LIMIT ? OFFSET ?`, [tenantId, ...searchParams, perPage, offset]),
+            ]);
+            usersTotal = Number(cntRes.rows[0]?.cnt || 0);
+            usersRows = listRes.rows;
+        }
+        else if (needThemes) {
+            const whereSearch = search ? ` AND (name LIKE ? OR slug LIKE ?)` : '';
+            const searchParams = search ? [likeSearch, likeSearch] : [];
+            const [cntRes, listRes] = await Promise.all([
+                db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('themes')} WHERE status = 'published'${whereSearch}`, searchParams),
+                db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published'${whereSearch} ORDER BY is_default DESC, name ASC LIMIT ? OFFSET ?`, [...searchParams, perPage, offset]),
+            ]);
+            themesRows = listRes.rows;
+            const selectedSlug = enterprise.activeBranding?.theme_slug;
+            if (selectedSlug && !themesRows.some((t) => t.slug === selectedSlug)) {
+                const cur = await db.query(`SELECT slug, name, version FROM ${db.table('themes')} WHERE slug = ? LIMIT 1`, [selectedSlug]);
+                if (cur.rows[0])
+                    themesRows.unshift(cur.rows[0]);
+            }
+            usersTotal = Number(cntRes.rows[0]?.cnt || 0);
+        }
+        else if (needSecurity) {
+            const whereSearch = search ? ` AND (cidr_rule LIKE ? OR COALESCE(label, '') LIKE ? OR action LIKE ?)` : '';
+            const searchParams = search ? [likeSearch, likeSearch, likeSearch] : [];
+            const [cntRes, listRes, vpns] = await Promise.all([
+                db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('ip_policies')} WHERE tenant_id = ?${whereSearch}`, [tenantId, ...searchParams]),
+                db.query(`SELECT * FROM ${db.table('ip_policies')} WHERE tenant_id = ?${whereSearch} ORDER BY scope DESC, id ASC LIMIT ? OFFSET ?`, [tenantId, ...searchParams, perPage, offset]),
+                listTenantVpnConnections(ctx, tenantId),
+            ]);
+            rulesTotal = Number(cntRes.rows[0]?.cnt || 0);
+            rulesRows = listRes.rows;
+            vpnConnections = vpns;
+        }
+        else if (needAudits) {
+            const whereSearch = search ? ` AND (event_type LIKE ? OR COALESCE(actor_email, '') LIKE ? OR COALESCE(summary, '') LIKE ?)` : '';
+            const searchParams = search ? [likeSearch, likeSearch, likeSearch] : [];
+            const [cntRes, listRes] = await Promise.all([
+                db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('audit_logs')} WHERE tenant_id = ?${whereSearch}`, [tenantId, ...searchParams]),
+                db.query(`SELECT id, event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at
+             FROM ${db.table('audit_logs')}
+            WHERE tenant_id = ?${whereSearch}
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?`, [tenantId, ...searchParams, perPage, offset]),
+            ]);
+            auditsTotal = Number(cntRes.rows[0]?.cnt || 0);
+            auditsRows = listRes.rows;
+        }
+        const totalItems = needUsers ? usersTotal : needThemes ? usersTotal : needSecurity ? rulesTotal : needAudits ? auditsTotal : themesRows.length;
+        const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
         const statusMessages = {
             saved: 'Settings saved.',
             asset_uploaded: 'Branding logo/icon updated.',
@@ -73,11 +143,23 @@ export function registerTenantAdminRoutes(app, ctx) {
             ...extra,
             clientIp,
             ipTestResult: query.ip_result || null,
-            tenantUsers: usersRes.rows,
-            themes: themesRes.rows,
-            ipRules: rulesRes.rows,
+            tenantUsers: usersRows,
+            tenantUsersTotal: usersTotal,
+            themes: themesRows,
+            ipRules: rulesRows,
+            ipRulesTotal: rulesTotal,
             vpnConnections,
-            auditLogs: auditsRes,
+            auditLogs: auditsRows,
+            auditLogsTotal: auditsTotal,
+            pagination: {
+                page,
+                perPage,
+                totalItems,
+                totalPages,
+                search,
+                hasPrev: page > 1,
+                hasNext: page < totalPages,
+            },
             notice: query.msg || (query.status ? (statusMessages[query.status] || 'Changes saved.') : null),
             error: query.error || null,
         });

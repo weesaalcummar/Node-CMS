@@ -731,10 +731,11 @@ export class GitReleaseService {
                 sourceCommitSha = bi.commitSha || null;
                 buildTimestamp = bi.buildTimestampUtc || null;
             }
-            // Verify optional release signature if present and trusted keys are configured
+            // Verify release signature (fail closed when BH_REQUIRE_GIT_SIGNATURES=true or RELEASE-SIGNATURE.sig is present) (UPD-09)
             let signatureVerified = false;
             const sigFile = path.join(tempCloneDir, 'RELEASE-SIGNATURE.sig');
             const sigManifest = path.join(tempCloneDir, 'BUILD-INFO.json');
+            const requireSig = process.env.BH_REQUIRE_GIT_SIGNATURES === 'true';
             if (fs.existsSync(sigFile) && fs.existsSync(sigManifest)) {
                 const trustedKeys = loadTrustedPublicKeys(this.opts.paths.appRoot, [], this.opts.paths.configDir);
                 const sigRes = verifyManifestSignature(fs.readFileSync(sigManifest), fs.readFileSync(sigFile, 'utf8'), trustedKeys);
@@ -742,6 +743,9 @@ export class GitReleaseService {
                     throw new UpdateError(sigRes.reason || 'Release signature verification failed.', 'signature-validation');
                 }
                 signatureVerified = true;
+            }
+            else if (requireSig) {
+                throw new UpdateError('Missing RELEASE-SIGNATURE.sig or BUILD-INFO.json; unsigned Git releases are rejected when signature enforcement is enabled.', 'signature-validation');
             }
             // Build unique release ID compatible with bootstrap/supervisor.mjs
             const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -887,6 +891,7 @@ export class GitReleaseService {
     async activateRelease(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-activate' }, 'Another deployment operation is currently active.');
         let maintenanceEnabled = false;
+        let backupRecoveryFailed = false;
         try {
             const state = this.getState();
             const targetId = options.releaseId || state.pendingReleaseId;
@@ -911,6 +916,55 @@ export class GitReleaseService {
             }
             const db = this.opts.getDb();
             let backupId = null;
+            let migrationsAttempted = false;
+            const prevConfigVersion = cfg.version;
+            const prevPointer = this.opts.releaseManager.getPointer();
+            let switchedPointer = false;
+            let configUpdated = false;
+            const recoverActivation = async (cause) => {
+                const errors = [cause instanceof Error ? cause.message : String(cause)];
+                if (switchedPointer && prevPointer?.activeVersion) {
+                    try {
+                        this.opts.releaseManager.switchReleaseAtomic(prevPointer.activeVersion, options.actor, 'Automatic recovery after activation failure', {
+                            productionCommitSha: prevPointer.productionCommitSha,
+                            sourceCommitSha: prevPointer.sourceCommitSha,
+                        });
+                    }
+                    catch (ptrErr) {
+                        const msg = `Release pointer recovery failed: ${ptrErr instanceof Error ? ptrErr.message : String(ptrErr)}`;
+                        errors.push(msg);
+                        this.appendDeployLog('error', msg, { targetId, prevVersion: prevPointer.activeVersion });
+                    }
+                }
+                if (configUpdated) {
+                    try {
+                        this.opts.configStore.update({ version: prevConfigVersion });
+                    }
+                    catch (cfgErr) {
+                        const msg = `Config version recovery failed: ${cfgErr instanceof Error ? cfgErr.message : String(cfgErr)}`;
+                        errors.push(msg);
+                        this.appendDeployLog('error', msg, { targetId, prevConfigVersion });
+                    }
+                }
+                if (migrationsAttempted && backupId) {
+                    try {
+                        await this.opts.backupService.restoreBackup(backupId, {
+                            restoreConfig: true,
+                            preserveSessions: true,
+                        });
+                        this.opts.configStore.load();
+                    }
+                    catch (restoreErr) {
+                        backupRecoveryFailed = true;
+                        const msg = `Automatic DB backup recovery FAILED (backupId=${backupId}): ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`;
+                        errors.push(msg);
+                        this.appendDeployLog('error', msg, { backupId, targetId });
+                        // Keep CMS safely blocked in maintenance mode when DB recovery fails.
+                        this.opts.maintenance?.enable(`CRITICAL: Automatic database backup recovery failed (backupId=${backupId}). Manual intervention required.`, `recovery-failed-${targetId}`);
+                    }
+                }
+                throw new UpdateError(errors.join(' | '), 'activate-recovery');
+            };
             if (db) {
                 const ping = await db.ping();
                 if (!ping.ok) {
@@ -929,22 +983,36 @@ export class GitReleaseService {
                     throw new UpdateError(`Activation blocked: ${risky.length} risky migration(s) require explicit administrative approval (${risky.map((r) => r.id).join(', ')}).`, 'migration-approval');
                 }
                 if (pending.length > 0) {
-                    await migEngine.runUp(ALL_CMS_MIGRATIONS, { allowRisky: Boolean(options.approveRiskyMigrations) });
+                    migrationsAttempted = true;
+                    try {
+                        await migEngine.runUp(ALL_CMS_MIGRATIONS, { allowRisky: Boolean(options.approveRiskyMigrations) });
+                    }
+                    catch (migErr) {
+                        await recoverActivation(migErr);
+                    }
                 }
             }
-            const prevPointer = this.opts.releaseManager.getPointer();
             let pointer;
             try {
                 pointer = this.opts.releaseManager.switchReleaseAtomic(targetId, options.actor, undefined, {
                     productionCommitSha: regEntry?.productionCommitSha,
                     sourceCommitSha: regEntry?.sourceCommitSha,
                 });
+                switchedPointer = true;
+                // Keep configStore and installations version synchronized with activated release (UPD-04).
+                // Do NOT silently swallow synchronization errors.
+                const targetVersion = regEntry?.version || targetId;
+                this.opts.configStore.update({ version: targetVersion });
+                configUpdated = true;
+                if (db) {
+                    await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+                        targetVersion,
+                        new Date().toISOString(),
+                    ]);
+                }
             }
             catch (err) {
-                if (prevPointer?.activeVersion) {
-                    this.opts.releaseManager.switchReleaseAtomic(prevPointer.activeVersion, options.actor, 'Automatic recovery after switch failure');
-                }
-                throw err;
+                await recoverActivation(err);
             }
             // Sync standalone maintenance template to root dist/ so existing root supervisors serve the updated branded 503 page
             try {
@@ -980,12 +1048,19 @@ export class GitReleaseService {
                 this.opts.maintenance?.disable();
             }
             else if (!options.skipRestart) {
+                // Persist maintenance-clear intent so the newly booted process exits maintenance once healthy (UPD-01).
+                try {
+                    atomicWriteJson(path.join(this.opts.paths.updateStateDir, 'pending-maintenance-clear.json'), { jobId: targetId, targetId, action: 'activate', activatedAt: new Date().toISOString() }, 0o640);
+                }
+                catch {
+                    // Non-fatal fallback
+                }
                 this.opts.releaseManager.requestApplicationReload(`Activated release ${targetId}`);
             }
             return { pointer, backupId };
         }
         catch (err) {
-            if (maintenanceEnabled) {
+            if (maintenanceEnabled && !backupRecoveryFailed) {
                 this.opts.maintenance?.disable();
             }
             throw err;
@@ -997,6 +1072,7 @@ export class GitReleaseService {
     async rollbackRelease(options) {
         acquireExclusiveLock(this.getLockPath(), { scope: 'git-rollback' }, 'Another deployment operation is currently active.');
         let maintenanceEnabled = false;
+        let backupRecoveryFailed = false;
         try {
             const targetId = options.targetReleaseId || this.opts.releaseManager.getPreviousVersion();
             if (!targetId) {
@@ -1005,13 +1081,44 @@ export class GitReleaseService {
             if (!this.opts.releaseManager.releaseExists(targetId)) {
                 throw new UpdateError(`Target rollback release "${targetId}" is missing from releases/.`, 'rollback');
             }
+            const prevPointer = this.opts.releaseManager.getPointer();
+            const prevConfigVersion = this.opts.configStore.get()?.version || null;
             this.opts.maintenance?.enable(`Rolling back BasketHunt CMS to ${targetId}`, targetId);
             maintenanceEnabled = true;
             const regEntry = this.opts.releaseManager.getRegistryEntry(targetId);
-            const pointer = this.opts.releaseManager.switchReleaseAtomic(targetId, options.actor, options.reason || `Manual rollback to ${targetId}`, {
-                productionCommitSha: regEntry?.productionCommitSha,
-                sourceCommitSha: regEntry?.sourceCommitSha,
-            });
+            const targetVersion = regEntry?.version || targetId;
+            let pointer;
+            let switched = false;
+            let configUpdated = false;
+            try {
+                pointer = this.opts.releaseManager.switchReleaseAtomic(targetId, options.actor, options.reason || `Manual rollback to ${targetId}`, {
+                    productionCommitSha: regEntry?.productionCommitSha,
+                    sourceCommitSha: regEntry?.sourceCommitSha,
+                });
+                switched = true;
+                // Synchronize configStore & installations.version with rolled-back release (preserve migration history & user data)
+                this.opts.configStore.update({ version: targetVersion });
+                configUpdated = true;
+                const db = this.opts.getDb();
+                if (db) {
+                    await db.query(`UPDATE ${db.table('installations')} SET version = ?, updated_at = ?`, [
+                        targetVersion,
+                        new Date().toISOString(),
+                    ]);
+                }
+            }
+            catch (syncErr) {
+                if (switched && prevPointer?.activeVersion) {
+                    this.opts.releaseManager.switchReleaseAtomic(prevPointer.activeVersion, options.actor, 'Automatic recovery after rollback version sync failure', {
+                        productionCommitSha: prevPointer.productionCommitSha,
+                        sourceCommitSha: prevPointer.sourceCommitSha,
+                    });
+                }
+                if (configUpdated && prevConfigVersion) {
+                    this.opts.configStore.update({ version: prevConfigVersion });
+                }
+                throw syncErr;
+            }
             this.saveState({
                 currentCommitSha: regEntry?.productionCommitSha || null,
                 downloadStage: 'rolled_back',
@@ -1030,6 +1137,13 @@ export class GitReleaseService {
                 this.opts.maintenance?.disable();
             }
             else {
+                // Persist maintenance-clear intent so the rolled-back process exits maintenance once healthy (UPD-01).
+                try {
+                    atomicWriteJson(path.join(this.opts.paths.updateStateDir, 'pending-maintenance-clear.json'), { jobId: targetId, targetId, action: 'rollback', activatedAt: new Date().toISOString() }, 0o640);
+                }
+                catch {
+                    // Non-fatal fallback
+                }
                 this.opts.releaseManager.requestApplicationReload(`Rollback to ${targetId}`);
             }
             return pointer;

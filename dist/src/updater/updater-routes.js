@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import semver from 'semver';
 import { pipeline } from 'node:stream/promises';
 import { CMS_VERSION, MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from '../core/constants.js';
+import { getBuildFingerprint, getReleaseAssetChecksums } from '../core/release-assets.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp, verifyCsrfToken } from '../middleware/security.js';
 import { verifyPassword } from '../auth/password.js';
@@ -360,6 +361,17 @@ export function registerUpdaterRoutes(app, ctx) {
             latestLogs,
             isLocked: ctx.updateEngine.isUpdateLocked(),
             maintenance: ctx.maintenance.getState(),
+            assetDiagnostics: (() => {
+                const fp = getBuildFingerprint(ctx.paths);
+                const sums = getReleaseAssetChecksums(ctx.paths);
+                return {
+                    buildFingerprint: fp,
+                    assetBaseUrl: `/cms-assets/${encodeURIComponent(fp)}`,
+                    cssHash: sums['css/baskethunt.css'] || '—',
+                    jsHash: sums['js/cms.js'] || '—',
+                    releaseDir: ctx.paths.releaseDir || ctx.paths.appRoot,
+                };
+            })(),
             maxUploadLabel: formatBytes(MAX_UPLOAD_SIZE_BYTES),
             notice: query.status === 'backup_created'
                 ? 'Verified backup created successfully.'
@@ -928,14 +940,25 @@ export function registerUpdaterRoutes(app, ctx) {
         if (!(await requirePermission(req, reply, ctx, 'platform:update:execute')))
             return;
         const session = req.cmsSession;
+        if (session.role !== 'super_admin') {
+            return reply.code(403).send('Super Admin required.');
+        }
         requireValidCsrf(req, session.csrfToken);
         const body = (req.body || {});
         try {
+            const scheduledAtRaw = String(body.scheduled_at || '').trim();
+            const scheduledMs = Date.parse(scheduledAtRaw);
+            if (!scheduledAtRaw || !Number.isFinite(scheduledMs) || scheduledMs <= Date.now()) {
+                throw new Error('Choose a future date and time for scheduled installation.');
+            }
+            if (body.approve_risky_migrations === 'yes') {
+                throw new Error('Risky migrations require immediate interactive approval and cannot be scheduled unattended.');
+            }
             const policy = ctx.gitReleaseService.scheduleUpdate({
                 releaseId: body.release_id || undefined,
-                scheduledAt: body.scheduled_at || '',
+                scheduledAt: new Date(scheduledMs).toISOString(),
                 actor: session.email,
-                approveRisky: body.approve_risky_migrations === 'yes',
+                approveRisky: false,
             });
             await ctx.audit.log({
                 eventType: 'release.scheduled',

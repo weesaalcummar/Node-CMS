@@ -27,6 +27,12 @@ export class MariaDbAdapter {
         const ssl = config.tls
             ? { rejectUnauthorized: config.tlsRejectUnauthorized !== false }
             : undefined;
+        const rawPool = Number(process.env.BH_DB_POOL_SIZE);
+        const rawQueue = Number(process.env.BH_DB_QUEUE_LIMIT);
+        const rawTimeout = Number(process.env.BH_DB_CONNECT_TIMEOUT_MS);
+        const connectionLimit = Number.isFinite(rawPool) ? Math.max(2, Math.min(100, rawPool)) : 16;
+        const queueLimit = Number.isFinite(rawQueue) ? Math.max(0, Math.min(500, rawQueue)) : 100;
+        const connectTimeout = Number.isFinite(rawTimeout) ? Math.max(1000, Math.min(30000, rawTimeout)) : 8000;
         this.pool = mysql.createPool({
             host: config.host || '127.0.0.1',
             port: config.port || 3306,
@@ -35,9 +41,9 @@ export class MariaDbAdapter {
             password: config.password,
             charset: 'utf8mb4',
             waitForConnections: true,
-            connectionLimit: 10,
-            queueLimit: 50,
-            connectTimeout: 8000,
+            connectionLimit,
+            queueLimit,
+            connectTimeout,
             enableKeepAlive: true,
             keepAliveInitialDelay: 10000,
             multipleStatements: false,
@@ -301,6 +307,70 @@ export class MariaDbAdapter {
             canDropTable,
             warnings,
         };
+    }
+    async withTransaction(fn) {
+        const conn = await this.pool.getConnection();
+        let released = false;
+        const releaseOnce = () => {
+            if (!released) {
+                released = true;
+                conn.release();
+            }
+        };
+        await conn.beginTransaction();
+        // Create an isolated adapter view bound exclusively to this connection (DB-01)
+        const txAdapter = {
+            driver: this.driver,
+            prefix: this.prefix,
+            table: (name) => this.table(name),
+            query: async (sql, params = []) => {
+                const normParams = params.map(normalizeMariaParam);
+                const [result] = await conn.execute(sql, normParams);
+                if (Array.isArray(result)) {
+                    return { rows: result, affectedRows: 0, insertId: null };
+                }
+                const header = result;
+                return { rows: [], affectedRows: header.affectedRows ?? 0, insertId: header.insertId ?? null };
+            },
+            executeDdl: async (sql) => {
+                await conn.query(sql);
+            },
+            ping: () => this.ping(),
+            listTables: () => this.listTables(),
+            dumpTableRows: (t) => this.dumpTableRows(t),
+            getTableColumns: (t) => this.getTableColumns(t),
+            tableExists: (t, o) => this.tableExists(t, o),
+            columnExists: (t, c, o) => this.columnExists(t, c, o),
+            indexExists: (t, i, o) => this.indexExists(t, i, o),
+            foreignKeyExists: (t, f, o) => this.foreignKeyExists(t, f, o),
+            constraintExists: (t, c, o) => this.constraintExists(t, c, o),
+            exportSchemaDdl: (t) => this.exportSchemaDdl(t),
+            listIndexes: (t) => this.listIndexes(t),
+            listViews: () => this.listViews(),
+            checkCompatibility: (p, k) => this.checkCompatibility(p, k),
+            beginTransaction: async () => { },
+            commit: async () => { },
+            rollback: async () => { },
+            withTransaction: async (nested) => nested(txAdapter),
+            close: async () => { },
+        };
+        try {
+            const result = await fn(txAdapter);
+            await conn.commit();
+            return result;
+        }
+        catch (err) {
+            try {
+                await conn.rollback();
+            }
+            catch {
+                // Ignore rollback failure after original error
+            }
+            throw err;
+        }
+        finally {
+            releaseOnce();
+        }
     }
     async beginTransaction() {
         if (this.txConnection)

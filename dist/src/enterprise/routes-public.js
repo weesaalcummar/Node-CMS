@@ -9,9 +9,9 @@ export function registerPublicGatewayRoutes(app, ctx) {
     const origin = () => new URL(ctx.configStore.get().siteUrl).origin;
     const available = () => ctx.configStore.isInstalled() && ctx.dbManager.isConnected();
     const missing = (reply) => reply.code(404).header('X-Robots-Tag', 'noindex').send('Page not found.');
-    async function declarations() {
+    async function declarations(tenantOverride) {
         const db = ctx.dbManager.get();
-        const tenant = await getPrimaryTenantId(db);
+        const tenant = tenantOverride ?? (await getPrimaryTenantId(db));
         const from = `FROM ${db.table('public_content_declarations')} d
       JOIN ${db.table('plugins')} p ON p.plugin_id = d.plugin_id
       WHERE d.tenant_id = ? AND d.visibility = 'public'
@@ -21,7 +21,7 @@ export function registerPublicGatewayRoutes(app, ctx) {
         const homes = await db.query(`SELECT d.* ${from} AND d.slug = 'home' AND d.canonical_url = '/' LIMIT 2`, [tenant]);
         return { db, tenant, from, home: homes.rows.length === 1 ? homes.rows[0] : undefined };
     }
-    async function render(reply, path, page, pages, appSlug) {
+    async function render(reply, path, page, pages, appSlug, primaryTenantId) {
         const cfg = ctx.configStore.get();
         const canonical = origin() + path;
         const title = page ? page.title + ' · ' + cfg.siteName : appSlug ? appSlug + ' · ' + cfg.siteName : cfg.siteName;
@@ -37,7 +37,7 @@ export function registerPublicGatewayRoutes(app, ctx) {
         }).replace(/</g, '\\u003c');
         return reply.view('public/gateway.njk', {
             title, canonical, description, indexable, structured, page, pages, appSlug,
-            siteName: cfg.siteName, branding: await getPublicPrimaryBranding(ctx),
+            siteName: cfg.siteName, branding: await getPublicPrimaryBranding(ctx, primaryTenantId),
         });
     }
     app.get('/', async (_req, reply) => {
@@ -45,8 +45,8 @@ export function registerPublicGatewayRoutes(app, ctx) {
             return reply.redirect('/install');
         if (!available())
             return reply.code(503).header('Retry-After', '60').send('Temporarily unavailable');
-        const { home } = await declarations();
-        return render(reply, '/', home);
+        const { tenant, home } = await declarations();
+        return render(reply, '/', home, undefined, undefined, tenant);
     });
     app.get('/robots.txt', async (_req, reply) => {
         if (!available())

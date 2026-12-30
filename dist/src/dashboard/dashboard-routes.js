@@ -7,7 +7,6 @@ import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { getClientIp } from '../middleware/security.js';
 import { formatBytes, formatUptime, sanitizeSlugUrl } from '../utilities/format.js';
 import { getAvailableDiskBytes } from '../utilities/fs-safe.js';
-import { MigrationEngine } from '../database/migrations.js';
 import { probeFullHealth, probeLiveness } from '../core/health-service.js';
 import { buildEnterpriseViewData, requireSuperAdmin } from '../enterprise/enterprise-context.js';
 function computeInitials(name) {
@@ -18,21 +17,32 @@ function computeInitials(name) {
         return parts[0].slice(0, 2).toUpperCase();
     return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
+const diskStatsCache = new Map();
 function getDiskStats(targetDir) {
+    const now = Date.now();
+    const cached = diskStatsCache.get(targetDir);
+    if (cached && cached.expiresAt > now) {
+        return cached.value;
+    }
+    let value = { freeBytes: 0, totalBytes: -1, usedPct: 0 };
     try {
         if (typeof fs.statfsSync === 'function') {
             const st = fs.statfsSync(targetDir);
             const total = Number(st.bsize) * Number(st.blocks);
             const free = Number(st.bsize) * Number(st.bavail);
             const usedPct = total > 0 ? Math.min(100, Math.max(0, ((total - free) / total) * 100)) : 0;
-            return { freeBytes: free, totalBytes: total, usedPct: Number(usedPct.toFixed(1)) };
+            value = { freeBytes: free, totalBytes: total, usedPct: Number(usedPct.toFixed(1)) };
+            diskStatsCache.set(targetDir, { value, expiresAt: now + 15_000 });
+            return value;
         }
     }
     catch {
         // Fallback below
     }
     const free = getAvailableDiskBytes(targetDir);
-    return { freeBytes: free, totalBytes: -1, usedPct: 0 };
+    value = { freeBytes: free, totalBytes: -1, usedPct: 0 };
+    diskStatsCache.set(targetDir, { value, expiresAt: now + 15_000 });
+    return value;
 }
 const settingsSchema = z.object({
     site_name: z.string().trim().min(2).max(120),
@@ -94,22 +104,24 @@ export function registerDashboardRoutes(app, ctx) {
         }
         const cfg = ctx.configStore.get();
         const db = ctx.dbManager.get();
-        const [ping, history, backups, migrationHistory, auditLogs, enterprise, pluginsRes, modRes, migRes] = await Promise.all([
+        const [ping, auditLogs, enterprise, countsRes] = await Promise.all([
             db.ping().catch(() => ({ ok: false, latencyMs: -1, version: 'unavailable' })),
-            ctx.updateEngine.getHistory(6),
-            ctx.backupService.listBackups(5),
-            new MigrationEngine(db, ctx.paths.updateStateDir).getHistory().catch(() => []),
             ctx.audit.listRecent(12).catch(() => []),
             buildEnterpriseViewData(req, ctx, 'super_admin'),
-            db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('plugins')} WHERE status = 'active'`).catch(() => ({ rows: [{ cnt: 0 }] })),
-            db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('detachable_modules')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
-            db.query(`SELECT COUNT(*) AS cnt FROM ${db.table('migration_archives')}`).catch(() => ({ rows: [{ cnt: 0 }] })),
+            db
+                .query(`SELECT
+            (SELECT COUNT(*) FROM ${db.table('plugins')} WHERE status = 'active') AS active_plugins,
+            (SELECT COUNT(*) FROM ${db.table('detachable_modules')}) AS module_count,
+            (SELECT COUNT(*) FROM ${db.table('migration_archives')}) AS migration_archives,
+            (SELECT COUNT(*) FROM ${db.table('backups')}) AS backup_count`)
+                .catch(() => ({
+                rows: [{ active_plugins: 0, module_count: 9, migration_archives: 0, backup_count: 0 }],
+            })),
         ]);
         const mem = process.memoryUsage();
         const diskStats = getDiskStats(ctx.paths.sharedRoot);
         const activePointer = ctx.releaseManager.getPointer();
-        const latestJob = await ctx.updateEngine.getLatestJob();
-        const recentLogs = ctx.logger.readRecent(8);
+        const countsRow = countsRes.rows[0] || { active_plugins: 0, module_count: 9, migration_archives: 0, backup_count: 0 };
         return reply.view('dashboard/index.njk', {
             title: `System Health · ${PRODUCT_NAME}`,
             activeNav: 'dashboard',
@@ -132,7 +144,6 @@ export function registerDashboardRoutes(app, ctx) {
                 version: ping.version,
                 latencyMs: ping.latencyMs,
                 prefix: db.prefix,
-                migrationCount: migrationHistory.filter((m) => m.status === 'applied').length,
             },
             readinessSummary: {
                 liveness: 'alive',
@@ -156,17 +167,13 @@ export function registerDashboardRoutes(app, ctx) {
                 previousVersion: activePointer?.previousVersion || null,
                 locked: ctx.updateEngine.isUpdateLocked(),
                 maintenance: ctx.maintenance.isActive(),
-                latestJob,
-                backupCount: backups.length,
-                latestBackup: backups[0] || null,
+                backupCount: Number(countsRow.backup_count || 0),
             },
-            recentHistory: history,
-            recentLogs,
             auditLogs,
             enterpriseStats: {
-                activePlugins: Number(pluginsRes.rows[0]?.cnt || 0),
-                moduleCount: Number(modRes.rows[0]?.cnt || 9),
-                migrationArchives: Number(migRes.rows[0]?.cnt || 0),
+                activePlugins: Number(countsRow.active_plugins || 0),
+                moduleCount: Number(countsRow.module_count || 9),
+                migrationArchives: Number(countsRow.migration_archives || 0),
             },
         });
     });
@@ -179,7 +186,7 @@ export function registerDashboardRoutes(app, ctx) {
         const session = req.cmsSession;
         const cfg = ctx.configStore.get();
         const query = req.query;
-        const recentLogs = ctx.logger.readRecent(40);
+        const recentLogs = await ctx.logger.readRecentAsync(40);
         const [auditLogs, enterprise] = await Promise.all([
             ctx.audit.listRecent(25),
             buildEnterpriseViewData(req, ctx),
@@ -241,8 +248,10 @@ export function registerDashboardRoutes(app, ctx) {
             }
         }
         await db.query(`UPDATE ${db.table('installations')} SET site_name = ?, site_url = ?, updated_at = ?`, [parsed.data.site_name, normalizedUrl, now]);
-        const modeRow = await db.query(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = 'operating_mode' LIMIT 1`);
-        if ((modeRow.rows[0]?.setting_value || 'single_tenant') === 'single_tenant') {
+        const { invalidateSettingsCache, getOperatingMode } = await import('../enterprise/enterprise-context.js');
+        invalidateSettingsCache();
+        const mode = await getOperatingMode(ctx);
+        if (mode === 'single_tenant') {
             await db.query(`UPDATE ${db.table('tenants')} SET name = ?, updated_at = ? WHERE tenant_id = 'tn_primary_001'`, [parsed.data.site_name, now]);
         }
         ctx.configStore.update({

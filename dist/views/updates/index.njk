@@ -472,7 +472,7 @@
               {% for row in history %}
               <tr>
                 <td class="mono" style="white-space:nowrap;">v{{ row.from_version }} → v{{ row.to_version }}</td>
-                <td>{{ row.triggered_by or 'System' }}</td>
+                <td>{{ row.performed_by or row.triggered_by or 'System' }}</td>
                 <td>
                   {% if row.status == 'completed' %}
                   <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Completed</span>
@@ -604,6 +604,140 @@
           <div><div class="bh-hint">Active Release ID</div><div class="mono">{{ activePointer.activeVersion if activePointer else 'root' }}</div></div>
           <div><div class="bh-hint">Configured Source</div><div class="mono">{{ gitAuth.repository }} ({{ gitAuth.branch }})</div></div>
         </div>
+        {% if assetDiagnostics %}
+        <div class="bh-panel" style="margin-bottom:14px; background:var(--bg-subtle, rgba(15,23,42,0.03));"
+             id="bh-asset-diag-panel"
+             data-asset-base="{{ assetDiagnostics.assetBaseUrl }}"
+             data-expected-css="{{ assetDiagnostics.cssHash }}"
+             data-expected-js="{{ assetDiagnostics.jsHash }}">
+          <div class="bh-panel-body">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+              <div style="font-weight:600;">Asset Delivery Diagnostics (Read-Only)</div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="bh-badge bh-badge-neutral" id="bh-asset-diag-overall">Checking…</span>
+                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" data-asset-diag-run onclick="window.runBhAssetDeliveryCheck && window.runBhAssetDeliveryCheck()">Verify Now</button>
+              </div>
+            </div>
+            <div class="bh-form-grid">
+              <div><div class="bh-hint">Build Fingerprint</div><div class="mono">{{ assetDiagnostics.buildFingerprint }}</div></div>
+              <div><div class="bh-hint">Asset Base URL</div><div class="mono">{{ assetDiagnostics.assetBaseUrl }}/</div></div>
+              <div><div class="bh-hint">Last Verification Time</div><div class="mono" id="bh-asset-diag-time">Pending…</div></div>
+              <div><div class="bh-hint">CSS Check (baskethunt.css)</div><div class="mono">Expected: {{ assetDiagnostics.cssHash }} | Delivered: <span id="bh-asset-diag-css-actual">Checking…</span> (<span id="bh-asset-diag-css-status">Pending</span>)</div></div>
+              <div><div class="bh-hint">JS Check (cms.js)</div><div class="mono">Expected: {{ assetDiagnostics.jsHash }} | Delivered: <span id="bh-asset-diag-js-actual">Checking…</span> (<span id="bh-asset-diag-js-status">Pending</span>)</div></div>
+            </div>
+            <div id="bh-asset-diag-remediation" class="bh-alert bh-alert-warning" style="display:none; margin-top:10px;">
+              <strong>Recommended Corrective Action:</strong>
+              <span id="bh-asset-diag-remediation-text"></span>
+            </div>
+          </div>
+        </div>
+        <script>
+          (function () {
+            function sha256HexFallback(bytes) {
+              var K = [
+                0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+                0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+                0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+                0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+                0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+                0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+                0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+                0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+              ];
+              var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+              var l = bytes.length;
+              var bitLen = l * 8;
+              var paddedLen = Math.ceil((l + 9) / 64) * 64;
+              var msg = new Uint8Array(paddedLen);
+              msg.set(bytes);
+              msg[l] = 0x80;
+              var dv = new DataView(msg.buffer);
+              dv.setUint32(paddedLen - 4, bitLen >>> 0, false);
+              dv.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+              var w = new Uint32Array(64);
+              function rotr(n, x) { return (x >>> n) | (x << (32 - n)); }
+              for (var off = 0; off < paddedLen; off += 64) {
+                for (var i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+                for (var i = 16; i < 64; i++) {
+                  var s0 = rotr(7, w[i - 15]) ^ rotr(18, w[i - 15]) ^ (w[i - 15] >>> 3);
+                  var s1 = rotr(17, w[i - 2]) ^ rotr(19, w[i - 2]) ^ (w[i - 2] >>> 10);
+                  w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+                }
+                var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+                for (var i = 0; i < 64; i++) {
+                  var S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+                  var ch = (e & f) ^ ((~e) & g);
+                  var temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+                  var S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+                  var maj = (a & b) ^ (a & c) ^ (b & c);
+                  var temp2 = (S0 + maj) >>> 0;
+                  h = g; g = f; f = e; e = (d + temp1) >>> 0; d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+                }
+                H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+                H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+              }
+              return H.map(function (v) { return v.toString(16).padStart(8, '0'); }).join('');
+            }
+            async function sha256Prefix12(buf) {
+              if (window.crypto && window.crypto.subtle) {
+                var digest = await window.crypto.subtle.digest('SHA-256', buf);
+                return Array.from(new Uint8Array(digest)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('').slice(0, 12);
+              }
+              return sha256HexFallback(new Uint8Array(buf)).slice(0, 12);
+            }
+            async function checkOne(url, expected, actualEl, statusEl) {
+              try {
+                var res = await fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+                if (!res.ok) {
+                  actualEl.textContent = 'HTTP ' + res.status;
+                  statusEl.textContent = 'Mismatch';
+                  return false;
+                }
+                var hash = await sha256Prefix12(await res.arrayBuffer());
+                actualEl.textContent = hash;
+                var ok = hash === expected;
+                statusEl.textContent = ok ? 'Match' : 'Mismatch';
+                return ok;
+              } catch (err) {
+                actualEl.textContent = 'Fetch Error';
+                statusEl.textContent = 'Mismatch';
+                return false;
+              }
+            }
+            window.runBhAssetDeliveryCheck = async function () {
+              var panel = document.getElementById('bh-asset-diag-panel');
+              if (!panel) return;
+              var base = panel.getAttribute('data-asset-base') || '';
+              var expCss = panel.getAttribute('data-expected-css') || '';
+              var expJs = panel.getAttribute('data-expected-js') || '';
+              var overallEl = document.getElementById('bh-asset-diag-overall');
+              var timeEl = document.getElementById('bh-asset-diag-time');
+              var remEl = document.getElementById('bh-asset-diag-remediation');
+              var remText = document.getElementById('bh-asset-diag-remediation-text');
+              overallEl.className = 'bh-badge bh-badge-neutral';
+              overallEl.textContent = 'Checking…';
+              var cssOk = await checkOne(base + '/css/baskethunt.css', expCss, document.getElementById('bh-asset-diag-css-actual'), document.getElementById('bh-asset-diag-css-status'));
+              var jsOk = await checkOne(base + '/js/cms.js', expJs, document.getElementById('bh-asset-diag-js-actual'), document.getElementById('bh-asset-diag-js-status'));
+              timeEl.textContent = new Date().toISOString();
+              if (cssOk && jsOk) {
+                overallEl.className = 'bh-badge bh-badge-success';
+                overallEl.textContent = 'Match';
+                remEl.style.display = 'none';
+              } else {
+                overallEl.className = 'bh-badge bh-badge-danger';
+                overallEl.textContent = 'Mismatch';
+                remText.textContent = 'Delivered asset checksums do not match the active release. Verify your reverse proxy (OpenLiteSpeed/Nginx) forwards /cms-assets/* directly to Node.js without serving stale document-root files, then restart the CMS or hard-refresh.';
+                remEl.style.display = 'block';
+              }
+            };
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', window.runBhAssetDeliveryCheck);
+            } else {
+              window.runBhAssetDeliveryCheck();
+            }
+          })();
+        </script>
+        {% endif %}
         {% if deployLogs and deployLogs.length > 0 %}
         <div class="bh-log-box" style="max-height:240px; overflow:auto; margin-bottom:14px;">
           {% for d in deployLogs %}
@@ -677,6 +811,7 @@
           <select class="bh-select" name="auth_method">
             <option value="pat" {% if gitAuth.authMethod == 'pat' %}selected{% endif %}>Read-Only Access Token (HTTPS)</option>
             <option value="deploy_key" {% if gitAuth.authMethod == 'deploy_key' %}selected{% endif %}>Dedicated Read-Only SSH Key</option>
+            <option value="git_remote" {% if gitAuth.authMethod == 'git_remote' %}selected{% endif %}>Configured Git Remote</option>
           </select>
         </div>
         <div class="bh-field">

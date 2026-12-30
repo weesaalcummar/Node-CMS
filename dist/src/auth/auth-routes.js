@@ -103,7 +103,7 @@ export function registerAuthRoutes(app, ctx) {
             safeSamlBanner(ctx),
         ]);
         const notice = query.message === 'logged_out'
-            ? 'You have been signed out safely.'
+            ? 'Signed out successfully.'
             : query.message === 'logged_out_everywhere'
                 ? 'All active sessions across all applications have been revoked.'
                 : null;

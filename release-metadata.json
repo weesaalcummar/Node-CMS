@@ -1,24 +1,15 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "releaseDate": "2026-12-27",
-  "releaseTitle": "Performance, Media Optimization and UI Refinement",
-  "releaseType": "Minor",
-  "summary": "Introduces automatic local Sharp WebP image optimization and variant delivery, enterprise context and asset caching improvements, compact sidebar geometry, combined skeleton + circular preloader, branded maintenance page, and Update Center progress lifecycle fixes.",
-  "newFeatures": [
-    "Automatic local image optimization to WebP with responsive avatar, Media Library, branding, and website variants.",
-    "Background regeneration for existing unoptimized images and per-item Re-optimize Image action with savings metrics.",
-    "Automatic content-fingerprinted cache invalidation for CSS, JS, and optimized image variants."
-  ],
+  "releaseTitle": "Login Page and Sidebar UI Refinements",
+  "releaseType": "Patch",
+  "summary": "Refines the login and authentication card branding by placing the organization logo cleanly inside the card, and adjusts desktop sidebar menu heights, typography, and natural text wrapping.",
+  "newFeatures": [],
   "improvements": [
-    "Reduced admin page load queries via per-request deduplication and short-TTL enterprise context caching.",
-    "Refined compact enterprise sidebar spacing and heights (28-30px parent items, 26-28px submenu items).",
-    "Added combined skeleton + 150ms delayed circular orange preloader overlay for smooth page transitions.",
-    "Redesigned standalone branded maintenance page with embedded BasketHunt wordmark and 10s auto-recovery."
+    "Moved the organization/BasketHunt logo inside the white authentication card above the sign-in and MFA headings with 24px spacing and no floating box.",
+    "Adjusted desktop sidebar parent headers to 32px (11px font) and submenu items to 30px (13px font) while preserving 3px group spacing and allowing longer labels to wrap naturally."
   ],
-  "bugFixes": [
-    "Reconciled Update Center activated and completed progress states so stages 6-10 no longer stay pending at 100%.",
-    "Automatically hid completed update progress panels after verified installation."
-  ],
+  "bugFixes": [],
   "securityImprovements": [],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,

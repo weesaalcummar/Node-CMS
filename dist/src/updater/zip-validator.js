@@ -25,7 +25,7 @@ const FORBIDDEN_PATH_PATTERNS = [
 const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/;
 const S_IFMT = 0o170000;
 const S_IFLNK = 0o120000;
-export function validateArchiveEntryName(rawName) {
+export function validateArchiveEntryName(rawName, allowedTopLevel = ALLOWED_TOP_LEVEL) {
     if (!rawName || typeof rawName !== 'string') {
         throw new UpdateError('Archive contains an empty filename entry.', 'zip-validation');
     }
@@ -45,7 +45,7 @@ export function validateArchiveEntryName(rawName) {
     const clean = normalized.replace(/\/+$/, '');
     const parts = clean.split('/');
     const top = parts[0] || '';
-    if (!ALLOWED_TOP_LEVEL.has(top)) {
+    if (!allowedTopLevel.has(top)) {
         throw new UpdateError(`Unexpected top-level archive path "${top}" (not in allowlist).`, 'zip-validation');
     }
     for (const pat of FORBIDDEN_PATH_PATTERNS) {
@@ -65,7 +65,7 @@ function isSymlinkEntry(entry) {
  * strict security checks against traversal, symlinks, zip bombs, duplicate entries,
  * excessive file counts, and forbidden protected paths.
  */
-export function extractAndValidateZip(zipPath, targetDir) {
+export function extractAndValidateZip(zipPath, targetDir, options) {
     return new Promise((resolve, reject) => {
         fs.mkdirSync(targetDir, { recursive: true, mode: 0o750 });
         const seen = new Set();
@@ -101,7 +101,7 @@ export function extractAndValidateZip(zipPath, targetDir) {
                         throw new UpdateError(`Archive contains forbidden symbolic link: "${entry.fileName}"`, 'zip-validation');
                     }
                     const isDir = entry.fileName.endsWith('/');
-                    const cleanName = validateArchiveEntryName(entry.fileName);
+                    const cleanName = validateArchiveEntryName(entry.fileName, options?.allowedTopLevel);
                     if (seen.has(cleanName.toLowerCase())) {
                         throw new UpdateError(`Archive contains duplicate entry: "${cleanName}"`, 'zip-validation');
                     }

@@ -345,27 +345,26 @@ export class UpdateEngine {
                 throw new UpdateError('Package is missing release/ directory.', 'staging');
             }
             releaseDestDir = resolveConfinedPath(this.opts.paths.releasesRoot, toVersion);
-            if (fs.existsSync(releaseDestDir)) {
-                // Keep a timestamped copy only if reinstalling same version during test
-                const tempSwap = resolveConfinedPath(this.opts.paths.tempDir, `old_rel_${toVersion}_${Date.now()}`);
-                fs.renameSync(releaseDestDir, tempSwap);
-                removeDirectorySafe(tempSwap, this.opts.paths.tempDir);
-            }
             fs.mkdirSync(this.opts.paths.releasesRoot, { recursive: true, mode: 0o750 });
-            fs.cpSync(releaseSrc, releaseDestDir, { recursive: true, force: true });
-            await this.logJob(jobId, 'info', 'staging', `Staged release v${toVersion} into isolated releases/${toVersion}/ directory.`);
+            // Stage into an isolated sibling temp dir so existing release is never destroyed before validation/migrations (UPD-03)
+            const stageTempDir = resolveConfinedPath(this.opts.paths.releasesRoot, `.staging-${toVersion}-${Date.now()}`);
+            fs.cpSync(releaseSrc, stageTempDir, { recursive: true, force: true });
+            await this.logJob(jobId, 'info', 'staging', `Staged release v${toVersion} into temporary isolated staging directory.`);
             // Step 19: Validate staged release integrity
             await this.updateJob(jobId, { stage: 'validate-release', progress: 65 });
-            const stagedFiles = fs.readdirSync(releaseDestDir);
+            const stagedFiles = fs.readdirSync(stageTempDir);
             if (stagedFiles.length === 0) {
+                removeDirectorySafe(stageTempDir, this.opts.paths.releasesRoot);
                 throw new UpdateError('Staged release directory is empty.', 'validate-release');
             }
             // Verify release metadata marker if present
-            const releaseMetaPath = path.join(releaseDestDir, 'release.json');
+            let releaseMeta = {};
+            const releaseMetaPath = path.join(stageTempDir, 'release.json');
             if (fs.existsSync(releaseMetaPath)) {
-                const meta = JSON.parse(fs.readFileSync(releaseMetaPath, 'utf8'));
-                if (meta.version && meta.version !== toVersion) {
-                    throw new UpdateError(`Release metadata version mismatch: expected ${toVersion}, got ${meta.version}.`, 'validate-release');
+                releaseMeta = JSON.parse(fs.readFileSync(releaseMetaPath, 'utf8'));
+                if (releaseMeta.version && releaseMeta.version !== toVersion) {
+                    removeDirectorySafe(stageTempDir, this.opts.paths.releasesRoot);
+                    throw new UpdateError(`Release metadata version mismatch: expected ${toVersion}, got ${releaseMeta.version}.`, 'validate-release');
                 }
             }
             await this.logJob(jobId, 'info', 'validate-release', 'Staged release validation passed.');
@@ -376,26 +375,43 @@ export class UpdateEngine {
             if (migrations.length > 0) {
                 migrationsRan = true;
                 const engine = new MigrationEngine(db, this.opts.paths.updateStateDir);
-                const migRes = await engine.runUp(migrations);
+                let migRes;
+                try {
+                    migRes = await engine.runUp(migrations);
+                }
+                catch (migErr) {
+                    removeDirectorySafe(stageTempDir, this.opts.paths.releasesRoot);
+                    throw migErr;
+                }
                 await this.logJob(jobId, 'info', 'migrations', `Executed migrations: applied=[${migRes.applied.join(', ') || 'none'}] skipped=[${migRes.skipped.join(', ') || 'none'}]`);
             }
             else {
                 await this.logJob(jobId, 'info', 'migrations', 'No database migrations required for this package.');
             }
-            // Step 21: Activate new release pointer atomically
-            await this.updateJob(jobId, { stage: 'activate', progress: 86 });
-            // Ensure previous release reference exists inside releases/<fromVersion> if running from root
-            const prevReleaseDir = resolveConfinedPath(this.opts.paths.releasesRoot, fromVersion);
-            if (!fs.existsSync(prevReleaseDir)) {
-                fs.mkdirSync(prevReleaseDir, { recursive: true, mode: 0o750 });
-                atomicWriteJson(path.join(prevReleaseDir, 'release.json'), {
-                    product: 'baskethunt-cms',
-                    version: fromVersion,
-                    recordedAt: new Date().toISOString(),
-                    note: 'Baseline version snapshot prior to upgrade',
-                }, 0o640);
+            // Swap validated staging directory into releases/<toVersion> atomically (UPD-03)
+            let backupPrevReleaseDir = null;
+            if (fs.existsSync(releaseDestDir)) {
+                backupPrevReleaseDir = resolveConfinedPath(this.opts.paths.tempDir, `old_rel_${toVersion}_${Date.now()}`);
+                fs.renameSync(releaseDestDir, backupPrevReleaseDir);
             }
-            this.opts.releaseManager.switchReleaseAtomic(toVersion, actorEmail);
+            try {
+                fs.renameSync(stageTempDir, releaseDestDir);
+                if (backupPrevReleaseDir)
+                    removeDirectorySafe(backupPrevReleaseDir, this.opts.paths.tempDir);
+            }
+            catch (swapErr) {
+                if (backupPrevReleaseDir && fs.existsSync(backupPrevReleaseDir) && !fs.existsSync(releaseDestDir)) {
+                    fs.renameSync(backupPrevReleaseDir, releaseDestDir);
+                }
+                removeDirectorySafe(stageTempDir, this.opts.paths.releasesRoot);
+                throw swapErr;
+            }
+            // Step 21: Activate new release pointer atomically (preserving commit SHAs when present)
+            await this.updateJob(jobId, { stage: 'activate', progress: 86 });
+            this.opts.releaseManager.switchReleaseAtomic(toVersion, actorEmail, undefined, {
+                productionCommitSha: releaseMeta.productionCommitSha,
+                sourceCommitSha: releaseMeta.sourceCommitSha,
+            });
             activatedPointer = true;
             await this.logJob(jobId, 'info', 'activate', `Atomically switched current-release.json to v${toVersion}.`);
             // Step 23: Execute health check verification BEFORE committing
@@ -530,6 +546,27 @@ export class UpdateEngine {
             await db.query(`INSERT INTO ${db.table('update_jobs')}
           (job_id, package_file, from_version, to_version, action, status, stage, progress, backup_id, error_message, started_by, started_at, completed_at)
          VALUES (?, ?, ?, ?, 'rollback', 'running', 'restoring-backup', 30, ?, NULL, ?, ?, NULL)`, [jobId, backup.file_path, fromVersion, targetVersion, backupId, actorEmail, startedAt]);
+            // Verify target release exists (exact version dir, previous release pointer, registry match, or root install) (UPD-03)
+            const prevPtrVer = this.opts.releaseManager.getPreviousVersion();
+            const hasMatchingRelease = this.opts.releaseManager.releaseExists(targetVersion) ||
+                (Boolean(prevPtrVer) && this.opts.releaseManager.releaseExists(prevPtrVer)) ||
+                this.opts.releaseManager.listAvailableReleases().some((relId) => {
+                    const entry = this.opts.releaseManager.getRegistryEntry(relId);
+                    return entry?.version === targetVersion || relId.startsWith(`${targetVersion}-`);
+                });
+            if (!hasMatchingRelease) {
+                const rootPkg = path.join(this.opts.paths.appRoot, 'package.json');
+                let rootVer = null;
+                try {
+                    rootVer = fs.existsSync(rootPkg) ? JSON.parse(fs.readFileSync(rootPkg, 'utf8')).version : null;
+                }
+                catch {
+                    rootVer = null;
+                }
+                if (targetVersion !== rootVer) {
+                    throw new UpdateError(`Rollback target release "${targetVersion}" is missing from releases/ and does not match the root installation.`, 'rollback-validate');
+                }
+            }
             // Restore database & config snapshot (keep current session alive)
             const restored = await this.opts.backupService.restoreBackup(backupId, {
                 restoreConfig: true,
@@ -538,8 +575,12 @@ export class UpdateEngine {
             // Reload stored config cache
             this.opts.configStore.load();
             this.opts.configStore.update({ version: targetVersion });
-            // Atomically switch release pointer back
-            this.opts.releaseManager.switchReleaseAtomic(targetVersion, actorEmail, `Manual rollback from v${fromVersion} using backup ${backupId}`);
+            // Atomically switch release pointer back preserving commit SHAs if available
+            const prevEntry = this.opts.releaseManager.getRegistryEntry(targetVersion);
+            this.opts.releaseManager.switchReleaseAtomic(targetVersion, actorEmail, `Manual rollback from v${fromVersion} using backup ${backupId}`, {
+                productionCommitSha: prevEntry?.productionCommitSha,
+                sourceCommitSha: prevEntry?.sourceCommitSha,
+            });
             // Health verification
             const ping = await db.ping();
             if (!ping.ok) {

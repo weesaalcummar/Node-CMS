@@ -6,9 +6,10 @@ import { consumeRecoveryCode, verifyTotpCode } from '../auth/totp.js';
 import { buildEnterpriseViewData, requireSuperAdmin } from '../enterprise/enterprise-context.js';
 import { formatFingerprint, parseAndValidateEd25519PublicKey } from './crypto.js';
 import { ConflictError, ValidationError } from '../core/errors.js';
+import { BoundedTtlMap } from '../core/bounded-cache.js';
 const KEY_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const KEY_RATE_LIMIT_MAX_OPS = 25;
-const keyRateBuckets = new Map();
+const keyRateBuckets = new BoundedTtlMap(1000, KEY_RATE_LIMIT_WINDOW_MS);
 function checkKeyMutationRateLimit(actorKey) {
     const now = Date.now();
     const cutoff = now - KEY_RATE_LIMIT_WINDOW_MS;

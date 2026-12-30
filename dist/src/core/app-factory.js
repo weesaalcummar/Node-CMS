@@ -10,6 +10,7 @@ import nunjucks from 'nunjucks';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createAppPaths, ensurePrivateDirectories } from './paths.js';
+import { resolveTrustProxyConfig } from '../middleware/security.js';
 import { SUPER_ADMIN_LEGACY_GET_PREFIXES, SUPER_ADMIN_PREFIX, superAdminUrl } from './routes-registry.js';
 import { ConfigStore } from '../config/config-store.js';
 import { DatabaseManager } from '../database/database-manager.js';
@@ -41,6 +42,7 @@ import { MigrationCenterService } from '../enterprise/migration-service.js';
 import { MediaService } from '../enterprise/media-service.js';
 import { registerCommWorkerHandler } from '../enterprise/comm-email-service.js';
 import { regenerateMissingVariants } from '../enterprise/image-optimizer.js';
+import { cmsAssetUrl, getBuildFingerprint, getReleaseAssetChecksums, resolveSafeReleaseAsset, } from './release-assets.js';
 import { ACTIVE_PANEL_COOKIE } from '../enterprise/enterprise-context.js';
 import { registerContextRoutes } from '../enterprise/routes-context.js';
 import { registerModuleRoutes } from '../enterprise/routes-modules.js';
@@ -49,6 +51,8 @@ import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { PluginPackageService } from '../enterprise/plugin-package-service.js';
+import { loadActiveCompiledPlugins } from '../enterprise/plugin-runtime.js';
 import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
@@ -122,9 +126,9 @@ export async function createCmsApp(options = {}) {
     }
     const releaseManager = new ReleaseManager(paths, options.requestReload);
     const maintenance = new MaintenanceMode(paths);
-    if (existingConfig?.installed && dbManager.isConnected() && maintenance.isActive()) {
-        maintenance.disable();
-    }
+    // Do NOT unconditionally clear maintenance mode here (UPD-01):
+    // Manually enabled maintenance must be preserved across restarts.
+    // Only updater-owned maintenance is cleared by activation-queue.ts after health + active-release verification.
     const sessions = new SessionService(() => dbManager.get());
     const rateLimiter = new LoginRateLimiter(() => dbManager.get());
     const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
@@ -171,6 +175,7 @@ export async function createCmsApp(options = {}) {
     const jobsCache = new JobsAndCacheService(() => dbManager.get());
     const webhooks = new WebhookService(() => dbManager.get(), vault);
     const migrationCenter = new MigrationCenterService(paths, () => dbManager.get());
+    const pluginPackages = new PluginPackageService(paths, () => dbManager.get());
     const ctx = {
         paths,
         configStore,
@@ -192,21 +197,23 @@ export async function createCmsApp(options = {}) {
         jobsCache,
         webhooks,
         migrationCenter,
+        pluginPackages,
         media: undefined,
         bootTime: Date.now(),
     };
     ctx.media = new MediaService(ctx);
     const app = Fastify({
         logger: false,
-        trustProxy: process.env.TRUST_PROXY !== 'false',
+        trustProxy: resolveTrustProxyConfig(process.env.TRUST_PROXY),
         bodyLimit: 1024 * 1024 * 2, // 2 MB for forms/JSON; uploads stream via multipart
     });
     app.decorate('ctx', ctx);
-    // Configure Nunjucks template engine with strict automatic HTML escaping
+    // Configure Nunjucks template engine with strict automatic HTML escaping.
+    // Enable compiled template caching unless explicitly running in NODE_ENV=development (ARCH-10).
     const env = nunjucks.configure(paths.viewsDir, {
         autoescape: true,
         throwOnUndefined: false,
-        noCache: process.env.NODE_ENV !== 'production',
+        noCache: process.env.NODE_ENV === 'development',
     });
     const hashAsset = (relPath) => {
         try {
@@ -220,11 +227,17 @@ export async function createCmsApp(options = {}) {
         }
         return ctx.configStore.get()?.version || '1.1.7';
     };
+    const buildFingerprint = getBuildFingerprint(paths);
+    const assetChecksums = getReleaseAssetChecksums(paths);
+    env.addGlobal('buildFingerprint', buildFingerprint);
+    env.addGlobal('assetBaseUrl', `/cms-assets/${encodeURIComponent(buildFingerprint)}`);
+    env.addGlobal('assetChecksums', assetChecksums);
+    env.addGlobal('cmsAsset', (relPath) => cmsAssetUrl(buildFingerprint, relPath));
     env.addGlobal('assetVersions', {
-        css: hashAsset('assets/css/baskethunt.css'),
-        cmsJs: hashAsset('assets/js/cms.js'),
-        htmxJs: hashAsset('assets/js/htmx.min.js'),
-        alpineJs: hashAsset('assets/js/alpine.min.js'),
+        css: assetChecksums['css/baskethunt.css'] || hashAsset('assets/css/baskethunt.css'),
+        cmsJs: assetChecksums['js/cms.js'] || hashAsset('assets/js/cms.js'),
+        htmxJs: assetChecksums['js/htmx.min.js'] || hashAsset('assets/js/htmx.min.js'),
+        alpineJs: assetChecksums['js/alpine.min.js'] || hashAsset('assets/js/alpine.min.js'),
     });
     env.addFilter('datefmt', (val, tz = 'UTC') => formatDateTime(val, tz));
     env.addFilter('shortid', (val, len = 12) => (val ? String(val).slice(0, len) : '—'));
@@ -260,6 +273,7 @@ export async function createCmsApp(options = {}) {
             },
         },
         crossOriginEmbedderPolicy: false,
+        referrerPolicy: { policy: 'same-origin' },
         hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
     });
     await app.register(fastifyCompress, {
@@ -284,16 +298,27 @@ export async function createCmsApp(options = {}) {
         prefixAvoidTrailingSlash: true,
         wildcard: false,
         decorateReply: false,
-        maxAge: process.env.NODE_ENV === 'production' ? '30d' : '1d',
+        maxAge: process.env.NODE_ENV === 'production' ? '30d' : '7d',
         setHeaders: (res, filePath) => {
             if (/\.(css|js|svg|png|webp|woff2?)$/i.test(filePath)) {
-                res.header('Cache-Control', 'public, max-age=604800');
+                res.header('Cache-Control', process.env.NODE_ENV === 'production' ? 'public, max-age=2592000' : 'public, max-age=604800');
             }
         },
     });
     // Global request lifecycle: block private paths, handle maintenance, attach session
     app.addHook('onRequest', async (req, reply) => {
         const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+        // Fast-path bypass for immutable fingerprinted assets, static assets, and liveness probes (ARCH-02)
+        if (urlPath.startsWith('/cms-assets/') ||
+            urlPath.startsWith('/assets/') ||
+            urlPath === '/livez' ||
+            urlPath === '/readyz') {
+            if (urlPath === '/livez' || urlPath === '/readyz') {
+                reply.header('X-Robots-Tag', 'noindex, nofollow');
+                reply.header('Cache-Control', 'no-store, private');
+            }
+            return;
+        }
         // Hard block attempts to probe internal/private/source files
         const blockedPrefixes = [
             '/private',
@@ -318,12 +343,12 @@ export async function createCmsApp(options = {}) {
                 message: 'The requested resource does not exist.',
             });
         }
-        if (urlPath !== '/' && !urlPath.startsWith('/public/') && !urlPath.startsWith('/assets/') &&
+        if (urlPath !== '/' && !urlPath.startsWith('/public/') && !urlPath.startsWith('/assets/') && !urlPath.startsWith('/cms-assets/') &&
             urlPath !== '/sitemap.xml' && urlPath !== '/robots.txt') {
             reply.header('X-Robots-Tag', 'noindex, nofollow');
         }
         // Never publicly cache authenticated/admin HTML pages
-        if (!urlPath.startsWith('/assets/')) {
+        if (!urlPath.startsWith('/assets/') && !urlPath.startsWith('/cms-assets/')) {
             reply.header('Cache-Control', 'no-store, private');
             reply.header('Pragma', 'no-cache');
         }
@@ -336,6 +361,7 @@ export async function createCmsApp(options = {}) {
         if (ctx.maintenance.isActive() &&
             !isHealthProbe &&
             !urlPath.startsWith('/assets/') &&
+            !urlPath.startsWith('/cms-assets/') &&
             !urlPath.startsWith('/branding/public/') &&
             !urlPath.startsWith('/media/public/') &&
             !urlPath.startsWith('/updates/jobs/') &&
@@ -348,6 +374,7 @@ export async function createCmsApp(options = {}) {
             });
         }
         if (!urlPath.startsWith('/assets/') &&
+            !urlPath.startsWith('/cms-assets/') &&
             !urlPath.startsWith('/branding/public/') &&
             !urlPath.startsWith('/media/public/') &&
             !isHealthProbe) {
@@ -423,6 +450,7 @@ export async function createCmsApp(options = {}) {
             urlPath === '/readyz' ||
             urlPath === '/api/v1/health' ||
             urlPath.startsWith('/assets/') ||
+            urlPath.startsWith('/cms-assets/') ||
             urlPath.startsWith('/branding/public/') ||
             urlPath.startsWith('/media/public/') ||
             urlPath === '/public' ||
@@ -440,9 +468,31 @@ export async function createCmsApp(options = {}) {
         if (!allowed)
             return reply;
     });
+    // Dedicated release-aware asset delivery route (bypasses upstream /assets/* document root caches)
+    app.get('/cms-assets/:fingerprint/*', async (req, reply) => {
+        const params = req.params;
+        if (!params.fingerprint || params.fingerprint !== buildFingerprint) {
+            return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Asset fingerprint mismatch or expired release.' });
+        }
+        const asset = resolveSafeReleaseAsset(paths, params['*'] || '');
+        if (!asset) {
+            return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Asset not found.' });
+        }
+        if (req.headers['if-none-match'] === asset.etag) {
+            return reply.code(304).send();
+        }
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('ETag', asset.etag);
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+        if (asset.mimeType === 'image/svg+xml') {
+            reply.header('Content-Security-Policy', 'sandbox');
+        }
+        const stream = fs.createReadStream(asset.filePath);
+        return reply.type(asset.mimeType).send(stream);
+    });
     // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
     // Notice fastifyStatic serves from paths.publicDir + '/assets/'
-    app.get('/favicon.ico', async (_req, reply) => reply.redirect('/assets/images/site-icon.svg'));
+    app.get('/favicon.ico', async (_req, reply) => reply.redirect(cmsAssetUrl(buildFingerprint, 'images/site-icon.svg')));
     // Register modular route groups
     registerCommWorkerHandler(ctx);
     registerInstallerRoutes(app, ctx);
@@ -460,15 +510,40 @@ export async function createCmsApp(options = {}) {
     registerApiRoutes(app, ctx);
     registerTenantAdminRoutes(app, ctx);
     registerPublicGatewayRoutes(app, ctx);
+    await loadActiveCompiledPlugins(app, ctx, ctx.pluginPackages);
     if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
         autoUpdateScheduler.start();
     }
-    const jobWorkerTimer = setInterval(() => {
-        if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
-            void ctx.jobsCache.processNextBatch(5).catch(() => { });
-        }
-    }, Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '2000'));
-    jobWorkerTimer.unref?.();
+    const baseWorkerIntervalMs = Number(process.env.BH_JOB_WORKER_INTERVAL_MS || '2000');
+    const maxIdleWorkerIntervalMs = Math.max(baseWorkerIntervalMs, 15_000);
+    let currentWorkerDelayMs = baseWorkerIntervalMs;
+    let jobWorkerStopped = false;
+    let jobWorkerTimer = null;
+    const scheduleNextJobPoll = (delayMs) => {
+        if (jobWorkerStopped)
+            return;
+        jobWorkerTimer = setTimeout(async () => {
+            if (jobWorkerStopped)
+                return;
+            let processed = 0;
+            if (ctx.configStore.isInstalled() && dbManager.isConnected()) {
+                try {
+                    const res = await ctx.jobsCache.processNextBatch(5);
+                    processed = Number(res?.processed || 0);
+                }
+                catch {
+                    // ignore transient worker error
+                }
+            }
+            currentWorkerDelayMs =
+                processed > 0
+                    ? baseWorkerIntervalMs
+                    : Math.min(maxIdleWorkerIntervalMs, Math.round(currentWorkerDelayMs * 1.5));
+            scheduleNextJobPoll(currentWorkerDelayMs);
+        }, delayMs);
+        jobWorkerTimer.unref?.();
+    };
+    scheduleNextJobPoll(baseWorkerIntervalMs);
     const imageBackfillTimer = setTimeout(() => {
         if (process.env.BH_DISABLE_IMAGE_BACKFILL !== 'true' && ctx.configStore.isInstalled() && dbManager.isConnected()) {
             void regenerateMissingVariants(ctx, { batchSize: 10 }).catch(() => { });
@@ -476,7 +551,9 @@ export async function createCmsApp(options = {}) {
     }, 8000);
     imageBackfillTimer.unref?.();
     app.addHook('onClose', async () => {
-        clearInterval(jobWorkerTimer);
+        jobWorkerStopped = true;
+        if (jobWorkerTimer)
+            clearTimeout(jobWorkerTimer);
         clearTimeout(imageBackfillTimer);
         autoUpdateScheduler.stop();
     });
@@ -518,6 +595,7 @@ export async function createCmsApp(options = {}) {
     });
     // Fix fastifyStatic mount path carefully: verify files exist under public/assets
     app.addHook('onClose', async () => {
+        await logger.flush();
         await dbManager.close();
     });
     return { app, ctx };

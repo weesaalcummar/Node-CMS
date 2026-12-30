@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
+import { cmsAssetUrl } from '../core/release-assets.js';
+import { BoundedTtlMap } from '../core/bounded-cache.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
+import { getLoadedCompiledPluginMenus } from './plugin-runtime.js';
 export const ACTIVE_TENANT_COOKIE = 'bh_cms_tenant';
 export const ACTIVE_PANEL_COOKIE = 'bh_cms_panel';
 export function computeInitials(name) {
@@ -14,17 +17,15 @@ export function computeInitials(name) {
     return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
 const CONTEXT_CACHE_TTL_MS = 10_000;
-const settingsValueCache = new Map();
-const brandingRowCache = new Map();
-const enterpriseMetaCache = new Map();
+const MISSING_SETTING = Symbol('MISSING_SETTING');
+const settingsValueCache = new BoundedTtlMap(500, CONTEXT_CACHE_TTL_MS);
+const brandingRowCache = new BoundedTtlMap(250, CONTEXT_CACHE_TTL_MS);
+const enterpriseMetaCache = new BoundedTtlMap(500, CONTEXT_CACHE_TTL_MS);
 const requestViewDataCache = new WeakMap();
+const requestActiveTenantCache = new WeakMap();
 export function invalidateEnterpriseContextCache(prefix) {
     if (prefix) {
-        for (const k of Array.from(enterpriseMetaCache.keys())) {
-            if (k.includes(prefix)) {
-                enterpriseMetaCache.delete(k);
-            }
-        }
+        enterpriseMetaCache.deleteMatching((k) => k.includes(prefix));
     }
     else {
         enterpriseMetaCache.clear();
@@ -32,11 +33,7 @@ export function invalidateEnterpriseContextCache(prefix) {
 }
 export function invalidateSettingsCache(key) {
     if (key) {
-        for (const k of Array.from(settingsValueCache.keys())) {
-            if (k === key || k.endsWith(`:${key}`)) {
-                settingsValueCache.delete(k);
-            }
-        }
+        settingsValueCache.deleteMatching((k) => k === key || k.endsWith(`:${key}`));
     }
     else {
         settingsValueCache.clear();
@@ -44,11 +41,7 @@ export function invalidateSettingsCache(key) {
 }
 export function invalidateBrandingCache(tenantId) {
     if (tenantId) {
-        for (const k of Array.from(brandingRowCache.keys())) {
-            if (k === tenantId || k.endsWith(`:${tenantId}`)) {
-                brandingRowCache.delete(k);
-            }
-        }
+        brandingRowCache.deleteMatching((k) => k === tenantId || k.endsWith(`:${tenantId}`));
     }
     else {
         brandingRowCache.clear();
@@ -59,16 +52,19 @@ export async function getSettingValue(ctx, key, fallback) {
         return fallback;
     const cacheKey = `${ctx.paths.appRoot}:${key}`;
     const hit = settingsValueCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-        return hit.value;
+    if (hit !== undefined) {
+        return hit === MISSING_SETTING ? fallback : hit;
     }
     const db = ctx.dbManager.get();
     const res = await db.query(`SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`, [key]);
-    const val = res.rows[0]?.setting_value ?? fallback;
     if (res.rows[0]) {
-        settingsValueCache.set(cacheKey, { value: val, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+        const val = res.rows[0].setting_value;
+        settingsValueCache.set(cacheKey, val, CONTEXT_CACHE_TTL_MS);
+        return val;
     }
-    return val;
+    // Negative cache missing keys briefly to avoid repeated DB lookups (DB-12)
+    settingsValueCache.set(cacheKey, MISSING_SETTING, CONTEXT_CACHE_TTL_MS);
+    return fallback;
 }
 export async function setSettingValue(ctx, key, value, group) {
     const db = ctx.dbManager.get();
@@ -80,7 +76,7 @@ export async function setSettingValue(ctx, key, value, group) {
     else {
         await db.query(`INSERT INTO ${db.table('settings')} (setting_key, setting_value, setting_group, updated_at) VALUES (?, ?, ?, ?)`, [key, value, group, now]);
     }
-    settingsValueCache.set(`${ctx.paths.appRoot}:${key}`, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+    settingsValueCache.set(`${ctx.paths.appRoot}:${key}`, value, CONTEXT_CACHE_TTL_MS);
 }
 export async function getOperatingMode(ctx) {
     const val = await getSettingValue(ctx, 'operating_mode', 'single_tenant');
@@ -104,23 +100,32 @@ export async function getAuthorizedTenants(ctx, adminId, role) {
 }
 export async function resolveActiveTenant(req, ctx) {
     const session = req.cmsSession;
-    const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
     const requestedId = String(session.activeTenantId || req.cookies?.[ACTIVE_TENANT_COOKIE] || '').trim();
-    const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
-    if (matched) {
-        return { activeTenant: matched, authorizedTenants };
+    const cacheKey = `${session.adminId}:${session.role}:${requestedId}`;
+    const cached = requestActiveTenantCache.get(req);
+    if (cached && cached.key === cacheKey) {
+        return cached.promise;
     }
-    const fallback = authorizedTenants[0] || {
-        tenant_id: PRIMARY_TENANT_ID,
-        name: ctx.configStore.get()?.siteName || 'Primary Organization',
-        slug: 'primary-organization',
-        status: 'active',
-        is_primary: 1,
-        central_ref: null,
-        contact_email: session.email,
-        created_at: new Date().toISOString(),
-    };
-    return { activeTenant: fallback, authorizedTenants };
+    const promise = (async () => {
+        const authorizedTenants = await getAuthorizedTenants(ctx, session.adminId, session.role);
+        const matched = authorizedTenants.find((t) => t.tenant_id === requestedId);
+        if (matched) {
+            return { activeTenant: matched, authorizedTenants };
+        }
+        const fallback = authorizedTenants[0] || {
+            tenant_id: PRIMARY_TENANT_ID,
+            name: ctx.configStore.get()?.siteName || 'Primary Organization',
+            slug: 'primary-organization',
+            status: 'active',
+            is_primary: 1,
+            central_ref: null,
+            contact_email: session.email,
+            created_at: new Date().toISOString(),
+        };
+        return { activeTenant: fallback, authorizedTenants };
+    })();
+    requestActiveTenantCache.set(req, { key: cacheKey, promise });
+    return promise;
 }
 export function resolvePanelMode(req) {
     if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
@@ -154,8 +159,8 @@ function brandingSlotActive(ctx, tenantId, fileId, ref) {
 async function resolveTenantBrandingRow(ctx, tenantId) {
     const cacheKey = `${ctx.paths.appRoot}:${tenantId}`;
     const hit = brandingRowCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-        return hit.row;
+    if (hit !== undefined || brandingRowCache.has(cacheKey)) {
+        return hit;
     }
     const db = ctx.dbManager.get();
     let row;
@@ -187,10 +192,10 @@ async function resolveTenantBrandingRow(ctx, tenantId) {
             row = fallbackRes.rows[0];
         }
     }
-    brandingRowCache.set(cacheKey, { row, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+    brandingRowCache.set(cacheKey, row, CONTEXT_CACHE_TTL_MS);
     return row;
 }
-export async function getPublicPrimaryBranding(ctx) {
+export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
     const defaultState = {
         theme_slug: 'baskethunt-enterprise',
         primary_color: '#FF6B00',
@@ -200,8 +205,8 @@ export async function getPublicPrimaryBranding(ctx) {
         collapse_logo_ref: null,
         favicon_ref: null,
         headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
-        collapseLogoUrl: '/assets/images/logo-mark.svg',
-        faviconUrl: '/assets/images/site-icon.svg',
+        collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+        faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
         hasCustomHeaderLogo: false,
         hasCustomCollapseLogo: false,
         hasCustomFavicon: false,
@@ -209,7 +214,7 @@ export async function getPublicPrimaryBranding(ctx) {
     if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
         return defaultState;
     }
-    const primaryId = await getPrimaryTenantId(ctx.dbManager.get());
+    const primaryId = primaryTenantIdOverride ?? (await getPrimaryTenantId(ctx.dbManager.get()));
     const row = await resolveTenantBrandingRow(ctx, primaryId);
     if (!row)
         return defaultState;
@@ -229,8 +234,8 @@ export async function getPublicPrimaryBranding(ctx) {
         collapse_logo_ref: collapseRef,
         favicon_ref: faviconRef,
         headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
-        collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : '/assets/images/logo-mark.svg',
-        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : '/assets/images/site-icon.svg',
+        collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,
@@ -252,11 +257,11 @@ export async function buildEnterpriseViewData(req, ctx, overridePanel) {
 }
 async function cachedEnterpriseQuery(cacheKey, loader) {
     const hit = enterpriseMetaCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-        return hit.value;
+    if (hit !== undefined) {
+        return hit;
     }
     const value = await loader();
-    enterpriseMetaCache.set(cacheKey, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+    enterpriseMetaCache.set(cacheKey, value, CONTEXT_CACHE_TTL_MS);
     return value;
 }
 async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
@@ -305,10 +310,10 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
             : 'https://images.baskethunt.com/web-logo.png',
         collapseLogoUrl: hasCollapse
             ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
-            : '/assets/images/logo-mark.svg',
+            : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
         faviconUrl: hasFavicon
             ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-            : '/assets/images/logo-mark.svg',
+            : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,
@@ -412,6 +417,9 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
         authorizedApps: [singleApp],
         directoryApps,
         moduleLinks,
+        compiledPluginMenus: getLoadedCompiledPluginMenus().filter((m) => effectivePanelMode === 'super_admin'
+            ? m.scope === 'super_admin' || m.scope === 'both'
+            : m.scope === 'tenant_admin' || m.scope === 'both'),
         tenantAppMenus,
         activeApp: singleApp,
         activeBranding,

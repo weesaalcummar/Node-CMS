@@ -14,7 +14,7 @@ export function probeLiveness(ctx) {
         status: 'alive',
         live: true,
         product: PRODUCT_ID,
-        version: ctx.configStore.getCurrentVersion() || CMS_VERSION,
+        version: CMS_VERSION,
         uptimeSeconds: Math.floor((Date.now() - ctx.bootTime) / 1000),
         nodeVersion: process.version,
         timestamp: new Date().toISOString(),
