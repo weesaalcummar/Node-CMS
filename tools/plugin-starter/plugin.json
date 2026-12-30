@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "pluginId": "baskethunt-starter-plugin",
+  "name": "BasketHunt Starter Plugin",
+  "version": "1.0.0",
+  "publisherId": "baskethunt-dev",
+  "description": "Minimal starter template for compiled BasketHunt Enterprise CMS plugins.",
+  "entryPoint": "dist/index.js",
+  "sdkVersion": "1.0",
+  "minCmsVersion": "1.1.0",
+  "permissions": ["starter:read"],
+  "requiresRestart": true,
+  "menus": [
+    {
+      "label": "Starter App",
+      "path": "/app/baskethunt-starter-plugin",
+      "scope": "both"
+    }
+  ]
+}

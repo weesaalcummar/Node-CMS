@@ -110,6 +110,7 @@ const session = await ctx.sessions.create({ adminId: 1, ipAddress: '127.0.0.1', 
 const cookie = `bh_cms_session=${session.rawToken}`;
 
 const routes = [
+  { name: 'Public Homepage', path: '/', auth: false },
   { name: 'Login', path: '/login', auth: false },
   { name: 'Super Admin Dashboard', path: '/super-admin', auth: true },
   { name: 'Tenant Admin Dashboard', path: '/admin/users', auth: true },
@@ -138,19 +139,22 @@ function percentile(arr, p) {
 const results = [];
 try {
   for (const r of routes) {
-    // Cold request
+    // Cold request — measure TTFB BEFORE reading response body
     reqMetrics.length = 0;
     const tCold = performance.now();
     const coldRes = await fetch(`${address}${r.path}`, {
       headers: { ...(r.auth ? { cookie } : {}), 'x-prof-route': r.name },
       redirect: 'manual',
     });
-    const coldBuf = Buffer.from(await coldRes.arrayBuffer());
     const ttfbColdMs = Math.round((performance.now() - tCold) * 100) / 100;
+    const tColdDl = performance.now();
+    const coldBuf = Buffer.from(await coldRes.arrayBuffer());
+    const downloadColdMs = Math.round((performance.now() - tColdDl) * 100) / 100;
 
-    // Warm requests
+    // Warm requests — measure TTFB BEFORE reading response body, download time separately
     reqMetrics.length = 0;
     const ttfbs = [];
+    const downloads = [];
     let htmlBytes = coldBuf.length;
     let lastStatus = coldRes.status;
     for (let i = 0; i < requestsPerRoute; i++) {
@@ -160,8 +164,11 @@ try {
         redirect: 'manual',
       });
       const ttfb = performance.now() - t0;
+      const tDl = performance.now();
       const buf = Buffer.from(await res.arrayBuffer());
+      const dl = performance.now() - tDl;
       ttfbs.push(ttfb);
+      downloads.push(dl);
       htmlBytes = buf.length;
       lastStatus = res.status;
     }
@@ -182,8 +189,11 @@ try {
       serverMsMedian: percentile(srvTimes, 50),
       serverMsP95: percentile(srvTimes, 95),
       ttfbColdMs,
+      downloadColdMs,
       ttfbMedian: percentile(ttfbs, 50),
       ttfbP95: percentile(ttfbs, 95),
+      downloadMsMedian: percentile(downloads, 50),
+      downloadMsP95: percentile(downloads, 95),
       htmlBytes,
     });
   }

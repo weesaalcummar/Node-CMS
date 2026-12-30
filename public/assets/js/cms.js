@@ -206,17 +206,6 @@
       } catch (e) {}
 
       return {
-        init: function () {
-          var self = this;
-          var sync = function () {
-            var p = window.location.pathname || '/';
-            self.openGroup = resolveGroupFromPath(p);
-            syncSidebarLinks(p);
-          };
-          document.addEventListener('htmx:afterSettle', sync);
-          document.addEventListener('htmx:pushedIntoHistory', sync);
-          window.addEventListener('popstate', sync);
-        },
         sidebarOpen: false,
         sidebarCollapsed: initialCollapsed,
         openGroup: initialGroup,
@@ -229,6 +218,14 @@
         dark: document.documentElement.classList.contains('dark'),
         init: function () {
           var self = this;
+          var sync = function () {
+            var p = window.location.pathname || '/';
+            self.openGroup = resolveGroupFromPath(p);
+            syncSidebarLinks(p);
+          };
+          document.addEventListener('htmx:afterSettle', sync);
+          document.addEventListener('htmx:pushedIntoHistory', sync);
+          window.addEventListener('popstate', sync);
           self.$watch('sidebarCollapsed', function (val) {
             try {
               localStorage.setItem('bh_sidebar_collapsed', val ? '1' : '0');

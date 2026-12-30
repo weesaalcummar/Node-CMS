@@ -68,6 +68,7 @@ export interface DatabaseAdapter {
   beginTransaction(): Promise<void>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
+  withTransaction<T>(fn: (tx: DatabaseAdapter) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
