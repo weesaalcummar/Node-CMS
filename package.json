@@ -14,6 +14,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "test:e2e:plugins": "node tests/e2e/plugin-40-scenarios.mjs",
     "benchmark": "tsx tools/benchmark.ts",
     "update:keygen": "tsx tools/update-builder.ts keygen",
     "update:export-pub": "tsx tools/update-builder.ts export-pub",
