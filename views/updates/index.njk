@@ -56,6 +56,25 @@
   </div>
   {% endif %}
 
+  {% if pluginCompatibility and (pluginCompatibility.compatibleCount > 0 or pluginCompatibility.incompatible.length > 0) %}
+  <div class="bh-alert {% if pluginCompatibility.compatible %}bh-alert-ok{% else %}bh-alert-error{% endif %}" role="status" style="margin-bottom:16px; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+    <div>
+      <strong>Plugin Compatibility (Target CMS v{{ pluginCompatibility.targetCmsVersion }}):</strong>
+      {% if pluginCompatibility.compatible %}
+      <span>{{ pluginCompatibility.compatibleCount }} installed plugin(s) verified compatible. Releases, permissions, and tenant data are preserved across updates.</span>
+      {% else %}
+      <span>{{ pluginCompatibility.incompatible.length }} incompatible plugin(s) detected:</span>
+      <ul style="margin:4px 0 0; padding-left:18px; font-size:12.5px;">
+        {% for ip in pluginCompatibility.incompatible %}
+        <li><span class="mono">{{ ip.pluginId }}@{{ ip.version }}</span> — {{ ip.reason }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    <a href="/super-admin/plugins?tab=installed" class="bh-btn bh-btn-secondary bh-btn-sm">Open Plugin Center →</a>
+  </div>
+  {% endif %}
+
   {% if trustedKeys.length == 0 %}
   <section class="bh-panel" style="margin-bottom:20px; border-color:var(--orange-500, #f97316);">
     <div class="bh-panel-body" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;">

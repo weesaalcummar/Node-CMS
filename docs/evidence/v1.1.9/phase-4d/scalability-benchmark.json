@@ -1,0 +1,75 @@
+{
+  "generatedAt": "2026-12-30T21:08:13.873Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "driver": "sqlite-in-memory",
+  "results": [
+    {
+      "installedPlugins": 0,
+      "enumAndSortMs": 0.04,
+      "compatCheckMs": 0.03,
+      "fullVerifyAllMs": 0.01,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 0,
+      "rssMB": 79.11,
+      "heapUsedMB": 14.59
+    },
+    {
+      "installedPlugins": 1,
+      "enumAndSortMs": 0.2,
+      "compatCheckMs": 0.19,
+      "fullVerifyAllMs": 0.63,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 1,
+      "rssMB": 81.53,
+      "heapUsedMB": 13.4
+    },
+    {
+      "installedPlugins": 10,
+      "enumAndSortMs": 0.95,
+      "compatCheckMs": 1.05,
+      "fullVerifyAllMs": 5.85,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 10,
+      "rssMB": 86.36,
+      "heapUsedMB": 15.61
+    },
+    {
+      "installedPlugins": 25,
+      "enumAndSortMs": 2.79,
+      "compatCheckMs": 4.35,
+      "fullVerifyAllMs": 12.19,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 25,
+      "rssMB": 94.77,
+      "heapUsedMB": 21.17
+    },
+    {
+      "installedPlugins": 50,
+      "enumAndSortMs": 4.59,
+      "compatCheckMs": 5.87,
+      "fullVerifyAllMs": 21.18,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 50,
+      "rssMB": 107.89,
+      "heapUsedMB": 20.84
+    },
+    {
+      "installedPlugins": 100,
+      "enumAndSortMs": 5.94,
+      "compatCheckMs": 6.28,
+      "fullVerifyAllMs": 43.94,
+      "allVerifiedOk": true,
+      "compatOk": true,
+      "orderedCount": 100,
+      "rssMB": 139.94,
+      "heapUsedMB": 30.19
+    }
+  ]
+}
