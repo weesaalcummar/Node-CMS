@@ -42,7 +42,7 @@
   --radius-control: 7px;
   --radius-md: 10px;
   --radius-lg: 12px;
-  --sidebar-w: 236px;
+  --sidebar-w: 200px;
   --sidebar-collapsed-w: 62px;
   --topbar-h: 54px;
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -151,7 +151,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 7px 11px;
+  padding: 7px 8px;
   flex-shrink: 0;
   overflow: hidden;
   transition: padding 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -170,12 +170,12 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 .bh-brand-box-expanded {
   width: 100%;
-  height: 38px;
-  padding: 4px 10px;
+  height: 36px;
+  padding: 4px 8px;
 }
 
 .bh-brand-wordmark {
-  max-height: 28px;
+  max-height: 26px;
   max-width: 100%;
   width: auto;
   height: auto;
@@ -207,14 +207,14 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 .bh-nav {
   flex: 1;
-  padding: 8px;
+  padding: 6px;
   overflow-y: auto;
   overflow-x: hidden;
 }
 
 .bh-nav-group {
-  margin-bottom: 4px;
-  border-radius: 9px;
+  margin-bottom: 3px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   transition: background-color 150ms ease, border-color 150ms ease;
@@ -223,18 +223,18 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .bh-nav-group.is-expanded {
   background: rgba(255, 255, 255, 0.032);
   border-color: rgba(255, 255, 255, 0.055);
-  padding-bottom: 4px;
+  padding-bottom: 3px;
 }
 
 .bh-nav-group-head {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 32px;
-  padding: 5px 9px;
+  padding: 5px 7px;
   margin-bottom: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 0;
   background: transparent;
   color: #cbd5e1;
@@ -244,18 +244,18 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   color: var(--accent);
   flex-shrink: 0;
 }
 
-.bh-nav-group-icon svg { width: 14px; height: 14px; }
+.bh-nav-group-icon svg { width: 13px; height: 13px; }
 
 .bh-nav-group-label {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.028em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
   overflow: hidden;
@@ -273,24 +273,24 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   flex-shrink: 0;
 }
 
-.bh-nav-group-caret svg { width: 12px; height: 12px; }
+.bh-nav-group-caret svg { width: 11px; height: 11px; }
 
 .bh-nav-group-items {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 6px 2px 28px;
-  margin-top: 2px;
+  gap: 1.5px;
+  padding: 3px 4px 2px 18px;
+  margin-top: 1px;
 }
 
-/* Continuous 1px vertical connecting line aligned directly underneath the parent icon */
+/* Continuous 1px vertical connecting line aligned underneath the parent icon */
 .bh-nav-group-items::before {
   content: '';
   position: absolute;
-  left: 16px;
-  top: 4px;
-  bottom: 8px;
+  left: 11px;
+  top: 3px;
+  bottom: 7px;
   width: 1px;
   background: rgba(255, 255, 255, 0.14);
   pointer-events: none;
@@ -300,15 +300,15 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 30px;
-  padding: 5px 9px;
-  border-radius: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
   color: var(--chrome-muted);
   font-weight: 500;
-  font-size: 13px;
-  line-height: 1.3;
-  white-space: normal;
+  font-size: 12.5px;
+  line-height: 1.25;
+  white-space: nowrap;
   border: 1px solid transparent;
   background: transparent;
   width: 100%;
@@ -319,7 +319,9 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 .bh-nav-link span {
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bh-nav-link:hover {
@@ -385,24 +387,25 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
 .bh-sidebar-footer {
   border-top: 1px solid var(--chrome-border);
-  padding: 10px;
+  padding: 8px;
   background: #0d0f14;
 }
 
 .bh-sidebar-user {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  min-width: 0;
 }
 
 .bh-avatar-orange {
-  width: 34px;
-  height: 34px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
   background: var(--accent);
   color: #ffffff;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3416,9 +3419,10 @@ svg {
   text-overflow: ellipsis;
 }
 .bh-sidebar .bh-nav-link span {
-  white-space: normal;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 .bh-nav-group-head:focus-visible, .bh-nav-link:focus-visible,
 .bh-topbar-user:focus-visible, .bh-panel-opt:focus-visible, .bh-drawer-link:focus-visible {
