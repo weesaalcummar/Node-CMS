@@ -17,6 +17,7 @@ import { registerUpdateSecurityRoutes } from './update-security-routes.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import { buildEnterpriseViewData } from '../enterprise/enterprise-context.js';
 import { requirePermission } from '../enterprise/rbac-service.js';
+import { checkCmsCompatibility } from '../enterprise/plugin-hardening.js';
 import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from './release-catalog.js';
 
 export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -356,12 +357,18 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     }));
 
     const verifiedRunningAfterActivate = isVerifiedComplete;
+    const targetCompatVersion =
+      incomingBuilds.length > 0 && semver.valid(incomingBuilds[incomingBuilds.length - 1]!.version)
+        ? String(incomingBuilds[incomingBuilds.length - 1]!.version)
+        : installedVersion;
+    const pluginCompatibility = checkCmsCompatibility(ctx.pluginPackages, targetCompatVersion);
 
     const query = req.query as { status?: string; error?: string };
     return reply.view('updates/index.njk', {
       title: `Update Center · ${PRODUCT_NAME}`,
       activeNav: 'updates',
       installedVersion,
+      pluginCompatibility,
       session,
       ...enterprise,
       csrfToken: session.csrfToken,

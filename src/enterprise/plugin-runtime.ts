@@ -14,6 +14,7 @@ import {
   verifyInstalledPackage,
 } from './plugin-hardening.js';
 import type { PluginCurrentPointer, PluginPackageService } from './plugin-package-service.js';
+import { hasPluginPermission } from './plugin-permissions.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 
 export interface PluginRegisteredMenu {
@@ -34,6 +35,8 @@ export interface PluginSdkContext {
   readonly requireAuth: (req: FastifyRequest, reply: FastifyReply) => boolean;
   readonly requireCsrf: (req: FastifyRequest, token: string) => void;
   readonly resolveTenant: (req: FastifyRequest) => ReturnType<typeof resolveActiveTenant>;
+  readonly hasPermission: (req: FastifyRequest, permissionCode: string) => Promise<boolean>;
+  readonly requirePermission: (req: FastifyRequest, reply: FastifyReply, permissionCode: string) => Promise<boolean>;
   readonly registerRoute: (
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     routePath: string,
@@ -267,6 +270,33 @@ async function loadSingleCompiledPlugin(
       requireAuth: (req, reply) => requireAuth(req, reply, ctx),
       requireCsrf: (req, token) => requireValidCsrf(req, token),
       resolveTenant: (req) => resolveActiveTenant(req, ctx),
+      hasPermission: async (req, permissionCode) => {
+        if (!req.cmsSession) return false;
+        const { activeTenant } = await resolveActiveTenant(req, ctx);
+        return await hasPluginPermission(ctx.dbManager.get(), {
+          role: req.cmsSession.role,
+          tenantId: activeTenant.tenant_id,
+          pluginId: manifest.pluginId,
+          permissionCode,
+        });
+      },
+      requirePermission: async (req, reply, permissionCode) => {
+        if (!requireAuth(req, reply, ctx)) return false;
+        const { activeTenant } = await resolveActiveTenant(req, ctx);
+        const ok = await hasPluginPermission(ctx.dbManager.get(), {
+          role: req.cmsSession!.role,
+          tenantId: activeTenant.tenant_id,
+          pluginId: manifest.pluginId,
+          permissionCode,
+        });
+        if (!ok) {
+          void reply.code(403).send({
+            error: `Forbidden: missing plugin permission "${permissionCode}" for "${manifest.pluginId}".`,
+          });
+          return false;
+        }
+        return true;
+      },
       onCleanup: (fn) => {
         cleanupCallbacks.push({ pluginId: manifest.pluginId, fn });
       },

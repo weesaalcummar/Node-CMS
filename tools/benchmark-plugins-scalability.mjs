@@ -62,7 +62,7 @@ async function createPluginZip(outPath, pluginId, keyId, privPem) {
   });
 }
 
-const counts = [0, 1, 10, 25];
+const counts = [0, 1, 10, 25, 50, 100];
 const results = [];
 
 for (const count of counts) {
@@ -124,7 +124,7 @@ for (const count of counts) {
   }
 }
 
-const outFile = path.resolve('docs/evidence/v1.1.9/phase-4c/scalability-benchmark.json');
+const outFile = path.resolve('docs/evidence/v1.1.9/phase-4d/scalability-benchmark.json');
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 const report = {
   generatedAt: new Date().toISOString(),

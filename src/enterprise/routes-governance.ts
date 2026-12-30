@@ -37,6 +37,13 @@ import {
   verifyInstalledPackage,
   withPluginOperationLock,
 } from './plugin-hardening.js';
+import {
+  buildPermissionCatalog,
+  DEFAULT_PLUGIN_ROLES,
+  getRolePluginPermissionsMap,
+  resetRolePluginPermissions,
+  setRolePluginPermissions,
+} from './plugin-permissions.js';
 import { PluginManifestSchema, type CompiledPluginManifest, type PluginCurrentPointer, type PluginSignatureEnvelope } from './plugin-package-service.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 import {
@@ -66,7 +73,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
     const db = ctx.dbManager.get();
-    const query = req.query as { tab?: string; status?: string; error?: string; staged?: string };
+    const query = req.query as { tab?: string; status?: string; error?: string; staged?: string; perm_plugin?: string; perm_tenant?: string; perm_role?: string };
     const tab = String(query.tab || 'overview');
 
     const [enterprise, pluginsRes, reportsRes, opsRes, auditsRes, trustedPublishers, pluginHistory, tenantsRes, assignmentsRes, pluginOperationsRes] =
@@ -147,6 +154,17 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
 
     const approvedCatalog = Object.values(APPROVED_CATALOG_MANIFESTS);
 
+    // Load granular plugin permission matrix state
+    const permPluginId = String(query.perm_plugin || compiledPlugins[0]?.pluginId || '');
+    const permTenantId = String(query.perm_tenant || (tenantsRes.rows[0] as { tenant_id?: string } | undefined)?.tenant_id || '');
+    const permRole = String(query.perm_role || 'tenant_admin');
+    const selectedPermMf = permPluginId ? compiledPlugins.find((p) => p.pluginId === permPluginId)?.manifest : undefined;
+    const permCatalog = buildPermissionCatalog(selectedPermMf?.permissions || []);
+    const permGranted =
+      permPluginId && permTenantId && permRole
+        ? await getRolePluginPermissionsMap(db, permTenantId, permPluginId, permRole).catch(() => ({}))
+        : {};
+
     return reply.view('enterprise/plugins.njk', {
       title: `Plugin Center · ${PRODUCT_NAME}`,
       activeNav: 'plugins',
@@ -162,6 +180,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       tenantsList: tenantsRes.rows,
       tenantAssignments: assignmentsRes.rows,
       stagedPreview,
+      permPluginId,
+      permTenantId,
+      permRole,
+      permRoles: DEFAULT_PLUGIN_ROLES,
+      permCatalog,
+      permGranted,
       bootTime: ctx.bootTime,
       safeMode: process.env.BH_SAFE_MODE === 'true',
       reports: reportsRes.rows.map((r) => {
@@ -525,6 +549,65 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       );
     }
     return reply.redirect('/super-admin/plugins?tab=installed&status=all_packages_verified');
+  });
+
+  // ===== GRANULAR PLUGIN PERMISSIONS (Server-side Deny-by-Default) =====
+  app.post('/super-admin/plugins/permissions/save', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string | string[]>;
+    requireValidCsrf(req, session.csrfToken);
+    const pluginId = String(body.plugin_id || '').trim();
+    const tenantId = String(body.tenant_id || '').trim();
+    const roleName = String(body.role_name || '').trim();
+    const rawPerms = body.permissions;
+    const allowedCodes = Array.isArray(rawPerms) ? rawPerms.map(String) : rawPerms ? [String(rawPerms)] : [];
+    const allCodes = String(body.all_codes || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const redir = `/super-admin/plugins?tab=permissions&perm_plugin=${encodeURIComponent(pluginId)}&perm_tenant=${encodeURIComponent(tenantId)}&perm_role=${encodeURIComponent(roleName)}`;
+    try {
+      await setRolePluginPermissions(ctx.dbManager.get(), {
+        tenantId,
+        pluginId,
+        roleName,
+        allowedCodes,
+        allCodes,
+        actorEmail: session.email,
+      });
+      await ctx.audit.log({
+        eventType: 'plugin.permissions_updated',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Updated permissions for plugin ${pluginId}, tenant ${tenantId}, role ${roleName} (${allowedCodes.length} granted)`,
+      });
+      return reply.redirect(`${redir}&status=permissions_saved`);
+    } catch (err) {
+      return reply.redirect(`${redir}&error=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`);
+    }
+  });
+
+  app.post('/super-admin/plugins/permissions/reset', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    const pluginId = String(body.plugin_id || '').trim();
+    const tenantId = String(body.tenant_id || '').trim();
+    const roleName = String(body.role_name || '').trim();
+    const redir = `/super-admin/plugins?tab=permissions&perm_plugin=${encodeURIComponent(pluginId)}&perm_tenant=${encodeURIComponent(tenantId)}&perm_role=${encodeURIComponent(roleName)}`;
+    try {
+      await resetRolePluginPermissions(ctx.dbManager.get(), tenantId, pluginId, roleName);
+      await ctx.audit.log({
+        eventType: 'plugin.permissions_reset',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Reset permissions to deny-by-default for plugin ${pluginId}, tenant ${tenantId}, role ${roleName}`,
+      });
+      return reply.redirect(`${redir}&status=permissions_reset_to_defaults`);
+    } catch (err) {
+      return reply.redirect(`${redir}&error=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`);
+    }
   });
 
   app.post('/super-admin/plugins/restart', async (req, reply) => {

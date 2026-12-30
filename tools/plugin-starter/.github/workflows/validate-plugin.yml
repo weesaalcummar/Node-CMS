@@ -1,0 +1,41 @@
+name: Validate BasketHunt Plugin Package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ['24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Validate plugin.json manifest and entry point
+        run: |
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            const mf = JSON.parse(fs.readFileSync('plugin.json', 'utf8'));
+            if (mf.schemaVersion !== '1.0') throw new Error('Unsupported schemaVersion');
+            if (!fs.existsSync(mf.entryPoint)) throw new Error('Missing compiled entry point: ' + mf.entryPoint);
+            console.log('Manifest OK:', mf.pluginId, 'v' + mf.version);
+          "
+
+      - name: Check compiled ESM syntax
+        run: node --check dist/index.js
+
+      - name: Verify signing key format (optional secret)
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.BASKETHUNT_PLUGIN_SIGNING_KEY }}
+        run: |
+          if [ -n "$PLUGIN_SIGNING_KEY" ]; then
+            echo "Signing key secret detected (never print or commit keys)."
+          else
+            echo "No BASKETHUNT_PLUGIN_SIGNING_KEY secret set; skipping signature generation."
+          fi

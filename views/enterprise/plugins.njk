@@ -31,6 +31,7 @@
   <a href="/super-admin/plugins?tab=upload" class="bh-tab-btn {% if tab == 'upload' %}active{% endif %}">{{ icon('upload') }}<span>Upload Plugin</span></a>
   <a href="/super-admin/plugins?tab=publishers" class="bh-tab-btn {% if tab == 'publishers' %}active{% endif %}">{{ icon('key') }}<span>Trusted Publishers</span><span class="bh-tab-count">{{ trustedPublishers.length if trustedPublishers else 0 }}</span></a>
   <a href="/super-admin/plugins?tab=assignments" class="bh-tab-btn {% if tab == 'assignments' %}active{% endif %}">{{ icon('building') }}<span>Tenant Assignments</span></a>
+  <a href="/super-admin/plugins?tab=permissions" class="bh-tab-btn {% if tab == 'permissions' %}active{% endif %}">{{ icon('lock') }}<span>Permissions</span></a>
   <a href="/super-admin/plugins?tab=catalog" class="bh-tab-btn {% if tab == 'catalog' %}active{% endif %}">{{ icon('grid') }}<span>Approved Catalog</span></a>
   <a href="/super-admin/plugins?tab=api" class="bh-tab-btn {% if tab == 'api' %}active{% endif %}">{{ icon('code') }}<span>API Capabilities</span></a>
   <a href="/super-admin/plugins?tab=compliance" class="bh-tab-btn {% if tab == 'compliance' %}active{% endif %}">{{ icon('shield-check') }}<span>Compliance</span><span class="bh-tab-count">{{ reports.length }}</span></a>
@@ -50,7 +51,7 @@
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Reverify All</button>
       </form>
-      <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;" onsubmit="return confirm('Disable all compiled plugins?');">
+      <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Disable All Plugins</button>
       </form>
@@ -122,7 +123,7 @@
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Reverify All</button>
         </form>
-        <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;" onsubmit="return confirm('Disable all compiled plugins?');">
+        <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="color:var(--error);">Disable All</button>
         </form>
@@ -188,7 +189,7 @@
                   <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Rollback</button>
                 </form>
                 {% endif %}
-                <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/uninstall" style="margin:0;" onsubmit="return confirm('Uninstall {{ cp.pluginId }}? Tenant database tables are preserved by default.');">
+                <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/uninstall" style="margin:0;">
                   <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                   <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="color:var(--error);">Uninstall</button>
                 </form>
@@ -515,6 +516,98 @@
       {% endfor %}
     </tbody></table></div>
     {% else %}<div class="bh-empty">No explicit tenant plugin assignments recorded yet.</div>{% endif %}
+  </section>
+
+{% elif tab == 'permissions' %}
+  <section class="bh-panel" style="margin-bottom:14px;">
+    <div class="bh-panel-header">
+      <div>
+        <h2 class="bh-panel-title">Granular Plugin Permissions</h2>
+        <div class="bh-hint" style="margin-top:2px;">Server-side deny-by-default matrix. Changes apply immediately without restart (Super Admin always retains full access).</div>
+      </div>
+      <span class="bh-pill bh-pill-blue">{{ icon('shield-check') }} Deny-by-Default</span>
+    </div>
+    <div class="bh-panel-body">
+      {% if compiledPlugins and compiledPlugins.length and tenantsList and tenantsList.length %}
+      <form method="get" action="/super-admin/plugins" class="bh-form-grid" style="margin-bottom:16px;">
+        <input type="hidden" name="tab" value="permissions" />
+        <div class="bh-field">
+          <label class="bh-label">Plugin</label>
+          <select name="perm_plugin" class="bh-select" @change="$el.form.submit()">
+            {% for cp in compiledPlugins %}
+            <option value="{{ cp.pluginId }}" {% if cp.pluginId == permPluginId %}selected{% endif %}>{{ cp.manifest.name if cp.manifest else cp.pluginId }} (v{{ cp.activeVersion }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Tenant</label>
+          <select name="perm_tenant" class="bh-select" @change="$el.form.submit()">
+            {% for t in tenantsList %}
+            <option value="{{ t.tenant_id }}" {% if t.tenant_id == permTenantId %}selected{% endif %}>{{ t.name }} ({{ t.slug }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Role</label>
+          <select name="perm_role" class="bh-select" @change="$el.form.submit()">
+            {% for r in permRoles %}
+            <option value="{{ r }}" {% if r == permRole %}selected{% endif %}>{{ r }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field" style="justify-content:flex-end;">
+          <button type="submit" class="bh-btn bh-btn-secondary">Load Matrix</button>
+        </div>
+      </form>
+
+      <form method="post" action="/super-admin/plugins/permissions/save" x-data="{ toggleAll(state) { this.$el.querySelectorAll('input[name=permissions]').forEach(cb => cb.checked = state); } }">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="plugin_id" value="{{ permPluginId }}" />
+        <input type="hidden" name="tenant_id" value="{{ permTenantId }}" />
+        <input type="hidden" name="role_name" value="{{ permRole }}" />
+        <input type="hidden" name="all_codes" value="{% for pc in permCatalog %}{{ pc.code }}{% if not loop.last %},{% endif %}{% endfor %}" />
+
+        <div class="bh-actions-row" style="margin-bottom:10px; justify-content:space-between; flex-wrap:wrap;">
+          <div class="bh-actions-row">
+            <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="toggleAll(true)">Select All</button>
+            <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="toggleAll(false)">Clear All</button>
+          </div>
+          <span class="bh-hint mono">{{ permPluginId }} · {{ permTenantId }} · {{ permRole }}</span>
+        </div>
+
+        <div class="bh-table-wrap">
+          <table class="bh-table">
+            <thead><tr><th>Allow</th><th>Capability</th><th>Code</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              {% for pc in permCatalog %}
+              <tr>
+                <td><input type="checkbox" name="permissions" value="{{ pc.code }}" {% if permGranted[pc.code] %}checked{% endif %} /></td>
+                <td style="font-weight:600;">{{ pc.label }}</td>
+                <td class="mono">{{ pc.code }}</td>
+                <td><span class="bh-chip-subtle">{{ 'Custom' if pc.isCustom else 'Standard' }}</span></td>
+                <td class="bh-hint">{{ pc.description }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bh-actions-row" style="margin-top:14px; justify-content:space-between; flex-wrap:wrap;">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check-circle') }}<span>Save Permissions</span></button>
+        </div>
+      </form>
+
+      <form method="post" action="/super-admin/plugins/permissions/reset" style="margin-top:10px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="plugin_id" value="{{ permPluginId }}" />
+        <input type="hidden" name="tenant_id" value="{{ permTenantId }}" />
+        <input type="hidden" name="role_name" value="{{ permRole }}" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Restore Defaults (Deny All)</button>
+      </form>
+      {% else %}
+      <div class="bh-empty">Install at least one compiled plugin to manage granular role permissions.</div>
+      {% endif %}
+    </div>
   </section>
 
 {% elif tab == 'catalog' %}
