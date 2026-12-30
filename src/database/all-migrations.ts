@@ -9,6 +9,7 @@ import { vpnIpSecurityAndHealthMigration } from '../../migrations/0007_vpn_ip_se
 import { updateTrustAndTenantProfileMigration } from '../../migrations/0008_update_trust_and_tenant_profile.js';
 import { commOutboxIdempotencyAndStorageConfigsMigration } from '../../migrations/0009_comm_outbox_idempotency_and_storage_configs.js';
 import { phase2bIndexesAndPerfMigration } from '../../migrations/0010_phase2b_indexes_and_perf.js';
+import { pluginCenterFoundationMigration } from '../../migrations/0011_plugin_center_foundation.js';
 
 export const ALL_CMS_MIGRATIONS: MigrationDefinition[] = [
   initialSchemaMigration,
@@ -21,6 +22,7 @@ export const ALL_CMS_MIGRATIONS: MigrationDefinition[] = [
   updateTrustAndTenantProfileMigration,
   commOutboxIdempotencyAndStorageConfigsMigration,
   phase2bIndexesAndPerfMigration,
+  pluginCenterFoundationMigration,
 ];
 
 export const RUNTIME_ADDITIVE_MIGRATIONS: MigrationDefinition[] = [
@@ -33,4 +35,5 @@ export const RUNTIME_ADDITIVE_MIGRATIONS: MigrationDefinition[] = [
   updateTrustAndTenantProfileMigration,
   commOutboxIdempotencyAndStorageConfigsMigration,
   phase2bIndexesAndPerfMigration,
+  pluginCenterFoundationMigration,
 ];

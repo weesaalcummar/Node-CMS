@@ -16,6 +16,8 @@
   {% set serverOpenGroup = 'telemetry' %}
 {% elif activeNav == 'media-library' %}
   {% set serverOpenGroup = 'services' %}
+{% elif activeNav and activeNav.startsWith('plugin-') %}
+  {% set serverOpenGroup = 'compiled-plugins' %}
 {% endif %}
 <div class="bh-shell" data-open-group="{{ serverOpenGroup }}" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
   <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
@@ -44,6 +46,9 @@
           <a href="/admin/ip-security" title="IP &amp; VPN Security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
           <a href="/admin/audit" title="Audit History" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
           <a href="/admin/settings" title="Application Settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
+          {% for pm in compiledPluginMenus %}
+          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link">{{ icon('puzzle') }}<span>{{ pm.label }}</span></a>
+          {% endfor %}
         </div>
       </div>
       {% if isSuperAdmin %}
@@ -74,6 +79,21 @@
           <a href="/super-admin/plugins" title="Plugin Center" class="bh-nav-link {% if activeNav == 'plugins' %}active{% endif %}">{{ icon('puzzle') }}<span>Plugin Center</span></a>
         </div>
       </div>
+
+      {% if compiledPluginMenus and compiledPluginMenus.length %}
+      <div class="bh-nav-group {% if serverOpenGroup == 'compiled-plugins' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'compiled-plugins' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'compiled-plugins' %}open{% endif %}" title="Installed Applications" @click="toggleGroup('compiled-plugins')" :aria-expanded="openGroup === 'compiled-plugins'" :class="{ open: openGroup === 'compiled-plugins' }">
+          <span class="bh-nav-group-icon">{{ icon('puzzle') }}</span>
+          <span class="bh-nav-group-label">Applications</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items" x-show="openGroup === 'compiled-plugins' || sidebarCollapsed" {% if serverOpenGroup != 'compiled-plugins' %}x-cloak{% endif %}>
+          {% for pm in compiledPluginMenus %}
+          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link">{{ icon('grid') }}<span>{{ pm.label }}</span></a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
 
       <div class="bh-nav-group {% if serverOpenGroup == 'modules' %}is-expanded{% endif %}" :class="{ 'is-expanded': openGroup === 'modules' }">
         <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'modules' %}open{% endif %}" title="Module Center" @click="toggleGroup('modules')" :aria-expanded="openGroup === 'modules'" :class="{ open: openGroup === 'modules' }">

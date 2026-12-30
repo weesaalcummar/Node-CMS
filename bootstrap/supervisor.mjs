@@ -380,7 +380,13 @@ async function stopActiveServer() {
   if (!activeServer) return;
   try {
     if (typeof activeServer.close === 'function') {
-      await activeServer.close();
+      await Promise.race([
+        activeServer.close(),
+        new Promise((_, reject) => {
+          const t = setTimeout(() => reject(new Error('Active server close timed out after 10s')), 10000);
+          t.unref?.();
+        }),
+      ]);
     }
   } catch (err) {
     logBootstrap('warn', 'Error closing active server during reload/shutdown', {
@@ -440,7 +446,13 @@ process.on('SIGHUP', () => {
 startRelease(true).then(() => {
   const socket = process.env.SOCKET_PATH?.trim();
   if (socket) {
-    if (fs.existsSync(socket)) fs.unlinkSync(socket);
+    try {
+      if (fs.existsSync(socket)) fs.unlinkSync(socket);
+    } catch (err) {
+      logBootstrap('warn', 'Could not remove existing Unix socket before listen', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     listener.listen(socket);
   } else {
     listener.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0');

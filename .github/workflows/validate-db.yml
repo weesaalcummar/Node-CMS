@@ -63,7 +63,7 @@ jobs:
         env:
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-        run: npx tsx --test tests/mariadb-compatibility.test.ts tests/v119-phase2a-p0.test.ts tests/v119-phase2b-perf.test.ts
+        run: npx tsx --test tests/mariadb-compatibility.test.ts tests/v119-phase2a-p0.test.ts tests/v119-phase2b-perf.test.ts tests/v119-phase3-updater.test.ts tests/v119-phase4-plugins.test.ts
 
       - name: Run Production-Like MariaDB 10.11 Benchmark (Node.js ${{ matrix.node-version }})
         if: matrix.node-version == '26'

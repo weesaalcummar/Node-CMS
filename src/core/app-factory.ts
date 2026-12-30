@@ -58,6 +58,8 @@ import { registerApiRoutes } from '../enterprise/routes-api.js';
 import { registerTenantAdminRoutes } from '../enterprise/routes-tenant.js';
 import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
+import { PluginPackageService } from '../enterprise/plugin-package-service.js';
+import { loadActiveCompiledPlugins } from '../enterprise/plugin-runtime.js';
 import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
@@ -214,6 +216,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const jobsCache = new JobsAndCacheService(() => dbManager.get());
   const webhooks = new WebhookService(() => dbManager.get(), vault);
   const migrationCenter = new MigrationCenterService(paths, () => dbManager.get());
+  const pluginPackages = new PluginPackageService(paths, () => dbManager.get());
 
   const ctx: AppContext = {
     paths,
@@ -236,6 +239,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     jobsCache,
     webhooks,
     migrationCenter,
+    pluginPackages,
     media: undefined as unknown as MediaService,
     bootTime: Date.now(),
   };
@@ -313,6 +317,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       },
     },
     crossOriginEmbedderPolicy: false,
+    referrerPolicy: { policy: 'same-origin' },
     hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
   });
 
@@ -586,6 +591,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerApiRoutes(app, ctx);
   registerTenantAdminRoutes(app, ctx);
   registerPublicGatewayRoutes(app, ctx);
+  await loadActiveCompiledPlugins(app, ctx, ctx.pluginPackages);
 
   if (process.env.BH_DISABLE_AUTO_UPDATER !== 'true') {
     autoUpdateScheduler.start();

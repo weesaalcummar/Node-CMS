@@ -113,11 +113,28 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       usersTotal = Number(cntRes.rows[0]?.cnt || 0);
       usersRows = listRes.rows;
     } else if (needThemes) {
-      const res = await db.query(
-        `SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published' ORDER BY is_default DESC, name ASC LIMIT ? OFFSET ?`,
-        [perPage, offset]
-      );
-      themesRows = res.rows;
+      const whereSearch = search ? ` AND (name LIKE ? OR slug LIKE ?)` : '';
+      const searchParams = search ? [likeSearch, likeSearch] : [];
+      const [cntRes, listRes] = await Promise.all([
+        db.query<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM ${db.table('themes')} WHERE status = 'published'${whereSearch}`,
+          searchParams
+        ),
+        db.query<{ slug: string; name: string; version: string }>(
+          `SELECT slug, name, version FROM ${db.table('themes')} WHERE status = 'published'${whereSearch} ORDER BY is_default DESC, name ASC LIMIT ? OFFSET ?`,
+          [...searchParams, perPage, offset]
+        ),
+      ]);
+      themesRows = listRes.rows;
+      const selectedSlug = enterprise.activeBranding?.theme_slug;
+      if (selectedSlug && !themesRows.some((t) => t.slug === selectedSlug)) {
+        const cur = await db.query<{ slug: string; name: string; version: string }>(
+          `SELECT slug, name, version FROM ${db.table('themes')} WHERE slug = ? LIMIT 1`,
+          [selectedSlug]
+        );
+        if (cur.rows[0]) themesRows.unshift(cur.rows[0]);
+      }
+      usersTotal = Number(cntRes.rows[0]?.cnt || 0);
     } else if (needSecurity) {
       const whereSearch = search ? ` AND (cidr_rule LIKE ? OR COALESCE(label, '') LIKE ? OR action LIKE ?)` : '';
       const searchParams = search ? [likeSearch, likeSearch, likeSearch] : [];
@@ -156,7 +173,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       auditsRows = listRes.rows as unknown as typeof auditsRows;
     }
 
-    const totalItems = needUsers ? usersTotal : needSecurity ? rulesTotal : needAudits ? auditsTotal : themesRows.length;
+    const totalItems = needUsers ? usersTotal : needThemes ? usersTotal : needSecurity ? rulesTotal : needAudits ? auditsTotal : themesRows.length;
     const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
     const statusMessages: Record<string, string> = {
       saved: 'Settings saved.',

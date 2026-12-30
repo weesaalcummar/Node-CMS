@@ -16,9 +16,9 @@
       <div class="bh-panel-meta mono">{{ job.job_id }} · Stage: {{ job.stage }}</div>
     </div>
     {% if job.status == 'completed' %}
-    <a href="/updates" class="bh-btn bh-btn-primary bh-btn-sm">Refresh Update Center</a>
+    <a href="/super-admin/updates" class="bh-btn bh-btn-primary bh-btn-sm">Refresh Update Center</a>
     {% elif job.status == 'failed' %}
-    <a href="/updates" class="bh-btn bh-btn-secondary bh-btn-sm">Return to Update Center</a>
+    <a href="/super-admin/updates" class="bh-btn bh-btn-secondary bh-btn-sm">Return to Update Center</a>
     {% endif %}
   </div>
   <div class="bh-panel-body">

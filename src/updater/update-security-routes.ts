@@ -8,10 +8,11 @@ import { consumeRecoveryCode, verifyTotpCode } from '../auth/totp.js';
 import { buildEnterpriseViewData, requireSuperAdmin } from '../enterprise/enterprise-context.js';
 import { formatFingerprint, parseAndValidateEd25519PublicKey } from './crypto.js';
 import { ConflictError, ValidationError } from '../core/errors.js';
+import { BoundedTtlMap } from '../core/bounded-cache.js';
 
 const KEY_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const KEY_RATE_LIMIT_MAX_OPS = 25;
-const keyRateBuckets = new Map<string, number[]>();
+const keyRateBuckets = new BoundedTtlMap<string, number[]>(1000, KEY_RATE_LIMIT_WINDOW_MS);
 
 function checkKeyMutationRateLimit(actorKey: string): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();

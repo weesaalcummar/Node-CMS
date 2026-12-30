@@ -2,98 +2,184 @@
 {% from "components/icons.njk" import icon %}
 {% block topbarTitle %}Organization Profile{% endblock %}
 {% block content %}
-<div class="bh-page-head">
-  <div>
-    <h1 class="bh-page-title">Organization Profile</h1>
-    <p class="bh-page-subtitle">Manage details for the active organization context (<strong>{{ activeTenant.name }}</strong>).</p>
-  </div>
-  <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
-    {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
-  </span>
-</div>
-
-{% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
-{% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
-
-<section class="bh-panel">
-  <div class="bh-panel-header">
-    <div class="bh-panel-title-wrap">
-      <span class="bh-panel-icon bh-text-orange">{{ icon('building') }}</span>
-      <h2 class="bh-panel-title">{{ activeTenant.name }}</h2>
+<div x-data="{ editing: {{ 'true' if error else 'false' }} }">
+  <div class="bh-page-head">
+    <div>
+      <h1 class="bh-page-title">Organization Profile</h1>
+      <p class="bh-page-subtitle">Details for the active organization context (<strong>{{ activeTenant.name }}</strong>).</p>
     </div>
-    <span class="mono bh-chip-subtle">ID: {{ activeTenant.tenant_id }}</span>
+    <div class="bh-actions-row">
+      <span class="bh-pill {% if operatingMode == 'multi_tenant' %}bh-pill-ok{% else %}bh-pill-blue{% endif %}">
+        {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}
+      </span>
+      <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" x-show="!editing" @click="editing = true">
+        {{ icon('edit') }}<span>Edit Profile</span>
+      </button>
+      <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" x-show="editing" x-cloak @click="editing = false">
+        Cancel
+      </button>
+    </div>
   </div>
-  <div class="bh-panel-body">
-    <form method="post" action="/super-admin/organization-profile" class="bh-form-grid">
-      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-      <input type="hidden" name="tenant_id" value="{{ activeTenant.tenant_id }}" />
-      <div class="bh-field">
-        <label class="bh-label">Organization Name</label>
-        <input type="text" name="name" class="bh-input" value="{{ tenantDetail.name or activeTenant.name }}" required />
+
+  {% if notice %}<div class="bh-alert bh-alert-ok">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
+  {% if error %}<div class="bh-alert bh-alert-error">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
+
+  <section class="bh-panel">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('building') }}</span>
+        <h2 class="bh-panel-title">{{ tenantDetail.name or activeTenant.name }}</h2>
       </div>
-      <div class="bh-field">
-        <label class="bh-label">Stable Identifier Slug</label>
-        <input type="text" class="bh-input mono" value="{{ tenantDetail.slug or activeTenant.slug }}" readonly />
+      <div class="bh-actions-row">
+        <span class="mono bh-chip-subtle">ID: {{ activeTenant.tenant_id }}</span>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" x-show="!editing" @click="editing = true">Edit</button>
       </div>
-      <div class="bh-field">
-        <label class="bh-label">Contact Email</label>
-        <input type="email" name="contact_email" class="bh-input" value="{{ tenantDetail.contact_email or '' }}" />
+    </div>
+
+    {# Read-Only Profile Summary View #}
+    <div class="bh-panel-body" x-show="!editing">
+      <div class="bh-profile-grid">
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Organization Name</span>
+          <span class="bh-profile-field-value" style="font-weight:600;">{{ tenantDetail.name or activeTenant.name }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Stable Identifier Slug</span>
+          <span class="bh-profile-field-value mono">{{ tenantDetail.slug or activeTenant.slug }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Contact Email</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.contact_email %}is-empty{% endif %}">{{ tenantDetail.contact_email or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Contact Phone</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.contact_phone %}is-empty{% endif %}">{{ tenantDetail.contact_phone or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Country</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.country %}is-empty{% endif %}">{{ tenantDetail.country or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Timezone</span>
+          <span class="bh-profile-field-value">{{ tenantDetail.timezone or 'Inherit Platform Default' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Website URL</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.website_url %}is-empty{% endif %}">
+            {% if tenantDetail.website_url %}<a href="{{ tenantDetail.website_url }}" target="_blank" rel="noopener noreferrer" class="bh-link-orange">{{ tenantDetail.website_url }}</a>{% else %}Not set{% endif %}
+          </span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Organization Logo Reference</span>
+          <span class="bh-profile-field-value mono {% if not tenantDetail.logo_ref %}is-empty{% endif %}">{{ tenantDetail.logo_ref or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Default Language</span>
+          <span class="bh-profile-field-value">{{ tenantDetail.default_language or 'Inherit Platform Default' }}</span>
+        </div>
+        <div class="bh-profile-field">
+          <span class="bh-profile-field-label">Default Currency</span>
+          <span class="bh-profile-field-value mono {% if not tenantDetail.default_currency %}is-empty{% endif %}">{{ tenantDetail.default_currency or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field is-full">
+          <span class="bh-profile-field-label">Address</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.address %}is-empty{% endif %}">{{ tenantDetail.address or 'Not set' }}</span>
+        </div>
+        <div class="bh-profile-field is-full">
+          <span class="bh-profile-field-label">Description</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.description %}is-empty{% endif %}">{{ tenantDetail.description or 'No organization summary added.' }}</span>
+        </div>
+        <div class="bh-profile-field is-full">
+          <span class="bh-profile-field-label">Internal Notes</span>
+          <span class="bh-profile-field-value {% if not tenantDetail.notes %}is-empty{% endif %}">{{ tenantDetail.notes or 'No internal notes.' }}</span>
+        </div>
+        {% if tenantDetail.created_at or activeTenant.created_at %}
+        <div class="bh-profile-field is-full" style="border-bottom:none; padding-bottom:0;">
+          <span class="bh-profile-field-label">Registered On</span>
+          <span class="bh-profile-field-value mono">{{ (tenantDetail.created_at or activeTenant.created_at) | datefmt(timezone) }}</span>
+        </div>
+        {% endif %}
       </div>
-      <div class="bh-field">
-        <label class="bh-label">Contact Phone</label>
-        <input type="text" name="contact_phone" class="bh-input" value="{{ tenantDetail.contact_phone or '' }}" placeholder="+1 555-0100" />
+      <div class="bh-actions-row" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-hairline);">
+        <button type="button" class="bh-btn bh-btn-primary" @click="editing = true">{{ icon('edit') }}<span>Edit Organization Profile</span></button>
+        <a href="/super-admin/operating-mode" class="bh-btn bh-btn-secondary">Operating Mode Settings</a>
       </div>
-      <div class="bh-field">
-        <label class="bh-label">Country</label>
-        <input type="text" name="country" class="bh-input" value="{{ tenantDetail.country or '' }}" placeholder="United States" />
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Timezone</label>
-        <select name="timezone" class="bh-select">
-          <option value="">— Inherit Platform Default —</option>
-          {% for tz in timezones %}
-          <option value="{{ tz }}" {% if tenantDetail.timezone == tz %}selected{% endif %}>{{ tz }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Website URL</label>
-        <input type="url" name="website_url" class="bh-input" value="{{ tenantDetail.website_url or '' }}" placeholder="https://example.com" />
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Organization Logo URL / Reference</label>
-        <input type="text" name="logo_ref" class="bh-input" value="{{ tenantDetail.logo_ref or '' }}" placeholder="https://..." />
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Default Language</label>
-        <select name="default_language" class="bh-select">
-          <option value="">— Inherit Platform Default —</option>
-          {% for lang in languages %}
-          <option value="{{ lang.code }}" {% if tenantDetail.default_language == lang.code %}selected{% endif %}>{{ lang.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="bh-field">
-        <label class="bh-label">Default Currency</label>
-        <input type="text" name="default_currency" class="bh-input mono" maxlength="8" value="{{ tenantDetail.default_currency or '' }}" placeholder="USD" />
-      </div>
-      <div class="bh-field bh-field-full">
-        <label class="bh-label">Address</label>
-        <input type="text" name="address" class="bh-input" value="{{ tenantDetail.address or '' }}" placeholder="Street, City, State, Postal Code" />
-      </div>
-      <div class="bh-field bh-field-full">
-        <label class="bh-label">Description</label>
-        <textarea name="description" class="bh-textarea" rows="2" placeholder="Organization summary">{{ tenantDetail.description or '' }}</textarea>
-      </div>
-      <div class="bh-field bh-field-full">
-        <label class="bh-label">Internal Notes</label>
-        <textarea name="notes" class="bh-textarea" rows="2" placeholder="Optional internal organization notes">{{ tenantDetail.notes or '' }}</textarea>
-      </div>
-      <div class="bh-field-full bh-actions-row">
-        <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check') }}<span>Save Organization Profile</span></button>
-        <a href="/operating-mode" class="bh-btn bh-btn-secondary">Operating Mode Settings</a>
-      </div>
-    </form>
-  </div>
-</section>
+    </div>
+
+    {# Editable Form (shown only after clicking Edit) #}
+    <div class="bh-panel-body" x-show="editing" x-cloak>
+      <form method="post" action="/super-admin/organization-profile" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="tenant_id" value="{{ activeTenant.tenant_id }}" />
+        <div class="bh-field">
+          <label class="bh-label">Organization Name</label>
+          <input type="text" name="name" class="bh-input" value="{{ tenantDetail.name or activeTenant.name }}" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Stable Identifier Slug</label>
+          <input type="text" class="bh-input mono" value="{{ tenantDetail.slug or activeTenant.slug }}" readonly />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Contact Email</label>
+          <input type="email" name="contact_email" class="bh-input" value="{{ tenantDetail.contact_email or '' }}" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Contact Phone</label>
+          <input type="text" name="contact_phone" class="bh-input" value="{{ tenantDetail.contact_phone or '' }}" placeholder="+1 555-0100" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Country</label>
+          <input type="text" name="country" class="bh-input" value="{{ tenantDetail.country or '' }}" placeholder="United States" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Timezone</label>
+          <select name="timezone" class="bh-select">
+            <option value="">— Inherit Platform Default —</option>
+            {% for tz in timezones %}
+            <option value="{{ tz }}" {% if tenantDetail.timezone == tz %}selected{% endif %}>{{ tz }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Website URL</label>
+          <input type="url" name="website_url" class="bh-input" value="{{ tenantDetail.website_url or '' }}" placeholder="https://example.com" />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Organization Logo URL / Reference</label>
+          <input type="text" name="logo_ref" class="bh-input" value="{{ tenantDetail.logo_ref or '' }}" placeholder="https://..." />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Default Language</label>
+          <select name="default_language" class="bh-select">
+            <option value="">— Inherit Platform Default —</option>
+            {% for lang in languages %}
+            <option value="{{ lang.code }}" {% if tenantDetail.default_language == lang.code %}selected{% endif %}>{{ lang.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Default Currency</label>
+          <input type="text" name="default_currency" class="bh-input mono" maxlength="8" value="{{ tenantDetail.default_currency or '' }}" placeholder="USD" />
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Address</label>
+          <input type="text" name="address" class="bh-input" value="{{ tenantDetail.address or '' }}" placeholder="Street, City, State, Postal Code" />
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Description</label>
+          <textarea name="description" class="bh-textarea" rows="2" placeholder="Organization summary">{{ tenantDetail.description or '' }}</textarea>
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-label">Internal Notes</label>
+          <textarea name="notes" class="bh-textarea" rows="2" placeholder="Optional internal organization notes">{{ tenantDetail.notes or '' }}</textarea>
+        </div>
+        <div class="bh-field-full bh-actions-row">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check') }}<span>Save Organization Profile</span></button>
+          <button type="button" class="bh-btn bh-btn-secondary" @click="editing = false">Cancel</button>
+          <a href="/super-admin/operating-mode" class="bh-btn bh-btn-soft">Operating Mode Settings</a>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
 {% endblock %}
