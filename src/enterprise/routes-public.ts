@@ -25,9 +25,9 @@ export function registerPublicGatewayRoutes(app: FastifyInstance, ctx: AppContex
   const missing = (reply: FastifyReply) =>
     reply.code(404).header('X-Robots-Tag', 'noindex').send('Page not found.');
 
-  async function declarations() {
+  async function declarations(tenantOverride?: string) {
     const db = ctx.dbManager.get();
-    const tenant = await getPrimaryTenantId(db);
+    const tenant = tenantOverride ?? (await getPrimaryTenantId(db));
     const from = `FROM ${db.table('public_content_declarations')} d
       JOIN ${db.table('plugins')} p ON p.plugin_id = d.plugin_id
       WHERE d.tenant_id = ? AND d.visibility = 'public'
@@ -39,7 +39,7 @@ export function registerPublicGatewayRoutes(app: FastifyInstance, ctx: AppContex
     return { db, tenant, from, home: homes.rows.length === 1 ? homes.rows[0] : undefined };
   }
 
-  async function render(reply: FastifyReply, path: string, page?: Page, pages?: Page[], appSlug?: string) {
+  async function render(reply: FastifyReply, path: string, page?: Page, pages?: Page[], appSlug?: string, primaryTenantId?: string) {
     const cfg = ctx.configStore.get()!;
     const canonical = origin() + path;
     const title = page ? page.title + ' · ' + cfg.siteName : appSlug ? appSlug + ' · ' + cfg.siteName : cfg.siteName;
@@ -54,15 +54,15 @@ export function registerPublicGatewayRoutes(app: FastifyInstance, ctx: AppContex
     }).replace(/</g, '\\u003c');
     return reply.view('public/gateway.njk', {
       title, canonical, description, indexable, structured, page, pages, appSlug,
-      siteName: cfg.siteName, branding: await getPublicPrimaryBranding(ctx),
+      siteName: cfg.siteName, branding: await getPublicPrimaryBranding(ctx, primaryTenantId),
     });
   }
 
   app.get('/', async (_req, reply) => {
     if (!ctx.configStore.isInstalled()) return reply.redirect('/install');
     if (!available()) return reply.code(503).header('Retry-After', '60').send('Temporarily unavailable');
-    const { home } = await declarations();
-    return render(reply, '/', home);
+    const { tenant, home } = await declarations();
+    return render(reply, '/', home, undefined, undefined, tenant);
   });
 
   app.get('/robots.txt', async (_req, reply) => {

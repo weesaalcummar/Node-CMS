@@ -37,6 +37,13 @@ export class MariaDbAdapter implements DatabaseAdapter {
       ? { rejectUnauthorized: config.tlsRejectUnauthorized !== false }
       : undefined;
 
+    const rawPool = Number(process.env.BH_DB_POOL_SIZE);
+    const rawQueue = Number(process.env.BH_DB_QUEUE_LIMIT);
+    const rawTimeout = Number(process.env.BH_DB_CONNECT_TIMEOUT_MS);
+    const connectionLimit = Number.isFinite(rawPool) ? Math.max(2, Math.min(100, rawPool)) : 16;
+    const queueLimit = Number.isFinite(rawQueue) ? Math.max(0, Math.min(500, rawQueue)) : 100;
+    const connectTimeout = Number.isFinite(rawTimeout) ? Math.max(1000, Math.min(30000, rawTimeout)) : 8000;
+
     this.pool = mysql.createPool({
       host: config.host || '127.0.0.1',
       port: config.port || 3306,
@@ -45,9 +52,9 @@ export class MariaDbAdapter implements DatabaseAdapter {
       password: config.password,
       charset: 'utf8mb4',
       waitForConnections: true,
-      connectionLimit: 10,
-      queueLimit: 50,
-      connectTimeout: 8000,
+      connectionLimit,
+      queueLimit,
+      connectTimeout,
       enableKeepAlive: true,
       keepAliveInitialDelay: 10000,
       multipleStatements: false,

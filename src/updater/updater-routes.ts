@@ -1006,15 +1006,26 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (!requireAuth(req, reply, ctx)) return;
     if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
+    if (session.role !== 'super_admin') {
+      return reply.code(403).send('Super Admin required.');
+    }
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
     try {
+      const scheduledAtRaw = String(body.scheduled_at || '').trim();
+      const scheduledMs = Date.parse(scheduledAtRaw);
+      if (!scheduledAtRaw || !Number.isFinite(scheduledMs) || scheduledMs <= Date.now()) {
+        throw new Error('Choose a future date and time for scheduled installation.');
+      }
+      if (body.approve_risky_migrations === 'yes') {
+        throw new Error('Risky migrations require immediate interactive approval and cannot be scheduled unattended.');
+      }
       const policy = ctx.gitReleaseService.scheduleUpdate({
         releaseId: body.release_id || undefined,
-        scheduledAt: body.scheduled_at || '',
+        scheduledAt: new Date(scheduledMs).toISOString(),
         actor: session.email,
-        approveRisky: body.approve_risky_migrations === 'yes',
+        approveRisky: false,
       });
       await ctx.audit.log({
         eventType: 'release.scheduled',

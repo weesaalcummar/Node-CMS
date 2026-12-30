@@ -61,9 +61,24 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
   }
 
   function recentlyLocked(filePath: string) {
-    const stat = fs.statSync(filePath, {throwIfNoEntry:false});
-    // The deployment lock helper reclaims abandoned locks after ten minutes.
-    return stat && Date.now() - stat.mtimeMs < 600000;
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stat) return false;
+    // Detect dead-PID lock files immediately instead of stalling for 10 minutes (UPD-10).
+    try {
+      const meta = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { pid?: number };
+      if (typeof meta.pid === 'number' && meta.pid > 0 && meta.pid !== process.pid) {
+        try {
+          process.kill(meta.pid, 0);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
+            return false;
+          }
+        }
+      }
+    } catch {
+      // Fall back to mtime check if unreadable
+    }
+    return Date.now() - stat.mtimeMs < 600000;
   }
 
   async function run() {
@@ -123,19 +138,27 @@ export function activationQueue(app: FastifyInstance, ctx: AppContext) {
     const activePointerVer = ctx.releaseManager.getActiveVersion();
     const plan = read();
     if (plan && (plan.status === 'restarting' || plan.status === 'running')) {
-      // Strict queued activation verification: BOTH running releaseDir AND active pointer must match plan.release.
+      // Strict queued activation verification: BOTH running releaseDir AND active pointer must match plan.release,
+      // DB must be healthy, AND maintenance must be absent or owned by this plan before marking completed.
       const dirMatches = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release);
       const pointerMatches = activePointerVer === plan.release;
+      const currentMaint = ctx.maintenance.getState();
+      const maintOwned = !currentMaint || currentMaint.jobId === plan.id;
       const ok = dirMatches && pointerMatches && dbHealthy;
-      if (!ok && activePointerVer !== plan.release) {
-        const entry = ctx.releaseManager.getRegistryEntry(plan.release);
-        if (entry) ctx.releaseManager.upsertRegistryEntry({ ...entry, status: 'failed' });
-      }
-      save({ ...plan, status: ok ? 'completed' : 'failed' });
-      // Only clear updater-owned maintenance here when verified healthy & matching BOTH dir and pointer.
-      // On failed/rolled-back boots, leave clearance to the reconciled pending-maintenance-clear.json below.
-      if (ok && ctx.maintenance.getState()?.jobId === plan.id) {
-        ctx.maintenance.disable();
+      if (ok && !maintOwned) {
+        ctx.logger.warn(
+          'activation',
+          `Release ${plan.release} is healthy, but maintenance is held by a conflicting owner (${currentMaint?.jobId || 'manual'}). Deferring completion.`
+        );
+      } else {
+        if (!ok && activePointerVer !== plan.release) {
+          const entry = ctx.releaseManager.getRegistryEntry(plan.release);
+          if (entry) ctx.releaseManager.upsertRegistryEntry({ ...entry, status: 'failed' });
+        }
+        save({ ...plan, status: ok ? 'completed' : 'failed' });
+        if (ok && currentMaint?.jobId === plan.id) {
+          ctx.maintenance.disable();
+        }
       }
     }
 

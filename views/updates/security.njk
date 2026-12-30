@@ -9,7 +9,7 @@
       <p class="bh-page-subtitle">Manage trusted Ed25519 public keys used to cryptographically verify BasketHunt Enterprise CMS update packages.</p>
     </div>
     <div class="bh-actions-row">
-      <a href="/updates" class="bh-btn bh-btn-secondary">
+      <a href="/super-admin/updates" class="bh-btn bh-btn-secondary">
         {{ icon('upload') }}
         <span>Open Update Center</span>
       </a>
@@ -346,7 +346,7 @@
       <p style="font-size:13px; color:var(--text-secondary); margin-bottom:14px;">
         Add a replacement Ed25519 public key before optionally revoking <strong x-text="rotateKeyName"></strong>.
       </p>
-      <form method="post" :action="'/settings/update-security/keys/' + rotateKeyId + '/rotate'" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" :action="'/super-admin/settings/update-security/keys/' + rotateKeyId + '/rotate'" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Replacement Key Name</label>
@@ -390,7 +390,7 @@
         <span x-show="!revokeIsLast">Revoking <strong x-text="revokeKeyName"></strong> (<span class="mono" x-text="revokeKeyId"></span>) will immediately stop trusting packages signed with this key.</span>
         <span x-show="revokeIsLast">Warning: This is the <strong>last active trusted key</strong>. Revoking it will disable update package installation until a new trusted key is configured.</span>
       </p>
-      <form method="post" :action="'/settings/update-security/keys/' + revokeKeyId + (revokeIsLast ? '/recover-revoke' : '/revoke')" style="display:flex; flex-direction:column; gap:12px;">
+      <form method="post" :action="'/super-admin/settings/update-security/keys/' + revokeKeyId + (revokeIsLast ? '/recover-revoke' : '/revoke')" style="display:flex; flex-direction:column; gap:12px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <div class="bh-field">
           <label class="bh-label">Reason</label>

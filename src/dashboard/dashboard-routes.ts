@@ -289,10 +289,10 @@ export function registerDashboardRoutes(app: FastifyInstance, ctx: AppContext): 
       `UPDATE ${db.table('installations')} SET site_name = ?, site_url = ?, updated_at = ?`,
       [parsed.data.site_name, normalizedUrl, now]
     );
-    const modeRow = await db.query<{ setting_value: string }>(
-      `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = 'operating_mode' LIMIT 1`
-    );
-    if ((modeRow.rows[0]?.setting_value || 'single_tenant') === 'single_tenant') {
+    const { invalidateSettingsCache, getOperatingMode } = await import('../enterprise/enterprise-context.js');
+    invalidateSettingsCache();
+    const mode = await getOperatingMode(ctx);
+    if (mode === 'single_tenant') {
       await db.query(
         `UPDATE ${db.table('tenants')} SET name = ?, updated_at = ? WHERE tenant_id = 'tn_primary_001'`,
         [parsed.data.site_name, now]

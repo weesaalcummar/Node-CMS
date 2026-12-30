@@ -125,16 +125,32 @@
         <div class="bh-field"><label class="bh-label">Password (if new user)</label><input type="password" name="password" class="bh-input" placeholder="Min 10 characters, mixed case & symbol" required /></div>
         <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('plus') }}<span>Assign Member to Tenant</span></button></div>
       </form>
+      <form id="bh-theme-search-form" method="get" action="/admin/branding" style="display:none;"></form>
     </div>
   </section>
   <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Members &amp; Roles ({{ tenantUsers.length }})</h2></div>
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Tenant Members &amp; Roles ({{ tenantUsersTotal if tenantUsersTotal is defined else tenantUsers.length }})</h2>
+      <form method="get" action="/admin/users" style="display:flex; gap:6px; align-items:center; margin:0;">
+        <input type="search" name="q" value="{{ pagination.search if pagination else '' }}" class="bh-input" style="max-width:200px; height:30px;" placeholder="Search members..." />
+        <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Search</button>
+      </form>
+    </div>
     {% if tenantUsers and tenantUsers.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Tenant Role</th><th>Status</th></tr></thead><tbody>
       {% for u in tenantUsers %}
       <tr><td style="font-weight:600;">{{ u.full_name }}</td><td class="mono">{{ u.email }}</td><td><span class="bh-chip-subtle">{{ u.role_slug }}</span></td><td><span class="bh-state bh-state-ok">{{ icon('check-circle') }}<span>{{ u.status }}</span></span></td></tr>
       {% endfor %}
     </tbody></table></div>
+    {% if pagination and pagination.totalPages > 1 %}
+    <div class="bh-panel-body" style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; padding-bottom:10px;">
+      <span class="bh-hint" style="margin:0;">Page {{ pagination.page }} of {{ pagination.totalPages }} ({{ pagination.totalItems }} total)</span>
+      <div style="display:flex; gap:6px;">
+        {% if pagination.hasPrev %}<a href="/admin/users?page={{ pagination.page - 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Previous</a>{% endif %}
+        {% if pagination.hasNext %}<a href="/admin/users?page={{ pagination.page + 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Next</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
     {% else %}<div class="bh-empty">No members assigned to this tenant.</div>{% endif %}
   </section>
 
@@ -146,10 +162,25 @@
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="redirect_to" value="/admin/branding" />
         <div class="bh-field bh-field-full">
-          <label class="bh-label">Approved Theme</label>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+            <label class="bh-label" style="margin:0;">Approved Theme</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input type="search" form="bh-theme-search-form" name="q" value="{{ pagination.search if pagination else '' }}" class="bh-input" style="max-width:180px; height:28px;" placeholder="Filter themes..." />
+              <button type="submit" form="bh-theme-search-form" class="bh-btn bh-btn-soft bh-btn-sm">Filter</button>
+            </div>
+          </div>
           <select name="theme_slug" class="bh-select">
             {% for t in themes %}<option value="{{ t.slug }}" {% if activeBranding and activeBranding.theme_slug == t.slug %}selected{% endif %}>{{ t.name }} (v{{ t.version }})</option>{% endfor %}
           </select>
+          {% if pagination and pagination.totalPages > 1 %}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
+            <span class="bh-hint" style="margin:0;">Page {{ pagination.page }} of {{ pagination.totalPages }} ({{ pagination.totalItems }} themes)</span>
+            <div style="display:flex; gap:6px;">
+              {% if pagination.hasPrev %}<a href="/admin/branding?page={{ pagination.page - 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Previous</a>{% endif %}
+              {% if pagination.hasNext %}<a href="/admin/branding?page={{ pagination.page + 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Next</a>{% endif %}
+            </div>
+          </div>
+          {% endif %}
         </div>
         <div class="bh-field">
           <label class="bh-label">Primary Color</label>
@@ -167,6 +198,7 @@
         </div>
         <div class="bh-field-full"><button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check') }}<span>Save Colors</span></button></div>
       </form>
+      <form id="bh-theme-search-form" method="get" action="/admin/branding" style="display:none;"></form>
     </div>
   </section>
 
@@ -268,6 +300,12 @@
           </div>
         </form>
 
+        <form method="get" action="/admin/ip-security" style="display:flex; gap:6px; align-items:center; margin:12px 0 8px;">
+          <input type="search" name="q" value="{{ pagination.search if pagination else '' }}" class="bh-input" style="max-width:240px; height:30px;" placeholder="Filter IP, CIDR, label, or action..." />
+          <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Filter</button>
+          {% if pagination and pagination.search %}<a href="/admin/ip-security" class="bh-btn bh-btn-secondary bh-btn-sm">Clear</a>{% endif %}
+        </form>
+
         {% if ipRules and ipRules.length %}
         <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Type</th><th>Scope</th><th>Action</th><th>Address / CIDR</th><th>Label</th><th>State</th><th class="num">Actions</th></tr></thead><tbody>
           {% for r in ipRules %}
@@ -287,6 +325,15 @@
           </tr>
           {% endfor %}
         </tbody></table></div>
+        {% if pagination and pagination.totalPages > 1 %}
+        <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px;">
+          <span class="bh-hint" style="margin:0;">Page {{ pagination.page }} of {{ pagination.totalPages }} ({{ pagination.totalItems }} rules)</span>
+          <div style="display:flex; gap:6px;">
+            {% if pagination.hasPrev %}<a href="/admin/ip-security?page={{ pagination.page - 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Previous</a>{% endif %}
+            {% if pagination.hasNext %}<a href="/admin/ip-security?page={{ pagination.page + 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Next</a>{% endif %}
+          </div>
+        </div>
+        {% endif %}
         {% else %}<div class="bh-empty">No Static IP or CIDR rules configured for this tenant. Policy evaluation fails closed on error.</div>{% endif %}
       </div>
     </section>
@@ -411,13 +458,28 @@
 
 {% elif section == 'audit' %}
   <section class="bh-panel">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Tenant Audit History ({{ activeTenant.name }})</h2></div>
+    <div class="bh-panel-header">
+      <h2 class="bh-panel-title">Tenant Audit History ({{ activeTenant.name }})</h2>
+      <form method="get" action="/admin/audit" style="display:flex; gap:6px; align-items:center; margin:0;">
+        <input type="search" name="q" value="{{ pagination.search if pagination else '' }}" class="bh-input" style="max-width:200px; height:30px;" placeholder="Filter events..." />
+        <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Filter</button>
+      </form>
+    </div>
     {% if auditLogs and auditLogs.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Event</th><th>Summary</th><th>Actor</th><th class="num">Time</th></tr></thead><tbody>
       {% for row in auditLogs %}
       <tr><td><span class="bh-event-tag">{{ row.event_type }}</span></td><td>{{ row.summary }}</td><td class="mono">{{ row.actor_email }}</td><td class="num mono">{{ row.created_at | datefmt(timezone) }}</td></tr>
       {% endfor %}
     </tbody></table></div>
+    {% if pagination and pagination.totalPages > 1 %}
+    <div class="bh-panel-body" style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; padding-bottom:10px;">
+      <span class="bh-hint" style="margin:0;">Page {{ pagination.page }} of {{ pagination.totalPages }} ({{ pagination.totalItems }} total)</span>
+      <div style="display:flex; gap:6px;">
+        {% if pagination.hasPrev %}<a href="/admin/audit?page={{ pagination.page - 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Previous</a>{% endif %}
+        {% if pagination.hasNext %}<a href="/admin/audit?page={{ pagination.page + 1 }}&amp;per_page={{ pagination.perPage }}{% if pagination.search %}&amp;q={{ pagination.search | urlencode }}{% endif %}" class="bh-btn bh-btn-soft bh-btn-sm">Next</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
     {% else %}<div class="bh-empty">No audit events recorded for this tenant.</div>{% endif %}
   </section>
 

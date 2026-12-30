@@ -57,8 +57,8 @@ export class SessionService {
 
     await db.query(
       `INSERT INTO ${db.table('sessions')}
-        (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, expires_at, created_at, last_seen_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL)`,
+        (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, active_tenant_id, expires_at, created_at, last_seen_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL)`,
       [
         sessionIdHash,
         params.adminId,
@@ -66,15 +66,12 @@ export class SessionService {
         params.ipAddress.slice(0, 64),
         params.userAgent.slice(0, 255),
         params.oidcIdToken ? params.oidcIdToken.slice(0, 4096) : null,
+        params.activeTenantId || null,
         expiresAt,
         now.toISOString(),
         now.toISOString(),
       ]
     );
-
-    if (params.activeTenantId) {
-      await this.setActiveTenant(sessionIdHash, params.activeTenantId);
-    }
 
     return { rawToken, sessionIdHash, csrfToken, expiresAt };
   }

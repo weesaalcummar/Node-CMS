@@ -472,7 +472,7 @@
               {% for row in history %}
               <tr>
                 <td class="mono" style="white-space:nowrap;">v{{ row.from_version }} → v{{ row.to_version }}</td>
-                <td>{{ row.triggered_by or 'System' }}</td>
+                <td>{{ row.performed_by or row.triggered_by or 'System' }}</td>
                 <td>
                   {% if row.status == 'completed' %}
                   <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} Completed</span>
@@ -811,6 +811,7 @@
           <select class="bh-select" name="auth_method">
             <option value="pat" {% if gitAuth.authMethod == 'pat' %}selected{% endif %}>Read-Only Access Token (HTTPS)</option>
             <option value="deploy_key" {% if gitAuth.authMethod == 'deploy_key' %}selected{% endif %}>Dedicated Read-Only SSH Key</option>
+            <option value="git_remote" {% if gitAuth.authMethod == 'git_remote' %}selected{% endif %}>Configured Git Remote</option>
           </select>
         </div>
         <div class="bh-field">
