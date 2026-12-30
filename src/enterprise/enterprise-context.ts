@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
 import { cmsAssetUrl } from '../core/release-assets.js';
+import { BoundedTtlMap } from '../core/bounded-cache.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
 
@@ -96,9 +97,10 @@ export function computeInitials(name: string): string {
 }
 
 const CONTEXT_CACHE_TTL_MS = 10_000;
-const settingsValueCache = new Map<string, { value: string; expiresAt: number }>();
-const brandingRowCache = new Map<string, { row: BrandingDbRow | undefined; expiresAt: number }>();
-const enterpriseMetaCache = new Map<string, { value: unknown; expiresAt: number }>();
+const MISSING_SETTING = Symbol('MISSING_SETTING');
+const settingsValueCache = new BoundedTtlMap<string, string | typeof MISSING_SETTING>(500, CONTEXT_CACHE_TTL_MS);
+const brandingRowCache = new BoundedTtlMap<string, BrandingDbRow | undefined>(250, CONTEXT_CACHE_TTL_MS);
+const enterpriseMetaCache = new BoundedTtlMap<string, unknown>(500, CONTEXT_CACHE_TTL_MS);
 const requestViewDataCache = new WeakMap<FastifyRequest, Map<string, Promise<EnterpriseLayoutData>>>();
 const requestActiveTenantCache = new WeakMap<
   FastifyRequest,
@@ -107,11 +109,7 @@ const requestActiveTenantCache = new WeakMap<
 
 export function invalidateEnterpriseContextCache(prefix?: string): void {
   if (prefix) {
-    for (const k of Array.from(enterpriseMetaCache.keys())) {
-      if (k.includes(prefix)) {
-        enterpriseMetaCache.delete(k);
-      }
-    }
+    enterpriseMetaCache.deleteMatching((k) => k.includes(prefix));
   } else {
     enterpriseMetaCache.clear();
   }
@@ -119,11 +117,7 @@ export function invalidateEnterpriseContextCache(prefix?: string): void {
 
 export function invalidateSettingsCache(key?: string): void {
   if (key) {
-    for (const k of Array.from(settingsValueCache.keys())) {
-      if (k === key || k.endsWith(`:${key}`)) {
-        settingsValueCache.delete(k);
-      }
-    }
+    settingsValueCache.deleteMatching((k) => k === key || k.endsWith(`:${key}`));
   } else {
     settingsValueCache.clear();
   }
@@ -131,11 +125,7 @@ export function invalidateSettingsCache(key?: string): void {
 
 export function invalidateBrandingCache(tenantId?: string): void {
   if (tenantId) {
-    for (const k of Array.from(brandingRowCache.keys())) {
-      if (k === tenantId || k.endsWith(`:${tenantId}`)) {
-        brandingRowCache.delete(k);
-      }
-    }
+    brandingRowCache.deleteMatching((k) => k === tenantId || k.endsWith(`:${tenantId}`));
   } else {
     brandingRowCache.clear();
   }
@@ -145,19 +135,22 @@ export async function getSettingValue(ctx: AppContext, key: string, fallback: st
   if (!ctx.dbManager.isConnected()) return fallback;
   const cacheKey = `${ctx.paths.appRoot}:${key}`;
   const hit = settingsValueCache.get(cacheKey);
-  if (hit && hit.expiresAt > Date.now()) {
-    return hit.value;
+  if (hit !== undefined) {
+    return hit === MISSING_SETTING ? fallback : hit;
   }
   const db = ctx.dbManager.get();
   const res = await db.query<{ setting_value: string }>(
     `SELECT setting_value FROM ${db.table('settings')} WHERE setting_key = ? LIMIT 1`,
     [key]
   );
-  const val = res.rows[0]?.setting_value ?? fallback;
   if (res.rows[0]) {
-    settingsValueCache.set(cacheKey, { value: val, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+    const val = res.rows[0].setting_value;
+    settingsValueCache.set(cacheKey, val, CONTEXT_CACHE_TTL_MS);
+    return val;
   }
-  return val;
+  // Negative cache missing keys briefly to avoid repeated DB lookups (DB-12)
+  settingsValueCache.set(cacheKey, MISSING_SETTING, CONTEXT_CACHE_TTL_MS);
+  return fallback;
 }
 
 export async function setSettingValue(ctx: AppContext, key: string, value: string, group: string): Promise<void> {
@@ -178,7 +171,7 @@ export async function setSettingValue(ctx: AppContext, key: string, value: strin
       [key, value, group, now]
     );
   }
-  settingsValueCache.set(`${ctx.paths.appRoot}:${key}`, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  settingsValueCache.set(`${ctx.paths.appRoot}:${key}`, value, CONTEXT_CACHE_TTL_MS);
 }
 
 export async function getOperatingMode(ctx: AppContext): Promise<OperatingMode> {
@@ -290,8 +283,8 @@ interface BrandingDbRow {
 async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Promise<BrandingDbRow | undefined> {
   const cacheKey = `${ctx.paths.appRoot}:${tenantId}`;
   const hit = brandingRowCache.get(cacheKey);
-  if (hit && hit.expiresAt > Date.now()) {
-    return hit.row;
+  if (hit !== undefined || brandingRowCache.has(cacheKey)) {
+    return hit;
   }
   const db = ctx.dbManager.get();
   let row: BrandingDbRow | undefined;
@@ -330,11 +323,11 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
       row = fallbackRes.rows[0];
     }
   }
-  brandingRowCache.set(cacheKey, { row, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  brandingRowCache.set(cacheKey, row, CONTEXT_CACHE_TTL_MS);
   return row;
 }
 
-export async function getPublicPrimaryBranding(ctx: AppContext): Promise<EnterpriseBrandingState> {
+export async function getPublicPrimaryBranding(ctx: AppContext, primaryTenantIdOverride?: string): Promise<EnterpriseBrandingState> {
   const defaultState: EnterpriseBrandingState = {
     theme_slug: 'baskethunt-enterprise',
     primary_color: '#FF6B00',
@@ -353,7 +346,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext): Promise<Enterpr
   if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
     return defaultState;
   }
-  const primaryId = await getPrimaryTenantId(ctx.dbManager.get());
+  const primaryId = primaryTenantIdOverride ?? (await getPrimaryTenantId(ctx.dbManager.get()));
   const row = await resolveTenantBrandingRow(ctx, primaryId);
   if (!row) return defaultState;
   const versionTag = encodeURIComponent(row.updated_at || '1');
@@ -401,11 +394,11 @@ export async function buildEnterpriseViewData(
 
 async function cachedEnterpriseQuery<T>(cacheKey: string, loader: () => Promise<T>): Promise<T> {
   const hit = enterpriseMetaCache.get(cacheKey);
-  if (hit && hit.expiresAt > Date.now()) {
-    return hit.value as T;
+  if (hit !== undefined) {
+    return hit as T;
   }
   const value = await loader();
-  enterpriseMetaCache.set(cacheKey, { value, expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS });
+  enterpriseMetaCache.set(cacheKey, value, CONTEXT_CACHE_TTL_MS);
   return value;
 }
 

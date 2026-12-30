@@ -249,11 +249,12 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
 
   app.decorate('ctx', ctx);
 
-  // Configure Nunjucks template engine with strict automatic HTML escaping
+  // Configure Nunjucks template engine with strict automatic HTML escaping.
+  // Enable compiled template caching unless explicitly running in NODE_ENV=development (ARCH-10).
   const env = nunjucks.configure(paths.viewsDir, {
     autoescape: true,
     throwOnUndefined: false,
-    noCache: process.env.NODE_ENV !== 'production',
+    noCache: process.env.NODE_ENV === 'development',
   });
   const hashAsset = (relPath: string): string => {
     try {
@@ -341,10 +342,13 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     prefixAvoidTrailingSlash: true,
     wildcard: false,
     decorateReply: false,
-    maxAge: process.env.NODE_ENV === 'production' ? '30d' : '1d',
+    maxAge: process.env.NODE_ENV === 'production' ? '30d' : '7d',
     setHeaders: (res, filePath) => {
       if (/\.(css|js|svg|png|webp|woff2?)$/i.test(filePath)) {
-        res.header('Cache-Control', 'public, max-age=604800');
+        res.header(
+          'Cache-Control',
+          process.env.NODE_ENV === 'production' ? 'public, max-age=2592000' : 'public, max-age=604800'
+        );
       }
     },
   });
@@ -352,6 +356,20 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   // Global request lifecycle: block private paths, handle maintenance, attach session
   app.addHook('onRequest', async (req, reply) => {
     const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+
+    // Fast-path bypass for immutable fingerprinted assets, static assets, and liveness probes (ARCH-02)
+    if (
+      urlPath.startsWith('/cms-assets/') ||
+      urlPath.startsWith('/assets/') ||
+      urlPath === '/livez' ||
+      urlPath === '/readyz'
+    ) {
+      if (urlPath === '/livez' || urlPath === '/readyz') {
+        reply.header('X-Robots-Tag', 'noindex, nofollow');
+        reply.header('Cache-Control', 'no-store, private');
+      }
+      return;
+    }
 
     // Hard block attempts to probe internal/private/source files
     const blockedPrefixes = [
