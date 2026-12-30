@@ -879,6 +879,11 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
             if (!compat.compatible) {
               throw new Error(compat.reason || 'Staged release failed compatibility verification.');
             }
+            const pluginCompat = checkCmsCompatibility(ctx.pluginPackages, targetVer);
+            if (!pluginCompat.compatible && body.override_plugin_compat !== 'yes') {
+              const names = pluginCompat.incompatible.map((p) => `${p.pluginId}@${p.version} (${p.reason})`).join('; ');
+              throw new Error(`CMS update v${targetVer} is incompatible with installed plugin(s): ${names}`);
+            }
           }
         }
       }
