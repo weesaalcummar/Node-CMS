@@ -122,3 +122,103 @@ jobs:
           kill "$PID"
           wait "$PID" || true
           rm -rf "$STAGE_TEST"
+
+  playwright-40-scenarios:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: baskethunt_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install chromium
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps chromium
+      - name: Run all 40 Playwright scenarios (SQLite)
+        env:
+          DB_ENGINE: sqlite
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - name: Run all 40 Playwright scenarios (Live MariaDB 10.11)
+        env:
+          DB_ENGINE: mariadb
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - name: Run all 40 Playwright scenarios (Live MySQL 8.0)
+        env:
+          DB_ENGINE: mysql
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-40-scenarios-all-dbs
+          path: docs/evidence/v1.1.9/phase-5-1a/
+
+  cross-browser-firefox-webkit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Install Playwright Firefox & WebKit
+        run: |
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install firefox webkit
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps firefox webkit
+      - name: Run 15 critical scenarios (Firefox / SQLite)
+        env:
+          BROWSER: firefox
+          DB_ENGINE: sqlite
+          SCENARIO_FILTER: PW-01,PW-04,PW-06,PW-08,PW-10,PW-12,PW-13,PW-24,PW-26,PW-28,PW-31,PW-33,PW-35,PW-39,PW-40
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - name: Run 15 critical scenarios (WebKit / SQLite)
+        env:
+          BROWSER: webkit
+          DB_ENGINE: sqlite
+          SCENARIO_FILTER: PW-01,PW-04,PW-06,PW-08,PW-10,PW-12,PW-13,PW-24,PW-26,PW-28,PW-31,PW-33,PW-35,PW-39,PW-40
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-firefox-webkit-results
+          path: docs/evidence/v1.1.9/phase-5-1a/

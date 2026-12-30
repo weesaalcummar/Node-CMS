@@ -205,7 +205,7 @@
     {% endif %}
   </section>
 
-  <section class="bh-panel">
+  <section class="bh-panel" style="margin-bottom:14px;">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Registered Governance Manifests</h2><span class="bh-panel-meta tabular">{{ plugins.length }} total</span></div>
     {% if plugins and plugins.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Version</th><th>Compliance</th><th>Status</th><th>Restart Impact</th><th class="num">Action</th></tr></thead><tbody>
@@ -231,6 +231,32 @@
     </tbody></table></div>
     {% else %}<div class="bh-empty">No governance manifests registered yet.</div>{% endif %}
   </section>
+
+  <details class="bh-panel bh-details-panel">
+    <summary class="bh-panel-header">
+      <div>
+        <h2 class="bh-panel-title" style="color:var(--error);">Permanent Plugin Data Purge</h2>
+        <div class="bh-hint" style="margin-top:2px;">Uninstalling preserves tenant database tables by default. Use this only to permanently delete retained <span class="mono">plg_*</span> tables.</div>
+      </div>
+      <span class="bh-details-chevron">{{ icon('chevron-down') }}</span>
+    </summary>
+    <div class="bh-panel-body">
+      <form method="post" action="/super-admin/plugins/package/purge-data" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="purge_plugin_id">Plugin ID</label>
+          <input id="purge_plugin_id" name="plugin_id" class="bh-input mono" placeholder="e.g., baskethunt-demo-plugin" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="purge_confirm_phrase">Type exact confirmation phrase (<span class="mono">DELETE &lt;pluginId&gt;</span>)</label>
+          <input id="purge_confirm_phrase" name="confirm_phrase" class="bh-input mono" placeholder="DELETE baskethunt-demo-plugin" required />
+        </div>
+        <div class="bh-field-full bh-actions-row">
+          <button type="submit" class="bh-btn btn-danger bh-btn-danger bh-btn-sm">Permanently Purge Plugin Data</button>
+        </div>
+      </form>
+    </div>
+  </details>
 
 {% elif tab == 'upload' %}
   {# 3-Step Visual Workflow #}

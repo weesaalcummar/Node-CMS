@@ -1,0 +1,290 @@
+{
+  "dbEngine": "sqlite",
+  "nodeVersion": "v24.24.0",
+  "generatedAt": "2026-12-30T22:05:19.009Z",
+  "total": 40,
+  "passed": 40,
+  "failed": 0,
+  "results": [
+    {
+      "id": "PW-01",
+      "name": "Register trusted publisher",
+      "status": "PASS",
+      "durationMs": 3078,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-02",
+      "name": "Upload valid signed plugin",
+      "status": "PASS",
+      "durationMs": 1111,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-03",
+      "name": "Preview verified package details",
+      "status": "PASS",
+      "durationMs": 17,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-04",
+      "name": "Install plugin with explicit confirmation",
+      "status": "PASS",
+      "durationMs": 1136,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-05",
+      "name": "Activate plugin",
+      "status": "PASS",
+      "durationMs": 582,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-06",
+      "name": "Restart application & load active plugin",
+      "status": "PASS",
+      "durationMs": 1670,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-07",
+      "name": "Verify sidebar registration & 200px width",
+      "status": "PASS",
+      "durationMs": 554,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-08",
+      "name": "Complete CRUD operations",
+      "status": "PASS",
+      "durationMs": 2245,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-09",
+      "name": "Assign plugin to Tenant A",
+      "status": "PASS",
+      "durationMs": 535,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-10",
+      "name": "Verify Tenant B access denial",
+      "status": "PASS",
+      "durationMs": 1866,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-31",
+      "name": "Grant granular role permissions",
+      "status": "PASS",
+      "durationMs": 1139,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-11",
+      "name": "Verify restricted role permissions",
+      "status": "PASS",
+      "durationMs": 1737,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-34",
+      "name": "Verify unauthorized API access denial",
+      "status": "PASS",
+      "durationMs": 4,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-32",
+      "name": "Revoke granular role permissions",
+      "status": "PASS",
+      "durationMs": 1142,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-33",
+      "name": "Verify immediate permission enforcement without restart",
+      "status": "PASS",
+      "durationMs": 516,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-12",
+      "name": "Upgrade plugin while preserving records",
+      "status": "PASS",
+      "durationMs": 4492,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-35",
+      "name": "Verify permission escalation approval on upgrade",
+      "status": "PASS",
+      "durationMs": 1132,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-13",
+      "name": "Rollback plugin and verify retained data",
+      "status": "PASS",
+      "durationMs": 2178,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-14",
+      "name": "Deactivate plugin",
+      "status": "PASS",
+      "durationMs": 1656,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-15",
+      "name": "Verify menu removal and route denial",
+      "status": "PASS",
+      "durationMs": 1059,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-16",
+      "name": "Uninstall while preserving data",
+      "status": "PASS",
+      "durationMs": 1108,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-17",
+      "name": "Reinstall and verify retained data",
+      "status": "PASS",
+      "durationMs": 3395,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-20",
+      "name": "Reject unsigned package",
+      "status": "PASS",
+      "durationMs": 1115,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-21",
+      "name": "Reject corrupted package",
+      "status": "PASS",
+      "durationMs": 1107,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-22",
+      "name": "Reject incompatible package",
+      "status": "PASS",
+      "durationMs": 1098,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-36",
+      "name": "Verify plugin dependency initialization order",
+      "status": "PASS",
+      "durationMs": 5136,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-37",
+      "name": "Verify dependent plugin restrictions",
+      "status": "PASS",
+      "durationMs": 1086,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-38",
+      "name": "Verify missing/circular dependency rejection",
+      "status": "PASS",
+      "durationMs": 1127,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-23",
+      "name": "Handle failed plugin initialization",
+      "status": "PASS",
+      "durationMs": 3401,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-24",
+      "name": "Recover through Safe Mode",
+      "status": "PASS",
+      "durationMs": 2170,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-25",
+      "name": "Recover interrupted/stale plugin operation",
+      "status": "PASS",
+      "durationMs": 5,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-26",
+      "name": "Verify CMS update compatibility banner & gate",
+      "status": "PASS",
+      "durationMs": 580,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-27",
+      "name": "Verify audit history & durable ops",
+      "status": "PASS",
+      "durationMs": 527,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-28",
+      "name": "Verify mobile usability (360/390/768)",
+      "status": "PASS",
+      "durationMs": 1567,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-29",
+      "name": "Prevent duplicate concurrent action",
+      "status": "PASS",
+      "durationMs": 3,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-30",
+      "name": "Verify recovery after application restart",
+      "status": "PASS",
+      "durationMs": 1074,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-18",
+      "name": "Revoke trusted publisher",
+      "status": "PASS",
+      "durationMs": 1103,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-19",
+      "name": "Verify revoked plugin execution is blocked",
+      "status": "PASS",
+      "durationMs": 1068,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-39",
+      "name": "Verify explicit data purge confirmation",
+      "status": "PASS",
+      "durationMs": 3,
+      "detail": "ok"
+    },
+    {
+      "id": "PW-40",
+      "name": "Verify failed upgrade recovery keeps locks clear",
+      "status": "PASS",
+      "durationMs": 1,
+      "detail": "ok"
+    }
+  ]
+}
