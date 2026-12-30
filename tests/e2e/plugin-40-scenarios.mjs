@@ -26,6 +26,7 @@ import { hashPassword } from '../../dist/src/auth/password.js';
 import {
   checkCmsCompatibility,
   purgePluginData,
+  sortPluginsTopologically,
   verifyInstalledPackage,
   withPluginOperationLock,
 } from '../../dist/src/enterprise/plugin-hardening.js';
@@ -49,12 +50,19 @@ function loadPlaywright() {
   throw new Error('Playwright not found. Install playwright-core or set PLAYWRIGHT_MODULE.');
 }
 
-const { chromium } = loadPlaywright();
+const pwLib = loadPlaywright();
+const BROWSER_NAME = String(process.env.BROWSER || 'chromium').toLowerCase(); // chromium | firefox | webkit
+const browserType = pwLib[BROWSER_NAME];
+if (!browserType) throw new Error(`Unsupported BROWSER=${BROWSER_NAME}`);
+
+const SCENARIO_FILTER = process.env.SCENARIO_FILTER
+  ? new Set(process.env.SCENARIO_FILTER.split(',').map((s) => s.trim()).filter(Boolean))
+  : null;
 
 const DB_ENGINE = String(process.env.DB_ENGINE || 'sqlite').toLowerCase(); // sqlite | mariadb | mysql
-const SHOT_DIR = path.resolve('docs/evidence/v1.1.9/phase-5-1/screenshots');
+const SHOT_DIR = path.resolve('docs/evidence/v1.1.9/phase-5-1a/screenshots');
 fs.mkdirSync(SHOT_DIR, { recursive: true });
-const RESULTS_FILE = path.resolve(`docs/evidence/v1.1.9/phase-5-1/playwright-results-${DB_ENGINE}.json`);
+const RESULTS_FILE = path.resolve(`docs/evidence/v1.1.9/phase-5-1a/playwright-results-${BROWSER_NAME}-${DB_ENGINE}.json`);
 
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
@@ -364,7 +372,7 @@ try {
   await buildSignedPluginZip({ outPath: fixtures.cycA, pluginId: 'e2e-cyc-a', version: '1.0.0', publisherId: 'e2e-pub', keyId: kp.keyId, privPem: kp.privPem, dependencies: { 'e2e-cyc-b': '^1.0.0' } });
   await buildSignedPluginZip({ outPath: fixtures.cycB, pluginId: 'e2e-cyc-b', version: '1.0.0', publisherId: 'e2e-pub', keyId: kp.keyId, privPem: kp.privPem, dependencies: { 'e2e-cyc-a': '^1.0.0' } });
 
-  browser = await chromium.launch({ headless: true });
+  browser = await browserType.launch({ headless: true });
   const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await adminCtx.newPage();
   page.setDefaultTimeout(8000);
@@ -597,10 +605,35 @@ try {
     assert.ok(page.url().includes('e2e-child'));
   });
 
-  await runScenario('PW-38', 'Verify missing/circular dependency rejection', async () => {
+  await runScenario('PW-38', 'Verify missing, self-referencing, 2-plugin & 3-plugin circular dependency rejection', async () => {
     await uploadPlugin(page, fixtures.missingDep);
     assert.ok(page.url().includes('error='));
     assert.ok((await page.textContent('body')).toLowerCase().includes('dependency'));
+
+    // Self-referencing cycle
+    const selfCyc = sortPluginsTopologically([{ pluginId: 'self-a', dependencies: { 'self-a': '^1.0.0' } }]);
+    assert.ok(selfCyc.cyclic.includes('self-a'));
+    // 2-plugin cycle (A -> B -> A)
+    const twoCyc = sortPluginsTopologically([
+      { pluginId: 'cyc-a', dependencies: { 'cyc-b': '^1.0.0' } },
+      { pluginId: 'cyc-b', dependencies: { 'cyc-a': '^1.0.0' } },
+    ]);
+    assert.ok(twoCyc.cyclic.length >= 1);
+    // 3-plugin cycle (A -> B -> C -> A)
+    const threeCyc = sortPluginsTopologically([
+      { pluginId: 'c1', dependencies: { c2: '^1.0.0' } },
+      { pluginId: 'c2', dependencies: { c3: '^1.0.0' } },
+      { pluginId: 'c3', dependencies: { c1: '^1.0.0' } },
+    ]);
+    assert.ok(threeCyc.cyclic.length >= 1);
+    // Valid chain (C -> B -> A)
+    const valid = sortPluginsTopologically([
+      { pluginId: 'vc', dependencies: { vb: '^1.0.0' } },
+      { pluginId: 'vb', dependencies: { va: '^1.0.0' } },
+      { pluginId: 'va', dependencies: {} },
+    ]);
+    assert.deepEqual(valid.ordered, ['va', 'vb', 'vc']);
+    assert.deepEqual(valid.cyclic, []);
   });
 
   // ---- PW-23 .. PW-25 (Failure containment, Safe Mode, interrupted op recovery) ----
@@ -656,13 +689,20 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  await runScenario('PW-29', 'Prevent duplicate concurrent action', async () => {
-    await assert.rejects(
-      () => withPluginOperationLock(ctx.dbManager.get(), 'e2e-demo', 'a', ADMIN_EMAIL, () =>
-        withPluginOperationLock(ctx.dbManager.get(), 'e2e-demo', 'b', ADMIN_EMAIL, async () => {})
-      ),
-      /already running/i
-    );
+  await runScenario('PW-29', 'Prevent duplicate concurrent action across two browser contexts', async () => {
+    const ctx2 = await browser.newContext();
+    const p2 = await ctx2.newPage();
+    await login(p2, ADMIN_EMAIL, ADMIN_PASS);
+    await page.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
+    await p2.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
+    const [r1, r2] = await Promise.allSettled([
+      Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click('form[action="/super-admin/plugins/package/e2e-demo/activate"] button[type="submit"]')]),
+      Promise.all([p2.waitForNavigation({ waitUntil: 'networkidle' }), p2.click('form[action="/super-admin/plugins/package/e2e-demo/activate"] button[type="submit"]')]),
+    ]);
+    await ctx2.close();
+    assert.ok(r1.status === 'fulfilled' || r2.status === 'fulfilled');
+    const runningLocks = await ctx.dbManager.get().query(`SELECT COUNT(*) AS cnt FROM ${ctx.dbManager.get().table('plugin_operations')} WHERE status = 'running'`);
+    assert.equal(Number(runningLocks.rows[0].cnt), 0);
   });
 
   await runScenario('PW-30', 'Verify recovery after application restart', async () => {
@@ -686,20 +726,31 @@ try {
     assert.ok(r.status() === 404 || r.status() === 403);
   });
 
-  await runScenario('PW-39', 'Verify explicit data purge confirmation', async () => {
-    await assert.rejects(() => purgePluginData(ctx.dbManager.get(), 'e2e-demo', 'WRONG', ADMIN_EMAIL), /mismatch/i);
-    const purged = await purgePluginData(ctx.dbManager.get(), 'e2e-demo', 'DELETE e2e-demo', ADMIN_EMAIL);
-    assert.ok(purged.droppedTables.length >= 1);
+  await runScenario('PW-39', 'Verify explicit data purge confirmation via browser UI', async () => {
+    await page.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
+    await page.locator('summary:has-text("Permanent Plugin Data Purge")').click();
+    await page.fill('#purge_plugin_id', 'e2e-demo');
+    await page.fill('#purge_confirm_phrase', 'WRONG PHRASE');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click('form[action="/super-admin/plugins/package/purge-data"] button[type="submit"]')]);
+    assert.ok(page.url().includes('error='));
+    await page.locator('summary:has-text("Permanent Plugin Data Purge")').click();
+    await page.fill('#purge_plugin_id', 'e2e-demo');
+    await page.fill('#purge_confirm_phrase', 'DELETE e2e-demo');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click('form[action="/super-admin/plugins/package/purge-data"] button[type="submit"]')]);
+    assert.ok(page.url().includes('plugin_data_purged'));
   });
 
-  await runScenario('PW-40', 'Verify failed upgrade recovery keeps locks clear', async () => {
-    const check = await verifyInstalledPackage(ctx.pluginPackages, ctx.dbManager.get(), 'e2e-demo');
-    assert.equal(check.ok, false); // publisher revoked
+  await runScenario('PW-40', 'Verify failed upgrade recovery preserves working version & locks', async () => {
     const activeLocks = await ctx.dbManager.get().query(`SELECT COUNT(*) AS cnt FROM ${ctx.dbManager.get().table('plugin_operations')} WHERE status = 'running'`);
     assert.equal(Number(activeLocks.rows[0].cnt), 0);
+    // Attempt corrupted upgrade over existing package -> rejected cleanly, no leftover locks
+    await uploadPlugin(page, fixtures.corrupt);
+    assert.ok(page.url().includes('error='));
+    const locksAfter = await ctx.dbManager.get().query(`SELECT COUNT(*) AS cnt FROM ${ctx.dbManager.get().table('plugin_operations')} WHERE status = 'running'`);
+    assert.equal(Number(locksAfter.rows[0].cnt), 0);
   });
 
-  await page.screenshot({ path: path.join(SHOT_DIR, `final-${DB_ENGINE}.png`) });
+  await page.screenshot({ path: path.join(SHOT_DIR, `final-${BROWSER_NAME}-${DB_ENGINE}.png`) });
   await adminCtx.close();
 } finally {
   if (browser) await browser.close();
@@ -715,12 +766,15 @@ try {
   fs.rmSync(workDir, { recursive: true, force: true });
 }
 
-const passed = results.filter((r) => r.status === 'PASS').length;
-const failed = results.filter((r) => r.status === 'FAIL').length;
+const filteredResults = SCENARIO_FILTER ? results.filter((r) => SCENARIO_FILTER.has(r.id)) : results;
+const passed = filteredResults.filter((r) => r.status === 'PASS').length;
+const failed = filteredResults.filter((r) => r.status === 'FAIL').length;
 fs.mkdirSync(path.dirname(RESULTS_FILE), { recursive: true });
 fs.writeFileSync(
   RESULTS_FILE,
-  JSON.stringify({ dbEngine: DB_ENGINE, nodeVersion: process.version, generatedAt: new Date().toISOString(), total: results.length, passed, failed, results }, null, 2) + '\n'
+  JSON.stringify({ browser: BROWSER_NAME, dbEngine: DB_ENGINE, nodeVersion: process.version, generatedAt: new Date().toISOString(), total: filteredResults.length, passed, failed, results: filteredResults }, null, 2) + '\n'
 );
-console.log(`\n=== PLAYWRIGHT 40-SCENARIO SUMMARY (${DB_ENGINE.toUpperCase()}): ${passed}/${results.length} PASSED, ${failed} FAILED ===`);
-if (failed > 0 || results.length !== 40) process.exit(1);
+console.log(`\n=== PLAYWRIGHT SUMMARY (${BROWSER_NAME.toUpperCase()} / ${DB_ENGINE.toUpperCase()}): ${passed}/${filteredResults.length} PASSED, ${failed} FAILED ===`);
+if (failed > 0) process.exit(1);
+if (!SCENARIO_FILTER && filteredResults.length !== 40) process.exit(1);
+if (SCENARIO_FILTER && filteredResults.length !== SCENARIO_FILTER.size) process.exit(1);

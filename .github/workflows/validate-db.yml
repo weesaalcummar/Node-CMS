@@ -185,4 +185,40 @@ jobs:
         if: always()
         with:
           name: playwright-40-scenarios-all-dbs
-          path: docs/evidence/v1.1.9/phase-5-1/
+          path: docs/evidence/v1.1.9/phase-5-1a/
+
+  cross-browser-firefox-webkit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Install Playwright Firefox & WebKit
+        run: |
+          mkdir -p /tmp/pw-runner
+          cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
+          /tmp/pw-runner/node_modules/.bin/playwright-core install firefox webkit
+          /tmp/pw-runner/node_modules/.bin/playwright-core install-deps firefox webkit
+      - name: Run 15 critical scenarios (Firefox / SQLite)
+        env:
+          BROWSER: firefox
+          DB_ENGINE: sqlite
+          SCENARIO_FILTER: PW-01,PW-04,PW-06,PW-08,PW-10,PW-12,PW-13,PW-24,PW-26,PW-28,PW-31,PW-33,PW-35,PW-39,PW-40
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - name: Run 15 critical scenarios (WebKit / SQLite)
+        env:
+          BROWSER: webkit
+          DB_ENGINE: sqlite
+          SCENARIO_FILTER: PW-01,PW-04,PW-06,PW-08,PW-10,PW-12,PW-13,PW-24,PW-26,PW-28,PW-31,PW-33,PW-35,PW-39,PW-40
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+        run: npm run test:e2e:plugins
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-firefox-webkit-results
+          path: docs/evidence/v1.1.9/phase-5-1a/

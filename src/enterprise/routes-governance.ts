@@ -31,6 +31,7 @@ import {
   checkPluginDependencies,
   computePermissionDiff,
   disableAllPlugins,
+  purgePluginData,
   readInstalledManifest,
   removeTenantPluginAssignment,
   reverifyAllInstalled,
@@ -449,6 +450,31 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         summary: `Uninstalled compiled plugin ${pluginId} (tenant database tables preserved by default)`,
       });
       return reply.redirect('/super-admin/plugins?tab=installed&status=plugin_uninstalled');
+    } catch (err) {
+      return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
+    }
+  });
+
+  app.post('/super-admin/plugins/package/purge-data', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    const body = (req.body || {}) as Record<string, string>;
+    requireValidCsrf(req, session.csrfToken);
+    const pluginId = String(body.plugin_id || '').trim();
+    const confirmation = String(body.confirm_phrase || '');
+    try {
+      if (!/^[a-z][a-z0-9-]{2,63}$/.test(pluginId)) {
+        throw new Error('Invalid plugin ID.');
+      }
+      const res = await purgePluginData(ctx.dbManager.get(), pluginId, confirmation, session.email);
+      await ctx.audit.log({
+        eventType: 'plugin.data_purged',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Permanently purged plugin data for ${pluginId} (${res.droppedTables.length} table(s) dropped)`,
+      });
+      return reply.redirect(`/super-admin/plugins?tab=installed&status=plugin_data_purged`);
     } catch (err) {
       return reply.redirect('/super-admin/plugins?tab=installed&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
     }
