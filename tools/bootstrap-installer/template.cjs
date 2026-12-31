@@ -1,0 +1,812 @@
+#!/usr/bin/env node
+/**
+ * BasketHunt Enterprise CMS — Standalone Single-File Bootstrap Installer
+ *
+ * Zero external npm dependencies. Uses exclusively built-in Node.js modules.
+ * Compatible with Node.js 24/26, Ubuntu Linux x64 glibc, OpenLiteSpeed, OLSPanel,
+ * and lsnode.js startup.
+ *
+ * Security model:
+ *   - Embedded Ed25519 trusted public key ONLY (never private keys or PATs).
+ *   - HTTPS + restricted origin allowlist for downloads (HTTP allowed only on
+ *     loopback 127.0.0.1/localhost when explicitly configured for local testing).
+ *   - Verifies Ed25519 manifest signature BEFORE downloading/extracting archive.
+ *   - Verifies archive SHA-256 and size limits BEFORE extraction.
+ *   - Strict built-in POSIX ustar tar.gz parser: rejects symlinks, hardlinks,
+ *     devices, FIFOs, absolute paths, path traversal, and NUL bytes.
+ *   - Verifies per-file SHA-256 and rejects unexpected files before activation.
+ *   - Never executes downloaded code prior to full cryptographic verification.
+ *   - Never treats a damaged existing installation as fresh; never truncates stderr.log.
+ */
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const zlib = require('node:zlib');
+
+// ---------------------------------------------------------------------------
+// Build-time injected configuration (replaced by tools/build-bootstrap-installer.mjs)
+// ---------------------------------------------------------------------------
+const EMBEDDED_CONFIG = /*__BH_BOOTSTRAP_CONFIG__*/ {
+  product: 'baskethunt-cms',
+  channel: 'stable',
+  manifestUrl: '',
+  allowedOrigins: [],
+  publicKeyPem: '',
+  publicKeyId: '',
+  maxArchiveBytes: 250 * 1024 * 1024,
+  maxExtractedBytes: 900 * 1024 * 1024,
+  maxEntryCount: 50000,
+  minFreeDiskBytes: 512 * 1024 * 1024,
+  maxRetries: 3,
+  allowLoopbackHttp: false,
+};
+
+const APP_ROOT = path.resolve(__dirname);
+const SHARED_ROOT = process.env.BH_SHARED_ROOT ? path.resolve(process.env.BH_SHARED_ROOT) : path.join(APP_ROOT, 'private');
+const CONFIG_DIR = path.join(SHARED_ROOT, 'config');
+const CONFIG_FILE = path.join(CONFIG_DIR, 'app.json');
+const RELEASES_ROOT = process.env.BH_RELEASES_ROOT ? path.resolve(process.env.BH_RELEASES_ROOT) : path.join(APP_ROOT, 'releases');
+const POINTER_FILE = process.env.BH_POINTER_FILE ? path.resolve(process.env.BH_POINTER_FILE) : path.join(SHARED_ROOT, 'update-state', 'active-release.json');
+const BOOTSTRAP_DIR = path.join(SHARED_ROOT, 'bootstrap');
+const LOCK_FILE = path.join(BOOTSTRAP_DIR, 'install.lock');
+const STATE_FILE = path.join(BOOTSTRAP_DIR, 'state.json');
+const LOG_DIR = path.join(APP_ROOT, 'log');
+const STDERR_LOG = path.join(LOG_DIR, 'stderr.log');
+
+// ---------------------------------------------------------------------------
+// Utilities & safe logging (never leaks secrets or internal paths to browser)
+// ---------------------------------------------------------------------------
+function ensureRuntimeDirs() {
+  const dirs = [
+    LOG_DIR,
+    SHARED_ROOT,
+    CONFIG_DIR,
+    path.join(SHARED_ROOT, 'data'),
+    path.join(SHARED_ROOT, 'media'),
+    path.join(SHARED_ROOT, 'logs'),
+    path.join(SHARED_ROOT, 'backups'),
+    path.join(SHARED_ROOT, 'plugins'),
+    path.join(SHARED_ROOT, 'update-state'),
+    BOOTSTRAP_DIR,
+    RELEASES_ROOT,
+  ];
+  for (const d of dirs) {
+    fs.mkdirSync(d, { recursive: true, mode: 0o750 });
+  }
+  // Never truncate an existing stderr.log
+  if (!fs.existsSync(STDERR_LOG)) {
+    fs.writeFileSync(STDERR_LOG, '', { mode: 0o640 });
+  }
+}
+
+function logEvent(level, message, meta) {
+  const line = JSON.stringify({
+    ts: new Date().toISOString(),
+    scope: 'bootstrap-installer',
+    level,
+    message,
+    ...(meta || {}),
+  }) + '\n';
+  try {
+    fs.appendFileSync(path.join(SHARED_ROOT, 'logs', 'bootstrap.log'), line, { mode: 0o640 });
+  } catch {}
+  try { process.stdout.write(line); } catch {}
+}
+
+function writeJsonAtomic(filePath, data, mode = 0o600) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o750 });
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const fd = fs.openSync(tmp, 'w', mode);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, filePath);
+}
+
+function sha256Buffer(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err && err.code === 'EPERM';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Existing installation detection (never misclassify damaged install as fresh)
+// ---------------------------------------------------------------------------
+function resolveActiveRelease() {
+  if (fs.existsSync(POINTER_FILE)) {
+    try {
+      const ptr = JSON.parse(fs.readFileSync(POINTER_FILE, 'utf8'));
+      const releaseDir = ptr.releaseDir ? path.resolve(ptr.releaseDir) : (ptr.releaseId ? path.join(RELEASES_ROOT, ptr.releaseId) : null);
+      if (releaseDir && fs.existsSync(path.join(releaseDir, 'dist', 'src', 'server.js'))) {
+        return { kind: 'versioned', releaseDir, version: ptr.version || ptr.releaseId || 'unknown', entryFile: path.join(releaseDir, 'dist', 'src', 'server.js') };
+      }
+      return { kind: 'damaged', reason: 'Active release pointer exists, but the referenced release runtime files are missing.' };
+    } catch {
+      return { kind: 'damaged', reason: 'Active release pointer exists but cannot be parsed.' };
+    }
+  }
+  const rootEntry = path.join(APP_ROOT, 'dist', 'src', 'server.js');
+  if (fs.existsSync(rootEntry)) {
+    return { kind: 'root', releaseDir: APP_ROOT, version: 'root', entryFile: rootEntry };
+  }
+  // If config or data already exists without runtime files, fail safely!
+  if (fs.existsSync(CONFIG_FILE)) {
+    return { kind: 'damaged', reason: 'Existing CMS configuration was found, but application runtime files are missing. Refusing to treat as a fresh installation.' };
+  }
+  if (fs.existsSync(RELEASES_ROOT)) {
+    try {
+      const entries = fs.readdirSync(RELEASES_ROOT).filter((n) => !n.startsWith('.'));
+      if (entries.length > 0) {
+        return { kind: 'damaged', reason: 'Existing release directories were found without a valid active release pointer.' };
+      }
+    } catch {}
+  }
+  return { kind: 'fresh' };
+}
+
+// ---------------------------------------------------------------------------
+// Lock management (exclusive atomic create + stale lock reclamation)
+// ---------------------------------------------------------------------------
+function acquireLock() {
+  fs.mkdirSync(BOOTSTRAP_DIR, { recursive: true, mode: 0o750 });
+  const payload = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }) + '\n';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(LOCK_FILE, 'wx', 0o600);
+      fs.writeFileSync(fd, payload, 'utf8');
+      fs.closeSync(fd);
+      return true;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      try {
+        const existing = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+        if (existing.pid && isPidAlive(Number(existing.pid))) {
+          return false;
+        }
+        // Stale lock from dead process — reclaim cleanly
+        fs.unlinkSync(LOCK_FILE);
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+function releaseLock() {
+  try {
+    if (fs.existsSync(LOCK_FILE)) {
+      const data = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+      if (Number(data.pid) === process.pid) {
+        fs.unlinkSync(LOCK_FILE);
+      }
+    }
+  } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// Effective configuration (embedded defaults + optional safe env overrides)
+// ---------------------------------------------------------------------------
+function getEffectiveConfig() {
+  const manifestUrl = (process.env.BH_BOOTSTRAP_MANIFEST_URL || EMBEDDED_CONFIG.manifestUrl || '').trim();
+  const envOrigins = (process.env.BH_BOOTSTRAP_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const allowedOrigins = envOrigins.length > 0 ? envOrigins : EMBEDDED_CONFIG.allowedOrigins;
+  const publicKeyPem = (process.env.BH_BOOTSTRAP_PUBLIC_KEY || EMBEDDED_CONFIG.publicKeyPem || '').trim();
+  const allowLoopbackHttp = process.env.BH_BOOTSTRAP_ALLOW_LOOPBACK_HTTP === 'true' || EMBEDDED_CONFIG.allowLoopbackHttp === true;
+  const minFreeDiskBytes = process.env.BH_BOOTSTRAP_MIN_FREE_BYTES
+    ? Number(process.env.BH_BOOTSTRAP_MIN_FREE_BYTES)
+    : EMBEDDED_CONFIG.minFreeDiskBytes;
+  return {
+    product: EMBEDDED_CONFIG.product,
+    channel: EMBEDDED_CONFIG.channel,
+    manifestUrl,
+    allowedOrigins,
+    publicKeyPem,
+    maxArchiveBytes: EMBEDDED_CONFIG.maxArchiveBytes,
+    maxExtractedBytes: EMBEDDED_CONFIG.maxExtractedBytes,
+    maxEntryCount: EMBEDDED_CONFIG.maxEntryCount,
+    minFreeDiskBytes,
+    maxRetries: EMBEDDED_CONFIG.maxRetries,
+    allowLoopbackHttp,
+    authToken: (process.env.BH_BOOTSTRAP_AUTH_TOKEN || '').trim(),
+  };
+}
+
+function assertAllowedUrl(rawUrl, cfg) {
+  const u = new URL(rawUrl);
+  const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLoopback && cfg.allowLoopbackHttp)) {
+    throw new Error('Only HTTPS download endpoints are permitted.');
+  }
+  if (cfg.allowedOrigins.length > 0 && !cfg.allowedOrigins.includes(u.origin)) {
+    throw new Error(`Download origin is not in the trusted allowlist: ${u.origin}`);
+  }
+  return u;
+}
+
+// ---------------------------------------------------------------------------
+// Network fetch with bounded retries, redirect allowlist check & progress
+// ---------------------------------------------------------------------------
+function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress } = {}, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = assertAllowedUrl(urlStr, cfg);
+    } catch (err) {
+      return reject(err);
+    }
+    const client = parsed.protocol === 'https:' ? https : http;
+    const headers = { 'user-agent': 'BasketHunt-Bootstrap/1.1.10' };
+    if (cfg.authToken) {
+      headers.authorization = `Bearer ${cfg.authToken}`;
+    }
+    const req = client.get(parsed, { headers, timeout: 30000 }, (res) => {
+      const code = res.statusCode || 0;
+      if (code >= 300 && code < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects while downloading release.'));
+        const nextUrl = new URL(res.headers.location, parsed).toString();
+        return downloadToFile(nextUrl, destPath, cfg, { maxBytes, onProgress }, redirectsLeft - 1).then(resolve, reject);
+      }
+      if (code !== 200) {
+        res.resume();
+        return reject(new Error(`Distribution endpoint returned HTTP ${code}.`));
+      }
+      const total = Number(res.headers['content-length'] || 0) || null;
+      if (total && maxBytes && total > maxBytes) {
+        res.resume();
+        return reject(new Error('Download exceeds maximum permitted package size.'));
+      }
+      const out = fs.createWriteStream(destPath, { mode: 0o600 });
+      let received = 0;
+      let aborted = false;
+      res.on('data', (chunk) => {
+        if (aborted) return;
+        received += chunk.length;
+        if (maxBytes && received > maxBytes) {
+          aborted = true;
+          res.destroy();
+          out.destroy();
+          try { fs.unlinkSync(destPath); } catch {}
+          return reject(new Error('Downloaded bytes exceeded maximum permitted package size.'));
+        }
+        if (onProgress) onProgress(received, total);
+      });
+      res.pipe(out);
+      out.on('finish', () => {
+        out.close(() => resolve({ bytes: received, total }));
+      });
+      out.on('error', (err) => {
+        try { fs.unlinkSync(destPath); } catch {}
+        reject(err);
+      });
+      res.on('error', (err) => {
+        out.destroy();
+        try { fs.unlinkSync(destPath); } catch {}
+        reject(err);
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Network request timed out while connecting to distribution server.'));
+    });
+    req.on('error', reject);
+  });
+}
+
+async function fetchBufferWithRetry(urlStr, cfg, maxBytes) {
+  const tmpFile = path.join(BOOTSTRAP_DIR, `meta-${process.pid}-${Date.now()}.tmp`);
+  let lastErr;
+  for (let attempt = 1; attempt <= cfg.maxRetries; attempt++) {
+    try {
+      await downloadToFile(urlStr, tmpFile, cfg, { maxBytes });
+      const buf = fs.readFileSync(tmpFile);
+      try { fs.unlinkSync(tmpFile); } catch {}
+      return buf;
+    } catch (err) {
+      lastErr = err;
+      try { fs.unlinkSync(tmpFile); } catch {}
+      // Do not retry non-transient policy or 404/401/403 errors
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/HTTP (401|403|404)|allowlist|HTTPS|permitted/i.test(msg)) break;
+      if (attempt < cfg.maxRetries) {
+        await new Promise((r) => setTimeout(r, attempt * 500));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+// ---------------------------------------------------------------------------
+// Strict built-in POSIX ustar tar.gz extractor (zero external commands)
+// ---------------------------------------------------------------------------
+function validateSafeRelPath(rawName) {
+  if (!rawName || typeof rawName !== 'string') throw new Error('Invalid empty archive entry path.');
+  if (rawName.includes('\0')) throw new Error('Archive entry contains forbidden NUL byte.');
+  if (rawName.startsWith('/') || rawName.startsWith('\\') || /^[A-Za-z]:/.test(rawName)) {
+    throw new Error(`Archive entry uses forbidden absolute path: ${rawName}`);
+  }
+  const normalized = rawName.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized || normalized === '.') return null;
+  const parts = normalized.split('/').filter(Boolean);
+  for (const p of parts) {
+    if (p === '..') throw new Error(`Archive entry attempts path traversal: ${rawName}`);
+  }
+  return parts.join('/');
+}
+
+function readTarString(buf, offset, length) {
+  let end = offset;
+  const max = offset + length;
+  while (end < max && buf[end] !== 0) end++;
+  return buf.slice(offset, end).toString('utf8');
+}
+
+function readTarOctal(buf, offset, length) {
+  const s = readTarString(buf, offset, length).trim();
+  if (!s) return 0;
+  const v = parseInt(s, 8);
+  if (!Number.isFinite(v) || v < 0) throw new Error(`Invalid octal field in tar header: ${s}`);
+  return v;
+}
+
+function extractTarGzSafely(archivePath, targetDir, limits) {
+  const compressed = fs.readFileSync(archivePath);
+  const tarBuf = zlib.gunzipSync(compressed, { maxOutputLength: limits.maxExtractedBytes + 16 * 1024 * 1024 });
+  fs.mkdirSync(targetDir, { recursive: true, mode: 0o750 });
+
+  let offset = 0;
+  let entryCount = 0;
+  let extractedBytes = 0;
+  let pendingLongName = null;
+  const extractedFiles = [];
+
+  while (offset + 512 <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + 512);
+    // Two zero blocks mark end-of-archive
+    let allZero = true;
+    for (let i = 0; i < 512; i++) {
+      if (header[i] !== 0) { allZero = false; break; }
+    }
+    if (allZero) break;
+
+    const rawName = readTarString(header, 0, 100);
+    const prefix = readTarString(header, 345, 155);
+    const mode = readTarOctal(header, 100, 8) & 0o777;
+    const size = readTarOctal(header, 124, 12);
+    const typeFlag = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
+    offset += 512;
+
+    if (offset + size > tarBuf.length) {
+      throw new Error('Truncated tar archive entry.');
+    }
+    const data = tarBuf.subarray(offset, offset + size);
+    offset += Math.ceil(size / 512) * 512;
+
+    // GNU long filename extension
+    if (typeFlag === 'L') {
+      pendingLongName = data.toString('utf8').replace(/\0+$/, '');
+      continue;
+    }
+    // Skip POSIX pax headers safely
+    if (typeFlag === 'x' || typeFlag === 'g') {
+      const text = data.toString('utf8');
+      const m = /\d+\spath=([^\n]+)\n/.exec(text);
+      if (m && typeFlag === 'x') pendingLongName = m[1];
+      continue;
+    }
+
+    // Strictly reject symlinks, hardlinks, devices, FIFOs
+    if (typeFlag === '1' || typeFlag === '2' || typeFlag === '3' || typeFlag === '4' || typeFlag === '6') {
+      throw new Error(`Archive contains forbidden entry type (${typeFlag}). Symlinks and special files are rejected.`);
+    }
+
+    const fullRawName = pendingLongName || (prefix ? `${prefix}/${rawName}` : rawName);
+    pendingLongName = null;
+    const rel = validateSafeRelPath(fullRawName);
+    if (!rel) continue;
+
+    entryCount++;
+    if (entryCount > limits.maxEntryCount) {
+      throw new Error('Archive exceeds maximum permitted file count.');
+    }
+
+    const destPath = path.resolve(targetDir, rel);
+    if (!destPath.startsWith(path.resolve(targetDir) + path.sep)) {
+      throw new Error(`Archive entry escapes extraction directory: ${rel}`);
+    }
+
+    if (typeFlag === '5') {
+      fs.mkdirSync(destPath, { recursive: true, mode: 0o750 });
+      continue;
+    }
+    if (typeFlag !== '0') {
+      throw new Error(`Unsupported tar entry type (${typeFlag}) for ${rel}.`);
+    }
+
+    extractedBytes += size;
+    if (extractedBytes > limits.maxExtractedBytes) {
+      throw new Error('Extracted package exceeds maximum permitted total size.');
+    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true, mode: 0o750 });
+    fs.writeFileSync(destPath, data, { mode: mode ? (mode & 0o755) : 0o644 });
+    extractedFiles.push(rel);
+  }
+  return { entryCount, extractedBytes, extractedFiles };
+}
+
+// ---------------------------------------------------------------------------
+// Progress state & branded lightweight HTML progress page
+// ---------------------------------------------------------------------------
+const state = {
+  stage: 'initializing',
+  label: 'Checking server compatibility',
+  percent: 5,
+  downloadedBytes: 0,
+  totalBytes: null,
+  ready: false,
+  failed: false,
+  errorPublicMessage: null,
+  redirectTo: '/install',
+  updatedAt: new Date().toISOString(),
+};
+
+function updateState(patch) {
+  Object.assign(state, patch, { updatedAt: new Date().toISOString() });
+  try { writeJsonAtomic(STATE_FILE, state, 0o600); } catch {}
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderProgressPage() {
+  const errBlock = state.failed
+    ? `<div style="margin-top:16px;padding:12px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;">
+         <strong>Setup could not complete</strong>
+         <div style="margin-top:4px;">${escapeHtml(state.errorPublicMessage || 'An unexpected setup issue occurred. Please check server permissions, network access, and disk space, then restart the Node.js application.')}</div>
+       </div>`
+    : '';
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BasketHunt Enterprise CMS — Installing</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:20px;box-sizing:border-box}
+  .card{width:100%;max-width:440px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:32px;box-shadow:0 8px 24px rgba(15,23,42,.06)}
+  .brand{font-size:22px;font-weight:700;letter-spacing:-.02em;text-align:center;margin-bottom:6px}
+  .brand span{color:#f97316}
+  .sub{font-size:13px;color:#64748b;text-align:center;margin-bottom:24px}
+  .stage{font-size:14px;font-weight:500;margin-bottom:8px;display:flex;justify-content:space-between}
+  .bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}
+  .fill{height:100%;background:#f97316;width:${Number(state.percent) || 5}%;transition:width .35s ease}
+  .foot{margin-top:20px;font-size:12px;color:#94a3b8;text-align:center}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">Basket<span>Hunt</span></div>
+    <div class="sub">Enterprise CMS Bootstrap Installer</div>
+    <div class="stage"><span id="lbl">${escapeHtml(state.label)}</span><span id="pct">${Number(state.percent) || 5}%</span></div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    ${errBlock}
+    <div class="foot">This page updates automatically and redirects once ready.</div>
+  </div>
+  <script>
+    (function poll(){
+      fetch('/__bh_bootstrap/status', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(s => {
+          var l = document.getElementById('lbl'); if (l) l.textContent = s.label || '';
+          var p = document.getElementById('pct'); if (p) p.textContent = (s.percent || 0) + '%';
+          var f = document.getElementById('fill'); if (f) f.style.width = (s.percent || 0) + '%';
+          if (s.ready) { window.location.href = s.redirectTo || '/install'; return; }
+          if (!s.failed) setTimeout(poll, 1000);
+        })
+        .catch(() => setTimeout(poll, 1500));
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+function startStatusServer(host, port) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      if (urlPath === '/__bh_bootstrap/status') {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({
+          stage: state.stage,
+          label: state.label,
+          percent: state.percent,
+          downloadedBytes: state.downloadedBytes,
+          totalBytes: state.totalBytes,
+          ready: state.ready,
+          failed: state.failed,
+          errorPublicMessage: state.errorPublicMessage,
+          redirectTo: state.redirectTo,
+        }));
+        return;
+      }
+      if (urlPath === '/livez' || urlPath === '/health') {
+        res.writeHead(state.failed ? 503 : 200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: state.failed ? 'error' : 'bootstrapping', stage: state.stage, ready: state.ready }));
+        return;
+      }
+      res.writeHead(state.failed ? 503 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(renderProgressPage());
+    });
+    server.on('error', reject);
+    server.listen(port, host, () => resolve(server));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Core Bootstrap Installation Pipeline
+// ---------------------------------------------------------------------------
+async function performFreshInstall(cfg) {
+  // 1. Runtime & OS compatibility check
+  updateState({ stage: 'checking', label: 'Checking server compatibility', percent: 10 });
+  const major = Number(process.versions.node.split('.')[0]);
+  if (major < 20) {
+    throw new Error(`Node.js ${process.versions.node} is unsupported. Please select Node.js 24 or 26.`);
+  }
+  if (!cfg.manifestUrl) {
+    throw new Error('Distribution endpoint is not configured in this bootstrap file.');
+  }
+  if (!cfg.publicKeyPem || !cfg.publicKeyPem.includes('BEGIN PUBLIC KEY')) {
+    throw new Error('Trusted publisher public key is not configured in this bootstrap file.');
+  }
+
+  // 2. Filesystem permission & disk space check
+  fs.accessSync(APP_ROOT, fs.constants.R_OK | fs.constants.W_OK);
+  if (typeof fs.statfsSync === 'function' && cfg.minFreeDiskBytes > 0) {
+    const st = fs.statfsSync(APP_ROOT);
+    const freeBytes = Number(st.bavail) * Number(st.bsize);
+    if (Number.isFinite(freeBytes) && freeBytes < cfg.minFreeDiskBytes) {
+      throw new Error('Insufficient free disk space to install BasketHunt Enterprise CMS.');
+    }
+  }
+
+  // 3. Fetch manifest & Ed25519 signature
+  updateState({ stage: 'connecting', label: 'Connecting to BasketHunt distribution', percent: 20 });
+  const sigUrl = `${cfg.manifestUrl}.sig`;
+  const manifestBytes = await fetchBufferWithRetry(cfg.manifestUrl, cfg, 2 * 1024 * 1024);
+  const sigBytes = await fetchBufferWithRetry(sigUrl, cfg, 8192);
+
+  // 4. Verify publisher signature BEFORE downloading or extracting anything!
+  const pubKey = crypto.createPublicKey(cfg.publicKeyPem);
+  const sigBuf = Buffer.from(sigBytes.toString('utf8').trim(), 'base64');
+  const sigOk = crypto.verify(null, manifestBytes, pubKey, sigBuf);
+  if (!sigOk) {
+    throw new Error('Release manifest signature verification failed. Installation aborted.');
+  }
+
+  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  if (manifest.product !== cfg.product) {
+    throw new Error('Release manifest product mismatch.');
+  }
+  if (manifest.channel !== 'stable') {
+    throw new Error('Only stable releases may be installed automatically.');
+  }
+  if (manifest.format !== 'tar.gz' || !manifest.archiveUrl || !/^[a-f0-9]{64}$/.test(manifest.archiveSha256 || '')) {
+    throw new Error('Release manifest format or integrity metadata is invalid.');
+  }
+
+  // 5. Download release archive into isolated temp file
+  updateState({ stage: 'downloading', label: `Downloading CMS v${manifest.version}`, percent: 30 });
+  const stageId = `${manifest.version}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const tmpArchive = path.join(BOOTSTRAP_DIR, `download-${stageId}.tar.gz`);
+  const tmpExtractDir = path.join(BOOTSTRAP_DIR, `extract-${stageId}`);
+
+  try {
+    let lastErr;
+    for (let attempt = 1; attempt <= cfg.maxRetries; attempt++) {
+      try {
+        await downloadToFile(manifest.archiveUrl, tmpArchive, cfg, {
+          maxBytes: cfg.maxArchiveBytes,
+          onProgress: (received, total) => {
+            const frac = total ? Math.min(1, received / total) : 0.5;
+            updateState({
+              downloadedBytes: received,
+              totalBytes: total,
+              percent: Math.round(30 + frac * 35),
+            });
+          },
+        });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        try { fs.unlinkSync(tmpArchive); } catch {}
+        if (attempt < cfg.maxRetries) await new Promise((r) => setTimeout(r, attempt * 500));
+      }
+    }
+    if (lastErr) throw lastErr;
+
+    // 6. Verify archive SHA-256 BEFORE extraction
+    updateState({ stage: 'verifying', label: 'Verifying package integrity', percent: 70 });
+    const actualArchiveSha = await sha256File(tmpArchive);
+    if (actualArchiveSha !== manifest.archiveSha256) {
+      throw new Error('Downloaded archive SHA-256 checksum mismatch. Installation aborted.');
+    }
+
+    // 7. Extract securely using built-in POSIX ustar tar.gz parser
+    updateState({ stage: 'extracting', label: 'Preparing application files', percent: 80 });
+    const { extractedFiles } = extractTarGzSafely(tmpArchive, tmpExtractDir, {
+      maxExtractedBytes: cfg.maxExtractedBytes,
+      maxEntryCount: cfg.maxEntryCount,
+    });
+
+    // 8. Verify every extracted file against signed manifest file list
+    if (Array.isArray(manifest.files) && manifest.files.length > 0) {
+      const expectedMap = new Map();
+      for (const f of manifest.files) {
+        if (!f || !f.path || !/^[a-f0-9]{64}$/.test(f.sha256 || '')) {
+          throw new Error('Release manifest contains malformed file integrity entry.');
+        }
+        expectedMap.set(f.path, f.sha256);
+      }
+      for (const rel of extractedFiles) {
+        if (!expectedMap.has(rel)) {
+          throw new Error(`Archive contains unexpected file not in signed manifest: ${rel}`);
+        }
+      }
+      for (const [rel, expectedSha] of expectedMap.entries()) {
+        const diskPath = path.join(tmpExtractDir, rel);
+        if (!fs.existsSync(diskPath) || fs.lstatSync(diskPath).isSymbolicLink()) {
+          throw new Error(`Missing or unsafe file declared in signed manifest: ${rel}`);
+        }
+        const actualSha = await sha256File(diskPath);
+        if (actualSha !== expectedSha) {
+          throw new Error(`SHA-256 mismatch for extracted file: ${rel}`);
+        }
+      }
+    }
+
+    // 9. Validate required runtime files
+    const required = ['dist/src/server.js', 'package.json'];
+    for (const rel of required) {
+      if (!fs.existsSync(path.join(tmpExtractDir, rel))) {
+        throw new Error(`Extracted release is missing required runtime file: ${rel}`);
+      }
+    }
+
+    // 10. Atomic activation into releases/<version>
+    updateState({ stage: 'initializing', label: 'Initializing CMS', percent: 92 });
+    const targetReleaseDir = path.join(RELEASES_ROOT, String(manifest.version));
+    if (fs.existsSync(targetReleaseDir)) {
+      throw new Error(`Release directory ${manifest.version} already exists; refusing to overwrite.`);
+    }
+    fs.renameSync(tmpExtractDir, targetReleaseDir);
+
+    writeJsonAtomic(POINTER_FILE, {
+      version: manifest.version,
+      releaseId: manifest.version,
+      releaseDir: targetReleaseDir,
+      activatedAt: new Date().toISOString(),
+      source: 'bootstrap-installer',
+      archiveSha256: actualArchiveSha,
+    }, 0o600);
+
+    updateState({ stage: 'ready', label: 'Installation ready', percent: 100, ready: true, redirectTo: '/install' });
+    logEvent('info', 'Bootstrap installation completed successfully', { version: manifest.version });
+    return { releaseDir: targetReleaseDir, entryFile: path.join(targetReleaseDir, 'dist', 'src', 'server.js'), version: manifest.version };
+  } finally {
+    try { if (fs.existsSync(tmpArchive)) fs.unlinkSync(tmpArchive); } catch {}
+    try { if (fs.existsSync(tmpExtractDir)) fs.rmSync(tmpExtractDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+async function launchInstalledCms(release) {
+  process.env.BH_APP_ROOT = APP_ROOT;
+  process.env.BH_SHARED_ROOT = SHARED_ROOT;
+  process.env.BH_RELEASE_DIR = release.releaseDir;
+  process.env.BH_RELEASES_ROOT = RELEASES_ROOT;
+  process.env.BH_POINTER_FILE = POINTER_FILE;
+
+  logEvent('info', 'Launching installed BasketHunt CMS', { version: release.version });
+  const mod = await import(pathToFileURL(release.entryFile).href);
+  if (typeof mod.startServer === 'function') {
+    await mod.startServer();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+async function main() {
+  ensureRuntimeDirs();
+
+  // Fast path: existing valid installation launches directly with ZERO network access
+  const detected = resolveActiveRelease();
+  if (detected.kind === 'versioned' || detected.kind === 'root') {
+    await launchInstalledCms(detected);
+    return;
+  }
+
+  const host = process.env.HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 3000);
+
+  if (detected.kind === 'damaged') {
+    updateState({
+      stage: 'error',
+      label: 'Recovery required',
+      percent: 0,
+      failed: true,
+      errorPublicMessage: 'An existing CMS installation was detected, but some application files are missing or corrupted. To protect your data, automatic reinstallation was blocked. Please restore from backup or contact support.',
+    });
+    logEvent('error', 'Damaged existing installation detected; refusing fresh install', { reason: detected.reason });
+    await startStatusServer(host, port);
+    return;
+  }
+
+  // Fresh installation path
+  const statusServer = await startStatusServer(host, port);
+  if (!acquireLock()) {
+    updateState({
+      stage: 'waiting',
+      label: 'Another setup process is already running',
+      percent: 15,
+      failed: true,
+      errorPublicMessage: 'An installation is already in progress. Please wait a moment and refresh this page.',
+    });
+    return;
+  }
+
+  try {
+    const cfg = getEffectiveConfig();
+    const installed = await performFreshInstall(cfg);
+    releaseLock();
+    // Brief pause so browser polling catches ready=true cleanly before handoff
+    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => statusServer.close(() => r()));
+    await launchInstalledCms(installed);
+  } catch (err) {
+    releaseLock();
+    const msg = err instanceof Error ? err.message : 'Installation failed.';
+    logEvent('error', 'Bootstrap installation failed', { error: msg });
+    updateState({
+      stage: 'error',
+      label: 'Installation could not complete',
+      failed: true,
+      errorPublicMessage: 'The CMS package could not be downloaded or verified safely. Please check your network access, available disk space, and directory permissions, then restart the application.',
+    });
+  }
+}
+
+main().catch((err) => {
+  try {
+    logEvent('error', 'Fatal bootstrap error', { error: err instanceof Error ? err.message : String(err) });
+  } catch {}
+  process.exit(1);
+});
