@@ -123,7 +123,7 @@
       <form method="get" action="{{ mediaBasePath }}" class="bh-media-filter-form">
         <input type="hidden" name="type" value="{{ filters.type }}" />
         <input type="hidden" name="view" value="{{ viewMode }}" />
-        <select name="source" class="bh-select bh-select-compact" aria-label="Filter by source" onchange="this.form.submit()">
+        <select name="source" class="bh-select bh-select-compact" aria-label="Filter by source" data-auto-submit="true">
           <option value="all" {% if filters.source == 'all' %}selected{% endif %}>All Sources</option>
           <option value="library" {% if filters.source == 'library' %}selected{% endif %}>Media Library</option>
           <option value="branding" {% if filters.source == 'branding' %}selected{% endif %}>Branding Logos</option>
@@ -131,7 +131,7 @@
           <option value="storage" {% if filters.source == 'storage' %}selected{% endif %}>Storage Uploads</option>
           <option value="api" {% if filters.source == 'api' %}selected{% endif %}>REST API</option>
         </select>
-        <select name="provider" class="bh-select bh-select-compact" aria-label="Filter by storage provider" onchange="this.form.submit()">
+        <select name="provider" class="bh-select bh-select-compact" aria-label="Filter by storage provider" data-auto-submit="true">
           <option value="all" {% if filters.provider == 'all' %}selected{% endif %}>All Backends</option>
           <option value="cloud" {% if filters.provider == 'cloud' %}selected{% endif %}>Cloud (R2 / S3)</option>
           <option value="local" {% if filters.provider == 'local' %}selected{% endif %}>Local Disk</option>

@@ -16,6 +16,7 @@ export function probeLiveness(ctx) {
         product: PRODUCT_ID,
         version: CMS_VERSION,
         uptimeSeconds: Math.floor((Date.now() - ctx.bootTime) / 1000),
+        bootInstanceId: String(ctx.bootTime),
         nodeVersion: process.version,
         timestamp: new Date().toISOString(),
     };

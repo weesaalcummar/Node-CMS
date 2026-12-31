@@ -97,6 +97,55 @@ export class MariaDbAdapter {
         const res = await this.query(`SELECT * FROM \`${safe}\``);
         return res.rows;
     }
+    async streamTableRows(tableName, batchSize, onBatch) {
+        const safe = validateSafeIdentifier(tableName);
+        const size = Math.max(50, Math.min(batchSize || 1000, 10000));
+        // Detect single-column PRIMARY KEY for O(n) keyset pagination (no quadratic OFFSET slowdown)
+        let singlePk = null;
+        try {
+            const pkRes = await this.query(`SELECT COLUMN_NAME AS col
+           FROM information_schema.KEY_COLUMN_USAGE
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+          ORDER BY ORDINAL_POSITION`, [safe]);
+            if (pkRes.rows.length === 1 && pkRes.rows[0]?.col) {
+                singlePk = validateSafeIdentifier(String(pkRes.rows[0].col));
+            }
+        }
+        catch {
+            singlePk = null;
+        }
+        let total = 0;
+        if (singlePk) {
+            let lastKey = null;
+            while (true) {
+                const res = lastKey === null
+                    ? await this.query(`SELECT * FROM \`${safe}\` ORDER BY \`${singlePk}\` ASC LIMIT ${size}`)
+                    : await this.query(`SELECT * FROM \`${safe}\` WHERE \`${singlePk}\` > ? ORDER BY \`${singlePk}\` ASC LIMIT ${size}`, [lastKey]);
+                if (res.rows.length === 0)
+                    break;
+                const lastRow = res.rows[res.rows.length - 1];
+                lastKey = lastRow[singlePk];
+                total += res.rows.length;
+                await onBatch(res.rows);
+                if (res.rows.length < size)
+                    break;
+            }
+            return total;
+        }
+        // Fallback for composite-PK or keyless tables: bounded LIMIT/OFFSET
+        let offset = 0;
+        while (true) {
+            const res = await this.query(`SELECT * FROM \`${safe}\` LIMIT ${size} OFFSET ${offset}`);
+            if (res.rows.length === 0)
+                break;
+            total += res.rows.length;
+            await onBatch(res.rows);
+            if (res.rows.length < size)
+                break;
+            offset += res.rows.length;
+        }
+        return total;
+    }
     async getTableColumns(tableName) {
         const safe = validateSafeIdentifier(tableName);
         const res = await this.query('SELECT COLUMN_NAME AS col FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [safe]);
@@ -338,6 +387,7 @@ export class MariaDbAdapter {
             ping: () => this.ping(),
             listTables: () => this.listTables(),
             dumpTableRows: (t) => this.dumpTableRows(t),
+            streamTableRows: (t, b, fn) => this.streamTableRows(t, b, fn),
             getTableColumns: (t) => this.getTableColumns(t),
             tableExists: (t, o) => this.tableExists(t, o),
             columnExists: (t, c, o) => this.columnExists(t, c, o),
@@ -365,6 +415,190 @@ export class MariaDbAdapter {
             }
             catch {
                 // Ignore rollback failure after original error
+            }
+            throw err;
+        }
+        finally {
+            releaseOnce();
+        }
+    }
+    async withConsistentSnapshot(fn) {
+        const conn = await this.pool.getConnection();
+        let released = false;
+        let closedByCaller = false;
+        const releaseOnce = () => {
+            if (!released) {
+                released = true;
+                try {
+                    if (closedByCaller)
+                        conn.destroy();
+                    else
+                        conn.release();
+                }
+                catch {
+                    try {
+                        conn.destroy();
+                    }
+                    catch { }
+                }
+            }
+        };
+        const runQuery = async (sql, params = []) => {
+            const normParams = params.map(normalizeMariaParam);
+            const [result] = await conn.execute(sql, normParams);
+            if (Array.isArray(result)) {
+                return { rows: result, affectedRows: 0, insertId: null };
+            }
+            const header = result;
+            return { rows: [], affectedRows: header.affectedRows ?? 0, insertId: header.insertId ?? null };
+        };
+        const snapStreamTableRows = async (tableName, batchSize, onBatch) => {
+            const safe = validateSafeIdentifier(tableName);
+            const size = Math.max(50, Math.min(batchSize || 500, 10000));
+            let singlePk = null;
+            const pkRes = await runQuery(`SELECT COLUMN_NAME AS col
+           FROM information_schema.KEY_COLUMN_USAGE
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+          ORDER BY ORDINAL_POSITION`, [safe]);
+            if (pkRes.rows.length === 1 && pkRes.rows[0]?.col) {
+                singlePk = validateSafeIdentifier(String(pkRes.rows[0].col));
+            }
+            let total = 0;
+            if (singlePk) {
+                let lastKey = null;
+                while (true) {
+                    const res = lastKey === null
+                        ? await runQuery(`SELECT * FROM \`${safe}\` ORDER BY \`${singlePk}\` ASC LIMIT ${size}`)
+                        : await runQuery(`SELECT * FROM \`${safe}\` WHERE \`${singlePk}\` > ? ORDER BY \`${singlePk}\` ASC LIMIT ${size}`, [lastKey]);
+                    if (res.rows.length === 0)
+                        break;
+                    lastKey = res.rows[res.rows.length - 1][singlePk];
+                    total += res.rows.length;
+                    await onBatch(res.rows);
+                    if (res.rows.length < size)
+                        break;
+                }
+                return total;
+            }
+            let offset = 0;
+            while (true) {
+                const res = await runQuery(`SELECT * FROM \`${safe}\` LIMIT ${size} OFFSET ${offset}`);
+                if (res.rows.length === 0)
+                    break;
+                total += res.rows.length;
+                await onBatch(res.rows);
+                if (res.rows.length < size)
+                    break;
+                offset += res.rows.length;
+            }
+            return total;
+        };
+        try {
+            // Reserve this exact pooled connection for a true InnoDB MVCC consistent snapshot.
+            // Any failure MUST propagate loudly (never silently continue without a snapshot).
+            await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+            const snapAdapter = {
+                driver: this.driver,
+                prefix: this.prefix,
+                table: (name) => this.table(name),
+                query: runQuery,
+                executeDdl: async (sql) => {
+                    await conn.query(sql);
+                },
+                ping: async () => {
+                    const t0 = Date.now();
+                    const res = await runQuery('SELECT VERSION() AS v');
+                    return { ok: true, latencyMs: Date.now() - t0, version: String(res.rows[0]?.v || 'unknown') };
+                },
+                listTables: async () => {
+                    const res = await runQuery("SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME");
+                    const rows = res.rows.map((r) => String(r.name));
+                    return this.prefix ? rows.filter((t) => t.startsWith(this.prefix)) : rows;
+                },
+                dumpTableRows: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    return (await runQuery(`SELECT * FROM \`${safe}\``)).rows;
+                },
+                streamTableRows: snapStreamTableRows,
+                getTableColumns: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    const res = await runQuery('SELECT COLUMN_NAME AS col FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [safe]);
+                    return res.rows.map((r) => String(r.col));
+                },
+                tableExists: async (t, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await runQuery("SELECT 1 AS found FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE' LIMIT 1", [full]);
+                    return res.rows.length > 0;
+                },
+                columnExists: async (t, c, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await runQuery('SELECT 1 AS found FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1', [full, c]);
+                    return res.rows.length > 0;
+                },
+                indexExists: async (t, i, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await runQuery('SELECT 1 AS found FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1', [full, i]);
+                    return res.rows.length > 0;
+                },
+                foreignKeyExists: async (t, f, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await runQuery("SELECT 1 AS found FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? AND CONSTRAINT_TYPE = 'FOREIGN KEY' LIMIT 1", [full, f]);
+                    return res.rows.length > 0;
+                },
+                constraintExists: async (t, c, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await runQuery('SELECT 1 AS found FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? LIMIT 1', [full, c]);
+                    return res.rows.length > 0;
+                },
+                exportSchemaDdl: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    const [rows] = await conn.query(`SHOW CREATE TABLE \`${safe}\``);
+                    const first = Array.isArray(rows) ? rows[0] : undefined;
+                    return String(first?.['Create Table'] || first?.['Create View'] || '');
+                },
+                listIndexes: async (t) => {
+                    const sql = t
+                        ? "SELECT TABLE_NAME AS tableName, INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME <> 'PRIMARY' AND TABLE_NAME = ? GROUP BY TABLE_NAME, INDEX_NAME"
+                        : "SELECT TABLE_NAME AS tableName, INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME <> 'PRIMARY' GROUP BY TABLE_NAME, INDEX_NAME";
+                    const res = await runQuery(sql, t ? [validateSafeIdentifier(t)] : []);
+                    return res.rows.map((r) => ({ name: String(r.name), tableName: String(r.tableName), sql: '' }));
+                },
+                listViews: async () => {
+                    const res = await runQuery('SELECT TABLE_NAME AS name FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME');
+                    const out = [];
+                    for (const v of res.rows) {
+                        const safe = validateSafeIdentifier(String(v.name));
+                        if (this.prefix && !safe.startsWith(this.prefix))
+                            continue;
+                        const [vr] = await conn.query(`SHOW CREATE VIEW \`${safe}\``);
+                        const first = Array.isArray(vr) ? vr[0] : undefined;
+                        out.push({ name: safe, sql: String(first?.['Create View'] || '') });
+                    }
+                    return out;
+                },
+                checkCompatibility: (p, k) => this.checkCompatibility(p, k),
+                beginTransaction: async () => { },
+                commit: async () => { },
+                rollback: async () => { },
+                withTransaction: async (nested) => nested(snapAdapter),
+                withConsistentSnapshot: async (nested) => nested(snapAdapter),
+                close: async () => {
+                    closedByCaller = true;
+                    conn.destroy();
+                },
+            };
+            const result = await fn(snapAdapter);
+            if (!closedByCaller) {
+                await conn.commit();
+            }
+            return result;
+        }
+        catch (err) {
+            if (!closedByCaller) {
+                try {
+                    await conn.rollback();
+                }
+                catch { }
             }
             throw err;
         }

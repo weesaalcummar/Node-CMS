@@ -31,6 +31,7 @@
   <a href="/super-admin/plugins?tab=upload" class="bh-tab-btn {% if tab == 'upload' %}active{% endif %}">{{ icon('upload') }}<span>Upload Plugin</span></a>
   <a href="/super-admin/plugins?tab=publishers" class="bh-tab-btn {% if tab == 'publishers' %}active{% endif %}">{{ icon('key') }}<span>Trusted Publishers</span><span class="bh-tab-count">{{ trustedPublishers.length if trustedPublishers else 0 }}</span></a>
   <a href="/super-admin/plugins?tab=assignments" class="bh-tab-btn {% if tab == 'assignments' %}active{% endif %}">{{ icon('building') }}<span>Tenant Assignments</span></a>
+  <a href="/super-admin/plugins?tab=permissions" class="bh-tab-btn {% if tab == 'permissions' %}active{% endif %}">{{ icon('lock') }}<span>Permissions</span></a>
   <a href="/super-admin/plugins?tab=catalog" class="bh-tab-btn {% if tab == 'catalog' %}active{% endif %}">{{ icon('grid') }}<span>Approved Catalog</span></a>
   <a href="/super-admin/plugins?tab=api" class="bh-tab-btn {% if tab == 'api' %}active{% endif %}">{{ icon('code') }}<span>API Capabilities</span></a>
   <a href="/super-admin/plugins?tab=compliance" class="bh-tab-btn {% if tab == 'compliance' %}active{% endif %}">{{ icon('shield-check') }}<span>Compliance</span><span class="bh-tab-count">{{ reports.length }}</span></a>
@@ -39,33 +40,51 @@
 </div>
 
 {% if tab == 'overview' %}
+  {% if safeMode or (pluginStats and pluginStats.failed > 0) %}
+  <div class="bh-alert bh-alert-error" style="justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <span>
+      <strong>{% if safeMode %}Safe Mode Active:{% else %}{{ pluginStats.failed }} Failed Plugin(s):{% endif %}</strong>
+      {% if safeMode %}All compiled plugins are bypassed for recovery. Inspect, reverify, or disable plugins below before exiting Safe Mode.{% else %}One or more plugins failed verification or initialization and were quarantined safely.{% endif %}
+    </span>
+    <div class="bh-actions-row">
+      <form method="post" action="/super-admin/plugins/reverify-all" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Reverify All</button>
+      </form>
+      <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Disable All Plugins</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
   <div class="bh-kpi-grid" style="margin-bottom:14px;">
     <div class="bh-kpi-card">
       <div class="bh-kpi-icon bh-kpi-icon-sky">{{ icon('puzzle') }}</div>
       <div class="bh-kpi-body">
-        <div class="bh-kpi-label">Compiled Plugins</div>
-        <div class="bh-kpi-value tabular">{{ compiledPlugins.length if compiledPlugins else 0 }}</div>
+        <div class="bh-kpi-label">Installed Plugins</div>
+        <div class="bh-kpi-value tabular">{{ pluginStats.total if pluginStats else (compiledPlugins.length if compiledPlugins else 0) }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('key') }}</div>
+      <div class="bh-kpi-icon bh-kpi-icon-emerald">{{ icon('check-circle') }}</div>
       <div class="bh-kpi-body">
-        <div class="bh-kpi-label">Trusted Publishers</div>
-        <div class="bh-kpi-value tabular">{{ trustedPublishers.length if trustedPublishers else 0 }}</div>
+        <div class="bh-kpi-label">Active</div>
+        <div class="bh-kpi-value tabular">{{ pluginStats.active if pluginStats else 0 }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
-      <div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('code') }}</div>
+      <div class="bh-kpi-icon bh-kpi-icon-orange">{{ icon('clock') }}</div>
       <div class="bh-kpi-body">
-        <div class="bh-kpi-label">Exposed Plugin APIs</div>
-        <div class="bh-kpi-value tabular">{{ pluginOps.length }}</div>
+        <div class="bh-kpi-label">Inactive / Disabled</div>
+        <div class="bh-kpi-value tabular">{{ pluginStats.inactive if pluginStats else 0 }}</div>
       </div>
     </div>
     <div class="bh-kpi-card">
       <div class="bh-kpi-icon bh-kpi-icon-violet">{{ icon('shield') }}</div>
       <div class="bh-kpi-body">
-        <div class="bh-kpi-label">Execution Policy</div>
-        <div class="bh-kpi-value">Signed Ed25519</div>
+        <div class="bh-kpi-label">Failed / Quarantined</div>
+        <div class="bh-kpi-value tabular">{{ pluginStats.failed if pluginStats else 0 }}</div>
       </div>
     </div>
   </div>
@@ -85,10 +104,30 @@
   </section>
 
 {% elif tab == 'installed' %}
-  <section class="bh-panel" style="margin-bottom:14px;">
-    <div class="bh-panel-header">
-      <h2 class="bh-panel-title">Installed Compiled Plugins</h2>
-      <span class="bh-panel-meta tabular">{{ compiledPlugins.length if compiledPlugins else 0 }} package(s)</span>
+  <section class="bh-panel" style="margin-bottom:14px;" x-data="{ q: '', statusFilter: 'all' }">
+    <div class="bh-panel-header" style="flex-wrap:wrap; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h2 class="bh-panel-title">Installed Compiled Plugins</h2>
+        <span class="bh-panel-meta tabular">{{ compiledPlugins.length if compiledPlugins else 0 }} package(s)</span>
+      </div>
+      <div class="bh-actions-row" style="flex-wrap:wrap; gap:6px;">
+        <input type="search" class="bh-input" x-model="q" placeholder="Search plugins..." style="width:180px; min-height:30px; padding:4px 8px; font-size:12.5px;" />
+        <select class="bh-select" x-model="statusFilter" style="width:auto; min-height:30px; padding:4px 8px; font-size:12.5px;">
+          <option value="all">All Status</option>
+          <option value="active">Active</option>
+          <option value="disabled">Disabled</option>
+          <option value="failed">Failed</option>
+          <option value="pending_restart">Pending Restart</option>
+        </select>
+        <form method="post" action="/super-admin/plugins/reverify-all" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Reverify All</button>
+        </form>
+        <form method="post" action="/super-admin/plugins/disable-all" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="color:var(--error);">Disable All</button>
+        </form>
+      </div>
     </div>
     {% if compiledPlugins and compiledPlugins.length %}
     <div class="bh-table-wrap">
@@ -105,7 +144,7 @@
         </thead>
         <tbody>
           {% for cp in compiledPlugins %}
-          <tr>
+          <tr x-show="(statusFilter === 'all' || statusFilter === '{{ cp.status }}') && (!q.trim() || '{{ (cp.pluginId + ' ' + (cp.manifest.name if cp.manifest else '') + ' ' + cp.publisherId) | lower }}'.includes(q.trim().toLowerCase()))">
             <td>
               <div style="font-weight:600;">{{ cp.manifest.name if cp.manifest else cp.pluginId }}</div>
               <div class="bh-hint mono">{{ cp.pluginId }}</div>
@@ -124,10 +163,15 @@
             </td>
             <td>
               <span class="bh-chip-subtle">{{ cp.runtimeStatus }}</span>
+              {% if cp.initDurationMs is defined %}<div class="bh-hint mono">{{ cp.initDurationMs }}ms init</div>{% endif %}
               {% if cp.menuCount %}<div class="bh-hint">{{ cp.menuCount }} menu(s)</div>{% endif %}
             </td>
             <td class="num">
-              <div class="bh-actions-row" style="justify-content:flex-end; gap:6px;">
+              <div class="bh-actions-row" style="justify-content:flex-end; gap:6px; flex-wrap:wrap;">
+                <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/reverify" style="margin:0;">
+                  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                  <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Verify</button>
+                </form>
                 {% if cp.status != 'active' %}
                 <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/activate" style="margin:0;">
                   <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
@@ -145,7 +189,7 @@
                   <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Rollback</button>
                 </form>
                 {% endif %}
-                <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/uninstall" style="margin:0;" onsubmit="return confirm('Uninstall {{ cp.pluginId }}? Tenant database tables are preserved by default.');">
+                <form method="post" action="/super-admin/plugins/package/{{ cp.pluginId }}/uninstall" style="margin:0;">
                   <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                   <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="color:var(--error);">Uninstall</button>
                 </form>
@@ -161,7 +205,7 @@
     {% endif %}
   </section>
 
-  <section class="bh-panel">
+  <section class="bh-panel" style="margin-bottom:14px;">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Registered Governance Manifests</h2><span class="bh-panel-meta tabular">{{ plugins.length }} total</span></div>
     {% if plugins and plugins.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Version</th><th>Compliance</th><th>Status</th><th>Restart Impact</th><th class="num">Action</th></tr></thead><tbody>
@@ -187,6 +231,32 @@
     </tbody></table></div>
     {% else %}<div class="bh-empty">No governance manifests registered yet.</div>{% endif %}
   </section>
+
+  <details class="bh-panel bh-details-panel">
+    <summary class="bh-panel-header">
+      <div>
+        <h2 class="bh-panel-title" style="color:var(--error);">Permanent Plugin Data Purge</h2>
+        <div class="bh-hint" style="margin-top:2px;">Uninstalling preserves tenant database tables by default. Use this only to permanently delete retained <span class="mono">plg_*</span> tables.</div>
+      </div>
+      <span class="bh-details-chevron">{{ icon('chevron-down') }}</span>
+    </summary>
+    <div class="bh-panel-body">
+      <form method="post" action="/super-admin/plugins/package/purge-data" class="bh-form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <div class="bh-field">
+          <label class="bh-label" for="purge_plugin_id">Plugin ID</label>
+          <input id="purge_plugin_id" name="plugin_id" class="bh-input mono" placeholder="e.g., baskethunt-demo-plugin" required />
+        </div>
+        <div class="bh-field">
+          <label class="bh-label" for="purge_confirm_phrase">Type exact confirmation phrase (<span class="mono">DELETE &lt;pluginId&gt;</span>)</label>
+          <input id="purge_confirm_phrase" name="confirm_phrase" class="bh-input mono" placeholder="DELETE baskethunt-demo-plugin" required />
+        </div>
+        <div class="bh-field-full bh-actions-row">
+          <button type="submit" class="bh-btn btn-danger bh-btn-danger bh-btn-sm">Permanently Purge Plugin Data</button>
+        </div>
+      </form>
+    </div>
+  </details>
 
 {% elif tab == 'upload' %}
   {# 3-Step Visual Workflow #}
@@ -239,15 +309,28 @@
       <div class="bh-kv-row bh-kv-row-block" style="margin-bottom:14px;">
         <div class="bh-hint" style="margin-bottom:4px;">Requested Permissions &amp; Entry Point</div>
         <div class="mono" style="font-size:12.5px;">Entry: {{ stagedPreview.manifest.entryPoint }} · SDK: v{{ stagedPreview.manifest.sdkVersion }} · Permissions: {{ stagedPreview.manifest.permissions.join(', ') or 'none' }}</div>
+        {% if stagedPreview.permissionDiff and stagedPreview.permissionDiff.added.length %}
+        <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); font-size:12.5px;">
+          <strong>New permissions requested by upgrade:</strong> <span class="mono">{{ stagedPreview.permissionDiff.added.join(', ') }}</span>
+        </div>
+        {% endif %}
       </div>
-      <form method="post" action="/super-admin/plugins/package/install" class="bh-actions-row">
+      <form method="post" action="/super-admin/plugins/package/install" style="display:flex; flex-direction:column; gap:10px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <input type="hidden" name="staged_id" value="{{ stagedPreview.stagedId }}" />
         <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
           <input type="checkbox" name="confirm_install" value="yes" required />
           <span>I trust publisher <strong>{{ stagedPreview.sig.publisherId }}</strong> and approve installing this compiled package into persistent storage.</span>
         </label>
-        <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check-circle') }}<span>Confirm &amp; {% if stagedPreview.existingVersion %}Update{% else %}Install{% endif %}</span></button>
+        {% if stagedPreview.permissionDiff and stagedPreview.permissionDiff.added.length %}
+        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+          <input type="checkbox" name="confirm_new_permissions" value="yes" required />
+          <span>I explicitly approve granting the newly requested permission(s): <span class="mono">{{ stagedPreview.permissionDiff.added.join(', ') }}</span></span>
+        </label>
+        {% endif %}
+        <div>
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check-circle') }}<span>Confirm &amp; {% if stagedPreview.existingVersion %}Update{% else %}Install{% endif %}</span></button>
+        </div>
       </form>
     </div>
   </section>
@@ -440,12 +523,117 @@
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Current Tenant Assignments</h2></div>
     {% if tenantAssignments and tenantAssignments.length %}
-    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Tenant ID</th><th>Plugin ID</th><th>Enabled</th><th>Assigned By</th><th class="num">Updated</th></tr></thead><tbody>
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Tenant ID</th><th>Plugin ID</th><th>Enabled</th><th>Assigned By</th><th>Updated</th><th class="num">Action</th></tr></thead><tbody>
       {% for ta in tenantAssignments %}
-      <tr><td class="mono">{{ ta.tenant_id }}</td><td class="mono">{{ ta.plugin_id }}</td><td><span class="bh-pill {% if ta.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'enabled' if ta.enabled else 'disabled' }}</span></td><td>{{ ta.assigned_by }}</td><td class="num mono">{{ ta.updated_at | datefmt(timezone) }}</td></tr>
+      <tr>
+        <td class="mono">{{ ta.tenant_id }}</td>
+        <td class="mono">{{ ta.plugin_id }}</td>
+        <td><span class="bh-pill {% if ta.enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">{{ 'enabled' if ta.enabled else 'disabled' }}</span></td>
+        <td>{{ ta.assigned_by }}</td>
+        <td class="mono">{{ ta.updated_at | datefmt(timezone) }}</td>
+        <td class="num">
+          <form method="post" action="/super-admin/plugins/package/{{ ta.plugin_id }}/remove-tenant" style="margin:0;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <input type="hidden" name="tenant_id" value="{{ ta.tenant_id }}" />
+            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="color:var(--error);">Remove</button>
+          </form>
+        </td>
+      </tr>
       {% endfor %}
     </tbody></table></div>
     {% else %}<div class="bh-empty">No explicit tenant plugin assignments recorded yet.</div>{% endif %}
+  </section>
+
+{% elif tab == 'permissions' %}
+  <section class="bh-panel" style="margin-bottom:14px;">
+    <div class="bh-panel-header">
+      <div>
+        <h2 class="bh-panel-title">Granular Plugin Permissions</h2>
+        <div class="bh-hint" style="margin-top:2px;">Server-side deny-by-default matrix. Changes apply immediately without restart (Super Admin always retains full access).</div>
+      </div>
+      <span class="bh-pill bh-pill-blue">{{ icon('shield-check') }} Deny-by-Default</span>
+    </div>
+    <div class="bh-panel-body">
+      {% if compiledPlugins and compiledPlugins.length and tenantsList and tenantsList.length %}
+      <form method="get" action="/super-admin/plugins" class="bh-form-grid" style="margin-bottom:16px;">
+        <input type="hidden" name="tab" value="permissions" />
+        <div class="bh-field">
+          <label class="bh-label">Plugin</label>
+          <select name="perm_plugin" class="bh-select" @change="$el.form.submit()">
+            {% for cp in compiledPlugins %}
+            <option value="{{ cp.pluginId }}" {% if cp.pluginId == permPluginId %}selected{% endif %}>{{ cp.manifest.name if cp.manifest else cp.pluginId }} (v{{ cp.activeVersion }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Tenant</label>
+          <select name="perm_tenant" class="bh-select" @change="$el.form.submit()">
+            {% for t in tenantsList %}
+            <option value="{{ t.tenant_id }}" {% if t.tenant_id == permTenantId %}selected{% endif %}>{{ t.name }} ({{ t.slug }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field">
+          <label class="bh-label">Role</label>
+          <select name="perm_role" class="bh-select" @change="$el.form.submit()">
+            {% for r in permRoles %}
+            <option value="{{ r }}" {% if r == permRole %}selected{% endif %}>{{ r }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="bh-field" style="justify-content:flex-end;">
+          <button type="submit" class="bh-btn bh-btn-secondary">Load Matrix</button>
+        </div>
+      </form>
+
+      <form method="post" action="/super-admin/plugins/permissions/save" x-data="{ toggleAll(state) { this.$el.querySelectorAll('input[name=permissions]').forEach(cb => cb.checked = state); } }">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="plugin_id" value="{{ permPluginId }}" />
+        <input type="hidden" name="tenant_id" value="{{ permTenantId }}" />
+        <input type="hidden" name="role_name" value="{{ permRole }}" />
+        <input type="hidden" name="all_codes" value="{% for pc in permCatalog %}{{ pc.code }}{% if not loop.last %},{% endif %}{% endfor %}" />
+
+        <div class="bh-actions-row" style="margin-bottom:10px; justify-content:space-between; flex-wrap:wrap;">
+          <div class="bh-actions-row">
+            <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="toggleAll(true)">Select All</button>
+            <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="toggleAll(false)">Clear All</button>
+          </div>
+          <span class="bh-hint mono">{{ permPluginId }} · {{ permTenantId }} · {{ permRole }}</span>
+        </div>
+
+        <div class="bh-table-wrap">
+          <table class="bh-table">
+            <thead><tr><th>Allow</th><th>Capability</th><th>Code</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              {% for pc in permCatalog %}
+              <tr>
+                <td><input type="checkbox" name="permissions" value="{{ pc.code }}" {% if permGranted[pc.code] %}checked{% endif %} /></td>
+                <td style="font-weight:600;">{{ pc.label }}</td>
+                <td class="mono">{{ pc.code }}</td>
+                <td><span class="bh-chip-subtle">{{ 'Custom' if pc.isCustom else 'Standard' }}</span></td>
+                <td class="bh-hint">{{ pc.description }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bh-actions-row" style="margin-top:14px; justify-content:space-between; flex-wrap:wrap;">
+          <button type="submit" class="bh-btn bh-btn-primary">{{ icon('check-circle') }}<span>Save Permissions</span></button>
+        </div>
+      </form>
+
+      <form method="post" action="/super-admin/plugins/permissions/reset" style="margin-top:10px;">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="plugin_id" value="{{ permPluginId }}" />
+        <input type="hidden" name="tenant_id" value="{{ permTenantId }}" />
+        <input type="hidden" name="role_name" value="{{ permRole }}" />
+        <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Restore Defaults (Deny All)</button>
+      </form>
+      {% else %}
+      <div class="bh-empty">Install at least one compiled plugin to manage granular role permissions.</div>
+      {% endif %}
+    </div>
   </section>
 
 {% elif tab == 'catalog' %}
@@ -526,7 +714,25 @@
 
 {% elif tab == 'logs' %}
   <section class="bh-panel" style="margin-bottom:14px;">
-    <div class="bh-panel-header"><h2 class="bh-panel-title">Compiled Plugin Installation History</h2><span class="bh-hint mono">Boot ID: {{ bootTime }}</span></div>
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Durable Operation Locks &amp; Tracking</h2><span class="bh-hint mono">Boot ID: {{ bootTime }}</span></div>
+    {% if pluginOperations and pluginOperations.length %}
+    <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Operation</th><th>Plugin</th><th>Status</th><th>Summary</th><th>Actor</th><th class="num">Started</th></tr></thead><tbody>
+      {% for op in pluginOperations %}
+      <tr>
+        <td class="mono">{{ op.action }}</td>
+        <td class="mono">{{ op.plugin_id }}</td>
+        <td><span class="bh-pill {% if op.status == 'succeeded' %}bh-pill-ok{% elif op.status == 'failed' or op.status == 'interrupted' %}bh-pill-err{% else %}bh-pill-amber{% endif %}">{{ op.status }}</span></td>
+        <td>{{ op.summary or '—' }}</td>
+        <td>{{ op.actor_email }}</td>
+        <td class="num mono">{{ op.started_at | datefmt(timezone) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="bh-empty">No durable plugin lifecycle operations recorded yet.</div>{% endif %}
+  </section>
+
+  <section class="bh-panel" style="margin-bottom:14px;">
+    <div class="bh-panel-header"><h2 class="bh-panel-title">Compiled Plugin Installation History</h2></div>
     {% if pluginHistory and pluginHistory.length %}
     <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Plugin</th><th>Action</th><th>Versions</th><th>Publisher / Key</th><th>Actor</th><th class="num">Time</th></tr></thead><tbody>
       {% for h in pluginHistory %}

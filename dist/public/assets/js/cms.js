@@ -312,13 +312,18 @@
       };
     });
 
-    window.Alpine.data('installerWizard', function (initialHasFailures, allowSqlitePreview) {
+    window.Alpine.data('installerWizard', function (initialHasFailures, allowSqlitePreview, ownershipRequired, ownershipVerified) {
       var initialDriver = allowSqlitePreview ? 'sqlite' : 'mariadb';
       window.__bhInstallerDriver = initialDriver;
       return {
         step: 1,
         stepLabels: ['Requirements', 'Database', 'CMS', 'Organization', 'Admin', 'Update Key', 'Review', 'Complete'],
         hasFailures: Boolean(initialHasFailures),
+        ownershipRequired: Boolean(ownershipRequired),
+        ownershipVerified: ownershipRequired ? Boolean(ownershipVerified) : true,
+        installToken: '',
+        verifyingOwnership: false,
+        ownershipError: '',
         stepError: '',
         dbDriver: initialDriver,
         dbHost: '127.0.0.1',
@@ -394,6 +399,28 @@
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-+|-+$/g, '')
             .slice(0, 64);
+        },
+        verifyOwnership: function () {
+          var self = this;
+          self.verifyingOwnership = true;
+          self.ownershipError = '';
+          installerPost('/install/verify-ownership', { install_token: self.installToken })
+            .then(function (r) {
+              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+            })
+            .then(function (res) {
+              self.verifyingOwnership = false;
+              if (!res.ok || !res.d.ok) {
+                self.ownershipError = (res.d && res.d.error) || 'Invalid installation ownership token.';
+                return;
+              }
+              self.ownershipVerified = true;
+              self.installToken = '';
+            })
+            .catch(function () {
+              self.verifyingOwnership = false;
+              self.ownershipError = 'Network error verifying ownership token.';
+            });
         },
         goStep: function (n) {
           this.stepError = '';
@@ -782,5 +809,40 @@
         redirectTo: redirectTo || '/design'
       };
     });
+  });
+})();
+
+/* Strict-CSP delegated UI handlers (no inline event attributes required) */
+(function () {
+  document.addEventListener('error', function (ev) {
+    var t = ev.target;
+    if (t && t.tagName === 'IMG' && t.dataset && t.dataset.fallbackSrc && !t.dataset.fallbackApplied) {
+      t.dataset.fallbackApplied = '1';
+      t.src = t.dataset.fallbackSrc;
+    }
+  }, true);
+
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t && t.dataset && t.dataset.autoSubmit === 'true' && t.form) {
+      t.form.submit();
+    }
+  });
+
+  document.addEventListener('submit', function (ev) {
+    var t = ev.target;
+    if (t && t.dataset && t.dataset.confirm) {
+      if (!window.confirm(t.dataset.confirm)) ev.preventDefault();
+    }
+  });
+
+  document.addEventListener('click', function (ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+    if (!el) return;
+    var action = el.dataset.action;
+    if (action === 'reload') window.location.reload();
+    else if (action === 'asset-diag-run' && typeof window.runBhAssetDeliveryCheck === 'function') {
+      window.runBhAssetDeliveryCheck();
+    }
   });
 })();

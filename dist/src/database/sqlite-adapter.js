@@ -122,6 +122,27 @@ export class SqliteAdapter {
         const res = await this.query(`SELECT * FROM "${safe}"`);
         return res.rows;
     }
+    async streamTableRows(tableName, batchSize, onBatch) {
+        const safe = validateSafeIdentifier(tableName);
+        const size = Math.max(50, Math.min(batchSize || 1000, 10000));
+        const stmt = this.db.prepare(`SELECT * FROM "${safe}"`);
+        const iter = typeof stmt.iterate === 'function' ? stmt.iterate() : stmt.all();
+        let batch = [];
+        let total = 0;
+        for (const row of iter) {
+            batch.push(row);
+            total++;
+            if (batch.length >= size) {
+                const toSend = batch;
+                batch = [];
+                await onBatch(toSend);
+            }
+        }
+        if (batch.length > 0) {
+            await onBatch(batch);
+        }
+        return total;
+    }
     async getTableColumns(tableName) {
         const safe = validateSafeIdentifier(tableName);
         const res = await this.query(`PRAGMA table_info("${safe}")`);
@@ -311,6 +332,7 @@ export class SqliteAdapter {
             ping: () => self.ping(),
             listTables: () => self.listTables(),
             dumpTableRows: (t) => self.dumpTableRows(t),
+            streamTableRows: (t, b, fn) => self.streamTableRows(t, b, fn),
             getTableColumns: (t) => self.getTableColumns(t),
             tableExists: (t, o) => self.tableExists(t, o),
             columnExists: (t, c, o) => self.columnExists(t, c, o),
@@ -344,6 +366,177 @@ export class SqliteAdapter {
         finally {
             this.inTransaction = false;
             release();
+        }
+    }
+    async withConsistentSnapshot(fn) {
+        if (this.filePath === ':memory:') {
+            return await fn(this);
+        }
+        // Check whether WAL mode is enabled. In WAL mode, a separate readOnly connection runs
+        // concurrently alongside writers without blocking. In rollback-journal mode (DELETE),
+        // serialize against writer transactions via txQueue so BEGIN never hits SQLITE_BUSY.
+        let isWal = false;
+        try {
+            const jm = await this.query('PRAGMA journal_mode;');
+            isWal = String(jm.rows[0]?.journal_mode || '').toLowerCase() === 'wal';
+        }
+        catch {
+            isWal = false;
+        }
+        let releaseQueue = null;
+        if (!isWal) {
+            const prev = this.txQueue;
+            this.txQueue = new Promise((resolve) => {
+                releaseQueue = resolve;
+            });
+            await prev;
+        }
+        const mod = require('node:sqlite');
+        const snapDb = new mod.DatabaseSync(this.filePath, { readOnly: true });
+        let closed = false;
+        const closeOnce = () => {
+            if (!closed) {
+                closed = true;
+                try {
+                    snapDb.close();
+                }
+                catch { }
+            }
+            if (releaseQueue) {
+                const fnRel = releaseQueue;
+                releaseQueue = null;
+                fnRel();
+            }
+        };
+        const snapQuery = async (sql, params = []) => {
+            const trimmed = sql.trim().toUpperCase();
+            if (trimmed.startsWith('SELECT') || trimmed.startsWith('PRAGMA') || trimmed.startsWith('WITH')) {
+                const stmt = snapDb.prepare(sql);
+                const rows = stmt.all(...params);
+                return { rows, affectedRows: 0, insertId: null };
+            }
+            throw new Error(`Read-only consistent snapshot connection rejected non-read statement: ${sql.slice(0, 60)}`);
+        };
+        try {
+            snapDb.exec('PRAGMA busy_timeout = 5000;');
+            // Acquires a true isolated WAL point-in-time read snapshot on this separate connection.
+            // Any failure propagates loudly; concurrent writes on the primary writer handle continue unimpeded.
+            snapDb.exec('BEGIN;');
+            const snapAdapter = {
+                driver: this.driver,
+                prefix: this.prefix,
+                table: (name) => this.table(name),
+                query: snapQuery,
+                executeDdl: async () => {
+                    throw new Error('Read-only consistent snapshot connection does not permit DDL.');
+                },
+                ping: async () => {
+                    const t0 = Date.now();
+                    const res = await snapQuery('SELECT sqlite_version() AS v');
+                    return { ok: true, latencyMs: Date.now() - t0, version: String(res.rows[0]?.v || 'unknown') };
+                },
+                listTables: async () => {
+                    const res = await snapQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+                    const rows = res.rows.map((r) => String(r.name));
+                    return this.prefix ? rows.filter((t) => t.startsWith(this.prefix)) : rows;
+                },
+                dumpTableRows: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    return (await snapQuery(`SELECT * FROM "${safe}"`)).rows;
+                },
+                streamTableRows: async (tableName, batchSize, onBatch) => {
+                    const safe = validateSafeIdentifier(tableName);
+                    const size = Math.max(50, Math.min(batchSize || 500, 10000));
+                    const stmt = snapDb.prepare(`SELECT * FROM "${safe}"`);
+                    const iter = typeof stmt.iterate === 'function' ? stmt.iterate() : stmt.all();
+                    let batch = [];
+                    let total = 0;
+                    for (const row of iter) {
+                        batch.push(row);
+                        total++;
+                        if (batch.length >= size) {
+                            const toSend = batch;
+                            batch = [];
+                            await onBatch(toSend);
+                        }
+                    }
+                    if (batch.length > 0)
+                        await onBatch(batch);
+                    return total;
+                },
+                getTableColumns: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    const res = await snapQuery(`PRAGMA table_info("${safe}")`);
+                    return res.rows.map((r) => String(r.name));
+                },
+                tableExists: async (t, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await snapQuery("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1", [full]);
+                    return res.rows.length > 0;
+                },
+                columnExists: async (t, c, o) => {
+                    const cols = await snapAdapter.getTableColumns(this.resolveTableName(t, o));
+                    return cols.includes(c);
+                },
+                indexExists: async (t, i, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await snapQuery("SELECT 1 AS found FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name = ? LIMIT 1", [full, i]);
+                    return res.rows.length > 0;
+                },
+                foreignKeyExists: async (t, f, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await snapQuery("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1", [full]);
+                    return Boolean(res.rows[0]?.sql && res.rows[0].sql.includes(f));
+                },
+                constraintExists: async (t, c, o) => {
+                    const full = this.resolveTableName(t, o);
+                    const res = await snapQuery("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1", [full]);
+                    return Boolean(res.rows[0]?.sql && res.rows[0].sql.includes(c));
+                },
+                exportSchemaDdl: async (t) => {
+                    const safe = validateSafeIdentifier(t);
+                    const res = await snapQuery("SELECT sql FROM sqlite_master WHERE type IN ('table','index') AND tbl_name = ? AND sql IS NOT NULL", [safe]);
+                    return res.rows.map((r) => String(r.sql)).join(';\n');
+                },
+                listIndexes: async (t) => {
+                    const sql = t
+                        ? "SELECT name, tbl_name AS tableName, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND tbl_name = ? ORDER BY name"
+                        : "SELECT name, tbl_name AS tableName, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name";
+                    const res = await snapQuery(sql, t ? [validateSafeIdentifier(t)] : []);
+                    return res.rows;
+                },
+                listViews: async () => {
+                    const res = await snapQuery("SELECT name, COALESCE(sql, '') AS sql FROM sqlite_master WHERE type = 'view' ORDER BY name");
+                    const rows = res.rows.map((r) => ({ name: String(r.name), sql: String(r.sql) }));
+                    return this.prefix ? rows.filter((v) => v.name.startsWith(this.prefix)) : rows;
+                },
+                checkCompatibility: (p, k) => this.checkCompatibility(p, k),
+                beginTransaction: async () => { },
+                commit: async () => { },
+                rollback: async () => { },
+                withTransaction: async (nested) => nested(snapAdapter),
+                withConsistentSnapshot: async (nested) => nested(snapAdapter),
+                close: async () => {
+                    closeOnce();
+                },
+            };
+            const result = await fn(snapAdapter);
+            if (!closed) {
+                snapDb.exec('COMMIT;');
+            }
+            return result;
+        }
+        catch (err) {
+            if (!closed) {
+                try {
+                    snapDb.exec('ROLLBACK;');
+                }
+                catch { }
+            }
+            throw err;
+        }
+        finally {
+            closeOnce();
         }
     }
     async beginTransaction() {

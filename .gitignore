@@ -1,9 +1,11 @@
-node_modules/
+# node_modules/ intentionally included for zero-install production branch
 private/
 shared/
 releases/
-log/
+log/*
+!log/stderr.log
 *.log
+!log/stderr.log
 *.sqlite*
 .env*
 !.env.example

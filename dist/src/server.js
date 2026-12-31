@@ -52,7 +52,7 @@ export async function startServer(options = {}) {
         ctx.logger.info('server', `BasketHunt Enterprise CMS listening on Unix socket ${socketPath}`);
     }
     else {
-        await app.listen({ host, port });
+        await app.listen({ host, port, backlog: 2048 });
         ctx.logger.info('server', `BasketHunt Enterprise CMS v${ctx.configStore.getCurrentVersion()} listening on http://${host}:${port}`);
     }
     return {

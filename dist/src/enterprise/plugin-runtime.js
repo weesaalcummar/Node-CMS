@@ -1,13 +1,14 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
 import { resolveActiveTenant } from './enterprise-context.js';
-import { PluginManifestSchema, } from './plugin-package-service.js';
+import { assertPluginIdAllowed, checkPluginDependencies, isPluginEnabledForTenant, readInstalledManifest, sortPluginsTopologically, verifyInstalledPackage, } from './plugin-hardening.js';
+import { hasPluginPermission } from './plugin-permissions.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 const loadedPluginsRegistry = new Map();
 const registeredRouteKeys = new Set();
+const cleanupCallbacks = [];
 export function getLoadedCompiledPlugins() {
     return Array.from(loadedPluginsRegistry.values());
 }
@@ -20,6 +21,17 @@ export function getLoadedCompiledPluginMenus() {
     }
     return out;
 }
+export async function runPluginCleanups() {
+    const list = cleanupCallbacks.splice(0, cleanupCallbacks.length);
+    for (const item of list.reverse()) {
+        try {
+            await item.fn();
+        }
+        catch {
+            // swallow cleanup errors so shutdown completes reliably
+        }
+    }
+}
 function escapeHtml(raw) {
     return raw
         .replace(/&/g, '&amp;')
@@ -28,21 +40,36 @@ function escapeHtml(raw) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 }
-function sha256File(filePath) {
-    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer.unref?.();
+        promise.then((v) => {
+            clearTimeout(timer);
+            resolve(v);
+        }, (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+    });
 }
 /**
  * Loads all active, Ed25519-verified compiled plugins stored under <sharedRoot>/plugins/installed/.
  *
  * SECURITY MODEL NOTE:
  * In-process JavaScript execution is NOT a security sandbox.
- * Therefore, this loader re-verifies the Ed25519 publisher signature and entry point SHA-256
- * against `trusted_plugin_publishers` on EVERY startup before importing plugin code.
- * Faulty plugins are quarantined (status='failed') so they never prevent CMS startup.
+ * Therefore, this loader re-verifies the Ed25519 publisher signature and 100% per-file SHA-256
+ * checksums against `trusted_plugin_publishers` on EVERY startup before importing plugin code.
+ * Faulty, incompatible, cyclic, or timed-out plugins are quarantined (status='failed') so they
+ * never prevent CMS startup. Set BH_SAFE_MODE=true to bypass all compiled plugin execution.
  */
 export async function loadActiveCompiledPlugins(app, ctx, pkgService) {
+    await runPluginCleanups();
     loadedPluginsRegistry.clear();
     registeredRouteKeys.clear();
+    app.addHook('onClose', async () => {
+        await runPluginCleanups();
+    });
     if (process.env.BH_SAFE_MODE === 'true') {
         ctx.logger.warn('plugins', 'BH_SAFE_MODE=true — skipping compiled plugin runtime loading.');
         return [];
@@ -59,7 +86,9 @@ export async function loadActiveCompiledPlugins(app, ctx, pkgService) {
     if (!hasTrustTable) {
         return [];
     }
-    const results = [];
+    // Gather active pointers and sort topologically by declared dependencies
+    const activePtrs = new Map();
+    const graphNodes = [];
     for (const dirEntry of fs.readdirSync(storage.installedDir, { withFileTypes: true })) {
         if (!dirEntry.isDirectory())
             continue;
@@ -67,6 +96,35 @@ export async function loadActiveCompiledPlugins(app, ctx, pkgService) {
         const ptr = pkgService.getPluginPointer(pluginId);
         if (!ptr || ptr.status !== 'active')
             continue;
+        activePtrs.set(pluginId, ptr);
+        const mf = readInstalledManifest(pkgService, pluginId, ptr.activeVersion);
+        graphNodes.push({ pluginId, dependencies: mf?.dependencies || {} });
+    }
+    const { ordered, cyclic } = sortPluginsTopologically(graphNodes);
+    const cyclicSet = new Set(cyclic);
+    const results = [];
+    for (const pluginId of ordered) {
+        const ptr = activePtrs.get(pluginId);
+        if (!ptr)
+            continue;
+        if (cyclicSet.has(pluginId)) {
+            const failed = {
+                pluginId,
+                name: pluginId,
+                version: ptr.activeVersion,
+                publisherId: ptr.publisherId,
+                keyId: ptr.keyId,
+                status: 'failed',
+                error: 'Circular dependency detected; plugin quarantined.',
+                loadedAt: new Date().toISOString(),
+                initDurationMs: 0,
+                menus: [],
+            };
+            await pkgService.setPluginStatus(pluginId, 'failed', 'system-runtime').catch(() => { });
+            loadedPluginsRegistry.set(pluginId, failed);
+            results.push(failed);
+            continue;
+        }
         const loaded = await loadSingleCompiledPlugin(app, ctx, pkgService, ptr);
         loadedPluginsRegistry.set(pluginId, loaded);
         results.push(loaded);
@@ -74,10 +132,56 @@ export async function loadActiveCompiledPlugins(app, ctx, pkgService) {
     return results;
 }
 async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
+    const startedAt = Date.now();
+    const initTimeoutMs = Math.max(500, Math.min(30_000, Number(process.env.BH_PLUGIN_INIT_TIMEOUT_MS || '5000')));
     const storage = pkgService.getStoragePaths();
     const pluginRoot = resolveConfinedPath(storage.installedDir, ptr.pluginId);
     const releaseDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.activeVersion);
     const fail = async (reason, name = ptr.pluginId) => {
+        // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
+        if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
+            const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
+            if (fs.existsSync(prevDir)) {
+                ctx.logger.warn('plugins', `Plugin ${ptr.pluginId}@${ptr.activeVersion} failed (${reason}); automatically rolling back to v${ptr.previousVersion}.`);
+                const journal = pkgService.readUpgradeJournal(ptr.pluginId);
+                if (journal && journal.fromVersion === ptr.previousVersion && journal.tableSnapshots?.length > 0) {
+                    try {
+                        await pkgService.restorePluginTables(ctx.dbManager.get(), journal.tableSnapshots, ptr.pluginId);
+                    }
+                    catch (restoreErr) {
+                        ctx.logger.error('plugins', `Schema restore during auto-rollback failed: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+                    }
+                }
+                const rolledBackPtr = {
+                    ...ptr,
+                    activeVersion: ptr.previousVersion,
+                    previousVersion: null,
+                    pendingVerification: false,
+                    lastError: reason,
+                    status: 'active',
+                    activatedAt: new Date().toISOString(),
+                    updatedBy: 'system-auto-recovery',
+                };
+                const { atomicWriteJson } = await import('../utilities/fs-safe.js');
+                atomicWriteJson(path.join(pluginRoot, 'current.json'), rolledBackPtr, 0o640);
+                if (journal) {
+                    pkgService.writeUpgradeJournal({
+                        ...journal,
+                        stage: 'failed_recovered',
+                        tableSnapshots: [],
+                        updatedAt: new Date().toISOString(),
+                        completedAt: new Date().toISOString(),
+                        error: reason,
+                    });
+                }
+                await ctx.audit.log({
+                    eventType: 'plugin.auto_rollback',
+                    actorEmail: 'system-auto-recovery',
+                    summary: `Auto-rolled back plugin ${ptr.pluginId} from failed v${ptr.activeVersion} to working v${ptr.previousVersion}: ${reason}`.slice(0, 250),
+                }).catch(() => { });
+                return await loadSingleCompiledPlugin(app, ctx, pkgService, rolledBackPtr);
+            }
+        }
         ctx.logger.error('plugins', `Quarantined plugin ${ptr.pluginId}@${ptr.activeVersion}: ${reason}`);
         await pkgService.setPluginStatus(ptr.pluginId, 'failed', 'system-runtime').catch(() => { });
         return {
@@ -89,44 +193,30 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
             status: 'failed',
             error: reason,
             loadedAt: new Date().toISOString(),
+            initDurationMs: Date.now() - startedAt,
             menus: [],
         };
     };
     try {
-        const manifestPath = path.join(releaseDir, 'plugin.json');
-        const checksumsPath = path.join(releaseDir, 'checksums.json');
-        const signaturePath = path.join(releaseDir, 'signature.json');
-        if (!fs.existsSync(manifestPath) || !fs.existsSync(checksumsPath) || !fs.existsSync(signaturePath)) {
-            return await fail('Missing plugin.json, checksums.json, or signature.json');
-        }
-        const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')));
-        const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8'));
-        // Re-verify publisher key is STILL active (revoked keys block startup execution immediately!)
+        assertPluginIdAllowed(ptr.pluginId);
         const db = ctx.dbManager.get();
-        const pubRes = await db.query(`SELECT public_key_pem FROM ${db.table('trusted_plugin_publishers')}
-        WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`, [sigEnv.keyId, sigEnv.publisherId]);
-        const publisher = pubRes.rows[0];
-        if (!publisher) {
-            return await fail(`Publisher key ${sigEnv.publisherId}/${sigEnv.keyId} is missing or revoked`, manifest.name);
+        // Full integrity & active publisher re-verification for EVERY file in the release dir
+        const verification = await verifyInstalledPackage(pkgService, db, ptr.pluginId, ptr.activeVersion);
+        if (!verification.ok || !verification.manifest) {
+            return await fail(verification.error || 'Package verification failed', verification.manifest?.name);
         }
-        const checksumsBuf = fs.readFileSync(checksumsPath);
-        const sigOk = crypto.verify(null, checksumsBuf, publisher.public_key_pem, Buffer.from(sigEnv.signatureBase64, 'base64'));
-        if (!sigOk) {
-            return await fail('Ed25519 signature verification failed at runtime load', manifest.name);
+        const manifest = verification.manifest;
+        // Dependency validation before loading
+        const depCheck = checkPluginDependencies(pkgService, manifest);
+        if (!depCheck.ok) {
+            return await fail(depCheck.errors.join(' '), manifest.name);
         }
-        const checksumMap = JSON.parse(checksumsBuf.toString('utf8'));
         const entryPath = resolveConfinedPath(releaseDir, manifest.entryPoint);
-        if (!fs.existsSync(entryPath)) {
-            return await fail(`Entry point ${manifest.entryPoint} missing`, manifest.name);
-        }
-        const expectedEntryHash = checksumMap[manifest.entryPoint];
-        if (!expectedEntryHash || sha256File(entryPath) !== expectedEntryHash) {
-            return await fail(`Entry point ${manifest.entryPoint} failed SHA-256 integrity verification`, manifest.name);
-        }
-        // Allowed route prefixes strictly prevent colliding with or overriding CMS core routes
         const allowedAppPrefix = `/app/${manifest.pluginId}`;
         const allowedApiPrefix = `/api/v1/plugins/${manifest.pluginId}`;
         const menus = [];
+        const pendingRoutes = [];
+        const pendingRouteKeys = new Set();
         const safeTablePrefix = manifest.pluginId.replace(/[^a-z0-9]/g, '_').slice(0, 20);
         const sdk = {
             sdkVersion: '1.0',
@@ -142,6 +232,38 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
             requireAuth: (req, reply) => requireAuth(req, reply, ctx),
             requireCsrf: (req, token) => requireValidCsrf(req, token),
             resolveTenant: (req) => resolveActiveTenant(req, ctx),
+            hasPermission: async (req, permissionCode) => {
+                if (!req.cmsSession)
+                    return false;
+                const { activeTenant } = await resolveActiveTenant(req, ctx);
+                return await hasPluginPermission(ctx.dbManager.get(), {
+                    role: req.cmsSession.role,
+                    tenantId: activeTenant.tenant_id,
+                    pluginId: manifest.pluginId,
+                    permissionCode,
+                });
+            },
+            requirePermission: async (req, reply, permissionCode) => {
+                if (!requireAuth(req, reply, ctx))
+                    return false;
+                const { activeTenant } = await resolveActiveTenant(req, ctx);
+                const ok = await hasPluginPermission(ctx.dbManager.get(), {
+                    role: req.cmsSession.role,
+                    tenantId: activeTenant.tenant_id,
+                    pluginId: manifest.pluginId,
+                    permissionCode,
+                });
+                if (!ok) {
+                    void reply.code(403).send({
+                        error: `Forbidden: missing plugin permission "${permissionCode}" for "${manifest.pluginId}".`,
+                    });
+                    return false;
+                }
+                return true;
+            },
+            onCleanup: (fn) => {
+                cleanupCallbacks.push({ pluginId: manifest.pluginId, fn });
+            },
             registerRoute: (method, routePath, handler) => {
                 const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
                 const inAllowedScope = normalized === allowedAppPrefix ||
@@ -152,11 +274,11 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
                     throw new Error(`Plugin ${manifest.pluginId} attempted to register disallowed route "${normalized}". Allowed prefixes: ${allowedAppPrefix}, ${allowedApiPrefix}.`);
                 }
                 const routeKey = `${method}:${normalized}`;
-                if (registeredRouteKeys.has(routeKey)) {
+                if (registeredRouteKeys.has(routeKey) || pendingRouteKeys.has(routeKey)) {
                     throw new Error(`Duplicate plugin route registration: ${routeKey}`);
                 }
-                registeredRouteKeys.add(routeKey);
-                app.route({ method, url: normalized, handler });
+                pendingRouteKeys.add(routeKey);
+                pendingRoutes.push({ method, url: normalized, routeKey, handler });
             },
             registerMenu: (menu) => {
                 menus.push({
@@ -179,22 +301,66 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
         if (typeof registerFn !== 'function') {
             return await fail(`Entry point ${manifest.entryPoint} must export register(sdk)`, manifest.name);
         }
-        await registerFn(sdk);
-        // Fallback default menu from manifest if register() didn't register custom menus
+        await withTimeout(Promise.resolve(registerFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} register()`);
+        // Optional post-activation health verification hook (Package D)
+        const healthFn = mod.healthCheck || mod.default?.healthCheck;
+        if (typeof healthFn === 'function') {
+            await withTimeout(Promise.resolve(healthFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} healthCheck()`);
+        }
+        // Commit buffered routes ONLY after BOTH register() AND healthCheck() succeeded
+        // so a failing upgrade never leaves half-registered routes blocking auto-rollback!
+        for (const pr of pendingRoutes) {
+            registeredRouteKeys.add(pr.routeKey);
+            app.route({
+                method: pr.method,
+                url: pr.url,
+                handler: async (req, reply) => {
+                    const currentPtr = pkgService.getPluginPointer(manifest.pluginId);
+                    if (!currentPtr || currentPtr.status !== 'active') {
+                        return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is currently inactive or disabled.` });
+                    }
+                    if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
+                        const { activeTenant } = await resolveActiveTenant(req, ctx);
+                        const enabled = await isPluginEnabledForTenant(ctx.dbManager.get(), activeTenant.tenant_id, manifest.pluginId);
+                        if (!enabled) {
+                            return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is not enabled for this tenant.` });
+                        }
+                    }
+                    return await pr.handler(req, reply);
+                },
+            });
+        }
+        // Verification succeeded — clear pendingVerification flag & mark upgrade journal completed
+        if (ptr.pendingVerification) {
+            const { atomicWriteJson } = await import('../utilities/fs-safe.js');
+            atomicWriteJson(path.join(pluginRoot, 'current.json'), { ...ptr, pendingVerification: false, lastError: null, activatedAt: new Date().toISOString() }, 0o640);
+            const journal = pkgService.readUpgradeJournal(ptr.pluginId);
+            if (journal && journal.toVersion === manifest.version) {
+                pkgService.writeUpgradeJournal({
+                    ...journal,
+                    stage: 'completed',
+                    tableSnapshots: [],
+                    updatedAt: new Date().toISOString(),
+                    completedAt: new Date().toISOString(),
+                });
+            }
+        }
         if (menus.length === 0 && manifest.menus.length > 0) {
             for (const m of manifest.menus) {
                 menus.push({ pluginId: manifest.pluginId, label: m.label, path: m.path, scope: m.scope });
             }
         }
-        ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menus.length} menu(s))`);
+        const initDurationMs = Date.now() - startedAt;
+        ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menus.length} menu(s), ${initDurationMs}ms)`);
         return {
             pluginId: manifest.pluginId,
             name: manifest.name,
             version: manifest.version,
-            publisherId: sigEnv.publisherId,
-            keyId: sigEnv.keyId,
+            publisherId: verification.publisherId || ptr.publisherId,
+            keyId: verification.keyId || ptr.keyId,
             status: 'active',
             loadedAt: new Date().toISOString(),
+            initDurationMs,
             menus,
         };
     }

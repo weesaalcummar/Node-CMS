@@ -460,6 +460,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .bh-main-col {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   margin-left: var(--sidebar-w);
   display: flex;
   flex-direction: column;
@@ -535,6 +537,35 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 }
 
 .bh-topbar-chip-dark svg { color: var(--accent); }
+
+@media (max-width: 1120px) {
+  .bh-topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .bh-topbar-left,
+  .bh-topbar-right {
+    gap: 6px;
+    min-width: 0;
+  }
+  .bh-topbar-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bh-topbar-chip {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .bh-topbar-chip-dark {
+    max-width: 115px;
+  }
+  .bh-topbar-user {
+    padding: 0 6px;
+    gap: 6px;
+    font-size: 11px;
+  }
+}
 
 .bh-topbar-chip-role {
   background: var(--chrome-elevated);
@@ -1262,9 +1293,8 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 }
 
 .bh-auth-logo-link img {
-  max-height: 40px;
-  max-width: 220px;
-  width: auto;
+  width: 165px;
+  max-width: 165px;
   height: auto;
   object-fit: contain;
   display: block;

@@ -56,6 +56,25 @@
   </div>
   {% endif %}
 
+  {% if pluginCompatibility and (pluginCompatibility.compatibleCount > 0 or pluginCompatibility.incompatible.length > 0) %}
+  <div class="bh-alert {% if pluginCompatibility.compatible %}bh-alert-ok{% else %}bh-alert-error{% endif %}" role="status" style="margin-bottom:16px; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+    <div>
+      <strong>Plugin Compatibility (Target CMS v{{ pluginCompatibility.targetCmsVersion }}):</strong>
+      {% if pluginCompatibility.compatible %}
+      <span>{{ pluginCompatibility.compatibleCount }} installed plugin(s) verified compatible. Releases, permissions, and tenant data are preserved across updates.</span>
+      {% else %}
+      <span>{{ pluginCompatibility.incompatible.length }} incompatible plugin(s) detected:</span>
+      <ul style="margin:4px 0 0; padding-left:18px; font-size:12.5px;">
+        {% for ip in pluginCompatibility.incompatible %}
+        <li><span class="mono">{{ ip.pluginId }}@{{ ip.version }}</span> — {{ ip.reason }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    <a href="/super-admin/plugins?tab=installed" class="bh-btn bh-btn-secondary bh-btn-sm">Open Plugin Center →</a>
+  </div>
+  {% endif %}
+
   {% if trustedKeys.length == 0 %}
   <section class="bh-panel" style="margin-bottom:20px; border-color:var(--orange-500, #f97316);">
     <div class="bh-panel-body" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;">
@@ -106,6 +125,15 @@
             <span>Check for Updates</span>
           </button>
         </form>
+        {% if session.role == 'super_admin' %}
+        <form method="post" action="/super-admin/updates/git/download-release-asset" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
+            {{ icon('shield-check') }}
+            <span>Fetch Release ZIP</span>
+          </button>
+        </form>
+        {% endif %}
         <form method="post" action="/super-admin/updates/backups/create" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
@@ -500,7 +528,36 @@
       <section class="bh-panel">
         <div class="bh-panel-header">
           <h2 class="bh-panel-title">Verified Backups &amp; Rollback</h2>
-          <span class="bh-panel-meta tabular">{{ backups.length }} snapshot(s)</span>
+          <span class="bh-panel-meta tabular">{{ backups.length }} snapshot(s){% if backupStorage %} · {{ backupStorage.totalFormatted }} used · {{ backupStorage.freeFormatted }} free{% endif %}</span>
+        </div>
+        <div class="bh-panel-body" style="border-bottom:1px solid var(--bh-border, #e2e8f0); padding:12px 16px;">
+          <div x-data="{ p: null, timer: null, async poll() { try { const r = await fetch('/super-admin/updates/backups/progress', { headers: { Accept: 'application/json' } }); if (r.ok) { const j = await r.json(); this.p = j.progress; if (this.p && this.p.status === 'running') { this.timer = setTimeout(() => this.poll(), 1500); } } } catch {} } }" x-init="poll()" x-show="p && p.status === 'running'" style="display:none; margin-bottom:12px; padding:10px 12px; border:1px solid var(--bh-border, #e2e8f0); border-radius:6px; background:var(--bg-subtle, #f8fafc);" data-backup-progress>
+            <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+              <span><strong x-text="p?.phase || 'Working'"></strong><span x-show="p?.currentTable" x-text="' · ' + p?.currentTable"></span></span>
+              <span class="tabular" x-text="(p?.processedRows ?? 0) + (p?.totalRows ? ' / ' + p.totalRows + ' rows' : ' rows') + (p?.percent !== null && p?.percent !== undefined ? ' (' + p.percent + '%)' : '')"></span>
+            </div>
+            <div style="height:6px; background:var(--bh-border, #e2e8f0); border-radius:999px; overflow:hidden;">
+              <div style="height:100%; background:#f97316; transition:width 150ms;" :style="'width:' + (p?.percent !== null && p?.percent !== undefined ? p.percent : 15) + '%'"></div>
+            </div>
+          </div>
+          <form method="post" action="/super-admin/updates/backups/create" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <select name="category" class="bh-select" style="width:auto; min-width:140px;" aria-label="Backup category">
+              <option value="complete">Complete Recovery</option>
+              <option value="database">Database Only</option>
+              <option value="config">Configuration</option>
+              <option value="media">Media Files</option>
+              <option value="plugins">Plugins</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
+              <input type="checkbox" name="encrypt" value="true" />
+              <span>Encrypt (AES-256-GCM)</span>
+            </label>
+            <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">
+              {{ icon('archive') }}
+              <span>Create Backup</span>
+            </button>
+          </form>
         </div>
         {% if backups and backups.length > 0 %}
         <div class="bh-table-wrap">
@@ -510,24 +567,46 @@
                 <th>Backup</th>
                 <th>Version</th>
                 <th class="num">Size</th>
-                <th class="num">Action</th>
+                <th class="num">Actions</th>
               </tr>
             </thead>
             <tbody>
               {% for b in backups %}
               <tr>
                 <td>
-                  <div style="font-weight:600; text-transform:capitalize;">{{ b.trigger_type }} Snapshot</div>
+                  <div style="font-weight:600; text-transform:capitalize;">
+                    {{ b.trigger_type }} · {{ b.category }}
+                    {% if b.encrypted %}<span class="bh-badge" style="margin-left:4px;">Encrypted</span>{% endif %}
+                    {% if b.isProtected %}<span class="bh-badge bh-badge-ok" style="margin-left:4px;">Pinned</span>{% endif %}
+                  </div>
                   <div class="bh-hint">{{ b.created_at | datefmt(timezone) }}</div>
                 </td>
                 <td class="mono">v{{ b.version }}</td>
                 <td class="num">{{ b.sizeFormatted }}</td>
                 <td class="num">
-                  <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
-                          @click="openRollback('{{ b.backup_id }}', '{{ b.version }}')">
-                    {{ icon('rollback') }}
-                    <span>Roll Back</span>
-                  </button>
+                  <div style="display:inline-flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+                    <form method="post" action="/super-admin/updates/backups/{{ b.backup_id }}/verify" style="margin:0;">
+                      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Verify</button>
+                    </form>
+                    <a href="/super-admin/updates/backups/{{ b.backup_id }}/download" class="bh-btn bh-btn-secondary bh-btn-sm">Download</a>
+                    <form method="post" action="/super-admin/updates/backups/{{ b.backup_id }}/protect" style="margin:0;">
+                      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                      <input type="hidden" name="protected" value="{{ 'false' if b.isProtected else 'true' }}" />
+                      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">{{ 'Unpin' if b.isProtected else 'Pin' }}</button>
+                    </form>
+                    <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm"
+                            @click="openRollback('{{ b.backup_id }}', '{{ b.version }}')">
+                      {{ icon('rollback') }}
+                      <span>Restore</span>
+                    </button>
+                    {% if not b.isProtected %}
+                    <form method="post" action="/super-admin/updates/backups/{{ b.backup_id }}/delete" style="margin:0;">
+                      <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                      <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Delete</button>
+                    </form>
+                    {% endif %}
+                  </div>
                 </td>
               </tr>
               {% endfor %}
@@ -536,6 +615,37 @@
         </div>
         {% else %}
         <div class="bh-empty">No backups created yet. Click "Create Backup" above to take an instant verified snapshot.</div>
+        {% endif %}
+        {% if backupSchedule %}
+        <div class="bh-panel-body" style="border-top:1px solid var(--bh-border, #e2e8f0); padding:12px 16px;">
+          <div style="font-weight:600; font-size:13px; margin-bottom:8px;">Scheduled Backup Policy</div>
+          <form method="post" action="/super-admin/updates/backups/schedule" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
+              <input type="checkbox" name="enabled" value="true" {% if backupSchedule.enabled %}checked{% endif %} />
+              <span>Enabled</span>
+            </label>
+            <select name="frequency" class="bh-select" style="width:auto;" aria-label="Backup frequency">
+              <option value="hourly" {% if backupSchedule.frequency == 'hourly' %}selected{% endif %}>Hourly</option>
+              <option value="daily" {% if backupSchedule.frequency == 'daily' %}selected{% endif %}>Daily</option>
+              <option value="weekly" {% if backupSchedule.frequency == 'weekly' %}selected{% endif %}>Weekly</option>
+            </select>
+            <select name="category" class="bh-select" style="width:auto;" aria-label="Scheduled backup category">
+              <option value="complete" {% if backupSchedule.category == 'complete' %}selected{% endif %}>Complete</option>
+              <option value="database" {% if backupSchedule.category == 'database' %}selected{% endif %}>Database</option>
+              <option value="config" {% if backupSchedule.category == 'config' %}selected{% endif %}>Config</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
+              <input type="checkbox" name="encrypt" value="true" {% if backupSchedule.encrypt %}checked{% endif %} />
+              <span>Encrypt</span>
+            </label>
+            <input type="number" name="keep_count" class="bh-input" value="{{ backupSchedule.keepCount }}" min="2" max="50" style="width:74px;" aria-label="Retention keep count" />
+            <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Save Schedule</button>
+          </form>
+          {% if backupSchedule.nextRunAt %}
+          <div class="bh-hint" style="margin-top:6px;">Next scheduled backup: {{ backupSchedule.nextRunAt | datefmt(timezone) }}{% if backupSchedule.lastBackupId %} · Last: <span class="mono">{{ backupSchedule.lastBackupId }}</span>{% endif %}</div>
+          {% endif %}
+        </div>
         {% endif %}
       </section>
     </div>
@@ -615,7 +725,7 @@
               <div style="font-weight:600;">Asset Delivery Diagnostics (Read-Only)</div>
               <div style="display:flex; align-items:center; gap:8px;">
                 <span class="bh-badge bh-badge-neutral" id="bh-asset-diag-overall">Checking…</span>
-                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" data-asset-diag-run onclick="window.runBhAssetDeliveryCheck && window.runBhAssetDeliveryCheck()">Verify Now</button>
+                <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" data-asset-diag-run data-action="asset-diag-run">Verify Now</button>
               </div>
             </div>
             <div class="bh-form-grid">

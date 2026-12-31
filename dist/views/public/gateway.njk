@@ -27,7 +27,7 @@
   </style>
 </head>
 <body>
-<header><a href="/"><img width="170" height="44" src="{{ branding.headerLogoUrl }}" alt="{{ siteName }}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'"></a><a href="/login">Sign in →</a></header>
+<header><a href="/"><img width="170" height="44" src="{{ branding.headerLogoUrl }}" alt="{{ siteName }}" referrerpolicy="no-referrer" data-fallback-src="{{ cmsAsset('images/baskethunt-wordmark.svg') }}"></a><a href="/login">Sign in →</a></header>
 <main>
 {% if page %}
   <article><h1>{{ page.title }}</h1><p>{{ page.body_text }}</p></article>

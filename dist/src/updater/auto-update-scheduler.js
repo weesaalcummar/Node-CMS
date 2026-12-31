@@ -1,8 +1,12 @@
+import { checkCmsCompatibility } from '../enterprise/plugin-hardening.js';
 export const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 export class AutoUpdateScheduler {
     configStore;
     gitReleaseService;
     logger;
+    pluginPackages;
+    releaseManager;
+    backupService;
     intervalMs;
     timer = null;
     tickInProgress = false;
@@ -10,6 +14,9 @@ export class AutoUpdateScheduler {
         this.configStore = opts.configStore;
         this.gitReleaseService = opts.gitReleaseService;
         this.logger = opts.logger;
+        this.pluginPackages = opts.pluginPackages;
+        this.releaseManager = opts.releaseManager;
+        this.backupService = opts.backupService;
         this.intervalMs = opts.intervalMs ?? (Number(process.env.BH_UPDATE_CHECK_INTERVAL_MS) || DEFAULT_CHECK_INTERVAL_MS);
     }
     start() {
@@ -41,6 +48,14 @@ export class AutoUpdateScheduler {
         let downloaded = false;
         let activated = false;
         try {
+            // 0. Execute scheduled backup if due (catch-up safe after idle suspension)
+            if (this.backupService) {
+                await this.backupService.runScheduledBackupIfDue(this.configStore.getCurrentVersion()).catch((bErr) => {
+                    this.logger.warn('updater', 'Scheduled backup execution failed', {
+                        error: bErr instanceof Error ? bErr.message : String(bErr),
+                    });
+                });
+            }
             const policy = this.gitReleaseService.getPolicy();
             const authorized = this.gitReleaseService.isGitHubAuthorized();
             if (authorized && policy.autoCheckEnabled) {
@@ -64,6 +79,24 @@ export class AutoUpdateScheduler {
                 if (!Number.isNaN(dueMs) && Date.now() >= dueMs) {
                     const targetId = freshPolicy.scheduledReleaseId || freshState.pendingReleaseId;
                     if (targetId) {
+                        if (this.pluginPackages) {
+                            const targetRel = this.releaseManager?.getRegistryEntry(targetId);
+                            const targetVer = targetRel?.version || targetId;
+                            const compat = checkCmsCompatibility(this.pluginPackages, targetVer);
+                            if (!compat.compatible) {
+                                this.logger.warn('updater', 'Blocked scheduled activation due to plugin incompatibility', {
+                                    targetId,
+                                    targetVer,
+                                    incompatible: compat.incompatible.map((i) => i.pluginId),
+                                });
+                                return {
+                                    checked,
+                                    downloaded,
+                                    activated: false,
+                                    reason: `plugin_incompatible:${compat.incompatible.map((i) => i.pluginId).join(',')}`,
+                                };
+                            }
+                        }
                         await this.gitReleaseService.activateRelease({
                             releaseId: targetId,
                             actor: freshPolicy.scheduledBy || 'scheduled-updater',
@@ -76,6 +109,23 @@ export class AutoUpdateScheduler {
             }
             // 2. Check automatic installation toggle (only if no risky migrations require approval)
             if (freshPolicy.autoInstallEnabled && freshState.pendingReleaseId) {
+                if (this.pluginPackages) {
+                    const targetRel = this.releaseManager?.getRegistryEntry(freshState.pendingReleaseId);
+                    const targetVer = targetRel?.version || freshState.pendingReleaseId;
+                    const compat = checkCmsCompatibility(this.pluginPackages, targetVer);
+                    if (!compat.compatible) {
+                        this.logger.warn('updater', 'Skipping automatic installation due to plugin incompatibility', {
+                            pendingReleaseId: freshState.pendingReleaseId,
+                            incompatible: compat.incompatible.map((i) => i.pluginId),
+                        });
+                        return {
+                            checked,
+                            downloaded,
+                            activated: false,
+                            reason: `plugin_incompatible:${compat.incompatible.map((i) => i.pluginId).join(',')}`,
+                        };
+                    }
+                }
                 const pendingMigs = await this.gitReleaseService.inspectPendingMigrationsReadOnly();
                 if (pendingMigs.riskyCount === 0) {
                     await this.gitReleaseService.activateRelease({
