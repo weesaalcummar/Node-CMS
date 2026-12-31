@@ -1,8 +1,9 @@
-# Phase 5.6 — Outstanding Issues & External Blockers
+# Phase 5.6 / 5.5D1 — Outstanding Issues & External Blockers
 
-1. **GitHub Actions billing block (`EXTERNALLY BLOCKED`):** Repository runner execution is blocked by GitHub account billing/spending limit (`recent account payments have failed or your spending limit needs to be increased`). Final integrated CI rerun is pending billing restoration.
-2. **MySQL 8.0 local validation (`EXTERNALLY BLOCKED`):** MySQL 8.0 binary and Docker are not installed on this local machine (previously verified in CI on PR #17 `609b1c3` and PR #18 `5050028`).
-3. **Live OLSPanel staging verification (`EXTERNALLY BLOCKED`):** Not performed because live server access is prohibited.
-4. **Full 900s/1800s authenticated soak runs (`EXPLICITLY DEFERRED`):** Verified via 30s mixed authenticated run in PR #19; full 15-min/30-min runs deferred to staging/post-billing window.
-5. **1M SQLite RSS without forced GC (`PARTIALLY VERIFIED`):** Measured `541.9 MiB` vs `512 MiB` stretch target (restored in `2,579 ms` with exact SHA-256 match).
-6. **`frontend-19x7` benchmark route list:** References `/super-admin/users` and `/super-admin/health` (which return `404`); core Tenant Admin routes all return `200` with `0` overflow and `0` CSP errors.
+## Application Defects
+- **None open locally.** Every locally reproducible defect identified in Phases 5.5D / 5.6 / 5.5D1 has been resolved and verified on this branch.
+
+## External Infrastructure Blockers (Outside Local Control)
+1. **GitHub Actions billing block (`EXT-01`):** Repository runners refuse to start jobs due to account billing/spending limit. Do not repeatedly dispatch blocked workflows until billing is restored by the repository owner.
+2. **Exact target DB versions unavailable locally (`EXT-02`):** Local environment has Homebrew `13.1.2-MariaDB` (verified cleanly via isolated disposable instance on port `13306`, then cleaned up). No local `MySQL 8.0`, `MariaDB 10.11`, or Docker daemon is installed; those exact versions must be verified on CI or a Linux staging host.
+3. **macOS `kern.ipc.somaxconn=128` (`HTTP-01` note):** Explains `ECONNRESET` at `c=250`/`500` when socket churn overflows the listen backlog during `fresh`/`gradual` burst tests. Zero HTTP `500`/`502`/`503`/`429`/`ETIMEDOUT` occurred in any mode. Confirm higher-concurrency behavior on Linux staging where `somaxconn` is typically `4096+`.

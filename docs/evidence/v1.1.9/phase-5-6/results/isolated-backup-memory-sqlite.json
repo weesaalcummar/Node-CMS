@@ -1,0 +1,53 @@
+{
+  "generatedAt": "2026-12-31T12:05:55.448Z",
+  "nodeVersion": "v24.24.0",
+  "engine": "sqlite",
+  "forcedGc": false,
+  "isolatedProcesses": true,
+  "results": [
+    {
+      "rows": 100000,
+      "dbSizeBytes": 19025920,
+      "archiveSizeBytes": 0,
+      "compressionRatio": 0,
+      "backup": {
+        "backupId": "bkp_20261231120542_d931daca",
+        "archiveSizeBytes": 0,
+        "backupMs": 339.9,
+        "peakRssMiB": 105.1,
+        "peakHeapMiB": 21.5,
+        "rowsPerSec": 294204
+      },
+      "restore": {
+        "restoreMs": 373.4,
+        "peakRssMiB": 130.1,
+        "peakHeapMiB": 25.7,
+        "rowsPerSec": 267809,
+        "integrityVerified": true,
+        "sha256": "db9d1dc158835c90508af0e50df995b53cabf7caa3a045891f62ff3144a6eac7"
+      }
+    },
+    {
+      "rows": 1000000,
+      "dbSizeBytes": 187998208,
+      "archiveSizeBytes": 0,
+      "compressionRatio": 0,
+      "backup": {
+        "backupId": "bkp_20261231120546_c6e48b78",
+        "archiveSizeBytes": 0,
+        "backupMs": 3922.3,
+        "peakRssMiB": 214.6,
+        "peakHeapMiB": 54.3,
+        "rowsPerSec": 254952
+      },
+      "restore": {
+        "restoreMs": 2997.5,
+        "peakRssMiB": 262.6,
+        "peakHeapMiB": 65.7,
+        "rowsPerSec": 333611,
+        "integrityVerified": true,
+        "sha256": "a11fce370a7cc2c7305f50966c1be93379a916bc7cdc3b0455f754084769e485"
+      }
+    }
+  ]
+}

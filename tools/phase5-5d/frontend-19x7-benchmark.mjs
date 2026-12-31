@@ -1,11 +1,20 @@
 #!/usr/bin/env node
 /**
- * Phase 5.5D — Playwright 19-Route × 7-Viewport Frontend Performance Benchmark
+ * Phase 5.5D1 — Strict Playwright 19-Route × 7-Viewport Frontend Regression Benchmark
  *
  * Spawns compiled `node app.cjs` in an isolated temp directory, authenticates as
- * Super Admin and Tenant Admin, and measures TTFB, FCP, LCP, CLS, DOM readiness,
- * transferred bytes, request count, JS heap, console errors, failed requests, and
- * horizontal overflow across 19 CMS routes × 7 viewport sizes.
+ * Super Admin and Tenant Admin, and strictly validates 19 genuine CMS routes × 7 viewports
+ * (133 checks):
+ *   - HTTP 200 on every route and viewport
+ *   - Page-specific content assertion (no blank/error/wrong pages)
+ *   - No unexpected redirect to /login for authenticated routes
+ *   - Zero unexpected console errors & zero CSP violations
+ *   - Zero failed network resources (ignoring deliberate navigation aborts only)
+ *   - Zero horizontal overflow (scrollWidth <= innerWidth + 1)
+ *   - Zero clipped interactive controls inside overflow:hidden containers
+ *   - Saves screenshots of all 5 Tenant Admin routes at 1024×768 for visual inspection
+ *
+ * Exits non-zero on ANY failure.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,7 +29,8 @@ const repoRoot = process.cwd();
 const args = process.argv.slice(2);
 const getArg = (f, fb) => { const i = args.indexOf(f); return i >= 0 && args[i + 1] ? args[i + 1] : fb; };
 const pwPath = getArg('--playwright', '/tmp/pw-runner/node_modules/playwright-core');
-const outFile = path.resolve(getArg('--out', 'docs/evidence/v1.1.9/phase-5-5d/frontend-19x7-results.json'));
+const outFile = path.resolve(getArg('--out', 'docs/evidence/v1.1.9/phase-5-6/frontend-19x7-results.json'));
+const screenshotDir = path.resolve(getArg('--screenshots', 'docs/evidence/v1.1.9/phase-5-6/screenshots'));
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(pwPath);
@@ -36,25 +46,25 @@ const VIEWPORTS = [
 ];
 
 const ROUTES = [
-  { name: 'Login', path: '/login', role: 'public' },
-  { name: 'Public Home', path: '/', role: 'public' },
-  { name: 'Super Admin Dashboard', path: '/super-admin', role: 'super_admin' },
-  { name: 'Super Admin Tenants', path: '/super-admin/tenants', role: 'super_admin' },
-  { name: 'Super Admin Users', path: '/super-admin/users', role: 'super_admin' },
-  { name: 'Super Admin Plugins', path: '/super-admin/plugins', role: 'super_admin' },
-  { name: 'Super Admin Modules', path: '/super-admin/modules', role: 'super_admin' },
-  { name: 'Super Admin Updates', path: '/super-admin/updates', role: 'super_admin' },
-  { name: 'Super Admin Media', path: '/super-admin/media', role: 'super_admin' },
-  { name: 'Super Admin Settings', path: '/super-admin/settings', role: 'super_admin' },
-  { name: 'Super Admin Audit', path: '/super-admin/audit', role: 'super_admin' },
-  { name: 'Super Admin Health', path: '/super-admin/health', role: 'super_admin' },
-  { name: 'Super Admin Security', path: '/super-admin/security', role: 'super_admin' },
-  { name: 'Super Admin Profile', path: '/super-admin/profile', role: 'super_admin' },
-  { name: 'Tenant Admin Users', path: '/admin/users', role: 'tenant_admin' },
-  { name: 'Tenant Admin Branding', path: '/admin/branding', role: 'tenant_admin' },
-  { name: 'Tenant Admin IP Security', path: '/admin/ip-security', role: 'tenant_admin' },
-  { name: 'Tenant Admin Audit', path: '/admin/audit', role: 'tenant_admin' },
-  { name: 'Tenant Admin Settings', path: '/admin/settings', role: 'tenant_admin' },
+  { name: 'Login', path: '/login', role: 'public', expectText: /Sign in to continue/i },
+  { name: 'Public Home', path: '/', role: 'public', expectText: /BasketHunt|CMS|Sign in/i },
+  { name: 'Super Admin Dashboard', path: '/super-admin', role: 'super_admin', expectText: /System Health|Super Governance|Dashboard/i },
+  { name: 'Super Admin Tenants', path: '/super-admin/tenants', role: 'super_admin', expectText: /Tenants|Organization Directory/i },
+  { name: 'Super Admin Organization Profile', path: '/super-admin/organization-profile', role: 'super_admin', expectText: /Organization Profile/i },
+  { name: 'Super Admin Plugins', path: '/super-admin/plugins', role: 'super_admin', expectText: /Plugin Center/i },
+  { name: 'Super Admin Modules', path: '/super-admin/modules', role: 'super_admin', expectText: /Module/i },
+  { name: 'Super Admin Updates', path: '/super-admin/updates', role: 'super_admin', expectText: /Update/i },
+  { name: 'Super Admin Media', path: '/super-admin/media', role: 'super_admin', expectText: /Media/i },
+  { name: 'Super Admin Settings', path: '/super-admin/settings', role: 'super_admin', expectText: /Settings/i },
+  { name: 'Super Admin Audit', path: '/super-admin/audit', role: 'super_admin', expectText: /Audit/i },
+  { name: 'Super Admin Migrations', path: '/super-admin/migrations', role: 'super_admin', expectText: /Migration/i },
+  { name: 'Super Admin Security', path: '/super-admin/security', role: 'super_admin', expectText: /Security/i },
+  { name: 'Super Admin Profile', path: '/super-admin/profile', role: 'super_admin', expectText: /Profile|Account/i },
+  { name: 'Tenant Admin Users', path: '/admin/users', role: 'tenant_admin', expectText: /Users/i, screenshot1024: 'ta-users-1024x768.png' },
+  { name: 'Tenant Admin Branding', path: '/admin/branding', role: 'tenant_admin', expectText: /Branding|Theme/i, screenshot1024: 'ta-branding-1024x768.png' },
+  { name: 'Tenant Admin IP Security', path: '/admin/ip-security', role: 'tenant_admin', expectText: /IP|Security/i, screenshot1024: 'ta-ip-security-1024x768.png' },
+  { name: 'Tenant Admin Audit', path: '/admin/audit', role: 'tenant_admin', expectText: /Audit/i, screenshot1024: 'ta-audit-1024x768.png' },
+  { name: 'Tenant Admin Settings', path: '/admin/settings', role: 'tenant_admin', expectText: /Settings/i, screenshot1024: 'ta-settings-1024x768.png' },
 ];
 
 async function seed(workDir, port) {
@@ -161,6 +171,7 @@ async function main() {
       NODE_ENV: 'production',
       PORT: String(port),
       HOST: '127.0.0.1',
+      COOKIE_SECURE: 'false',
       BH_SHARED_ROOT: path.join(workDir, 'private'),
       BH_RELEASE_DIR: repoRoot,
       BH_DISABLE_AUTO_UPDATER: 'true',
@@ -170,6 +181,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  fs.mkdirSync(screenshotDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
     await waitLivez(port);
@@ -179,18 +191,36 @@ async function main() {
     const ctxMap = { public: pubCtx, super_admin: saCtx, tenant_admin: taCtx };
 
     const matrixResults = [];
+    let non200Count = 0;
+    let redirectToLoginCount = 0;
+    let contentMismatchCount = 0;
     let overflowCount = 0;
+    let clippedControlCount = 0;
+    let cspViolationCount = 0;
     let consoleErrorCount = 0;
     let failedReqCount = 0;
 
-    // Detailed metrics at 1440x900 + overflow/layout across all 7 viewports for all 19 routes
     for (const r of ROUTES) {
       const ctx = ctxMap[r.role];
       const page = await ctx.newPage();
       const consoleErrors = [];
+      const cspViolations = [];
       const failedReqs = [];
-      page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
-      page.on('requestfailed', (req) => failedReqs.push(`${req.url()} (${req.failure()?.errorText || 'failed'})`));
+      page.on('console', (msg) => {
+        const txt = msg.text();
+        if (msg.type() === 'error') {
+          if (/Content Security Policy|violates the following Content Security Policy/i.test(txt)) {
+            cspViolations.push(txt);
+          }
+          consoleErrors.push(txt);
+        }
+      });
+      page.on('requestfailed', (req) => {
+        const errText = req.failure()?.errorText || 'failed';
+        // Ignore browser-canceled polling request caused purely by rapid viewport reload navigation
+        if (errText === 'net::ERR_ABORTED' && req.url().includes('/progress')) return;
+        failedReqs.push(`${req.url()} (${errText})`);
+      });
 
       const routeViewports = [];
       for (const vp of VIEWPORTS) {
@@ -199,6 +229,14 @@ async function main() {
         const resp = await page.goto(`${baseUrl}${r.path}`, { waitUntil: 'load', timeout: 15_000 });
         const loadMs = Number((performance.now() - t0).toFixed(2));
         const status = resp ? resp.status() : 0;
+        const finalUrl = page.url();
+        const bodyText = await page.evaluate(() => document.body ? document.body.innerText : '');
+        const redirectedToLogin = r.role !== 'public' && /\/login(\?|$)/.test(finalUrl);
+        const contentMatched = r.expectText ? r.expectText.test(bodyText) : bodyText.trim().length > 0;
+
+        if (status !== 200) non200Count++;
+        if (redirectedToLogin) redirectToLoginCount++;
+        if (!contentMatched) contentMismatchCount++;
 
         const m = await page.evaluate(() => {
           const nav = performance.getEntriesByType('navigation')[0];
@@ -209,6 +247,32 @@ async function main() {
           const jsBytes = resources.filter((e) => e.initiatorType === 'script' || e.name.endsWith('.js')).reduce((s, e) => s + (e.transferSize || 0), 0);
           const imgBytes = resources.filter((e) => e.initiatorType === 'img').reduce((s, e) => s + (e.transferSize || 0), 0);
           const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
+
+          // Check whether any interactive control/form/button inside main content is clipped by an ancestor overflow:hidden
+          const clipped = [];
+          const mainEl = document.querySelector('main, .bh-main, .bh-content');
+          if (mainEl) {
+            const controls = mainEl.querySelectorAll('button, input:not([type="hidden"]), select, textarea, a.bh-btn');
+            for (const el of controls) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 || rect.height === 0) continue;
+              let parent = el.parentElement;
+              while (parent && parent !== document.body) {
+                const cs = window.getComputedStyle(parent);
+                // Stop if control sits inside an intentionally scrollable table/tab wrapper
+                if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') break;
+                if (cs.overflowX === 'hidden' || cs.overflowX === 'clip') {
+                  const pr = parent.getBoundingClientRect();
+                  if (rect.right > pr.right + 2 && rect.left < pr.right) {
+                    clipped.push({ tag: el.tagName.toLowerCase(), text: (el.textContent || el.getAttribute('name') || '').trim().slice(0, 32) });
+                    break;
+                  }
+                }
+                parent = parent.parentElement;
+              }
+            }
+          }
+
           const jsHeapMB = performance.memory ? Number((performance.memory.usedJSHeapSize / 1048576).toFixed(2)) : null;
           return {
             ttfbMs: nav ? Number((nav.responseStart - nav.requestStart).toFixed(2)) : null,
@@ -222,17 +286,54 @@ async function main() {
             overflowX,
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
+            clippedControls: clipped.length,
+            clippedSample: clipped.slice(0, 3),
             jsHeapMB,
           };
         });
+
         if (m.overflowX) overflowCount++;
-        routeViewports.push({ viewport: `${vp.width}x${vp.height}`, status, loadMs, ...m });
+        if (m.clippedControls > 0) clippedControlCount += m.clippedControls;
+
+        if (r.screenshot1024 && vp.width === 1024 && vp.height === 768) {
+          await page.screenshot({ path: path.join(screenshotDir, r.screenshot1024), fullPage: true });
+        }
+
+        routeViewports.push({
+          viewport: `${vp.width}x${vp.height}`,
+          status,
+          redirectedToLogin,
+          contentMatched,
+          loadMs,
+          ...m,
+        });
       }
+
+      cspViolationCount += cspViolations.length;
       consoleErrorCount += consoleErrors.length;
       failedReqCount += failedReqs.length;
-      matrixResults.push({ route: r.name, path: r.path, role: r.role, viewports: routeViewports, consoleErrors, failedReqs });
+      matrixResults.push({
+        route: r.name,
+        path: r.path,
+        role: r.role,
+        viewports: routeViewports,
+        cspViolations,
+        consoleErrors,
+        failedReqs,
+      });
       await page.close();
     }
+
+    const passed = (
+      non200Count === 0 &&
+      redirectToLoginCount === 0 &&
+      contentMismatchCount === 0 &&
+      overflowCount === 0 &&
+      clippedControlCount === 0 &&
+      cspViolationCount === 0 &&
+      consoleErrorCount === 0 &&
+      failedReqCount === 0
+    );
 
     const summary = {
       generatedAt: new Date().toISOString(),
@@ -240,7 +341,13 @@ async function main() {
       totalRoutes: ROUTES.length,
       totalViewports: VIEWPORTS.length,
       totalChecks: ROUTES.length * VIEWPORTS.length,
+      passed,
+      non200Count,
+      redirectToLoginCount,
+      contentMismatchCount,
       overflowCount,
+      clippedControlCount,
+      cspViolationCount,
       consoleErrorCount,
       failedReqCount,
       routes: matrixResults,
@@ -248,18 +355,34 @@ async function main() {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, JSON.stringify(summary, null, 2) + '\n', 'utf8');
 
-    console.log(`[frontend-19x7] checks=${summary.totalChecks} overflows=${overflowCount} consoleErrors=${consoleErrorCount} failedReqs=${failedReqCount}`);
+    console.log(`[frontend-19x7] checks=${summary.totalChecks} passed=${passed} non200=${non200Count} loginRedirects=${redirectToLoginCount} contentMismatch=${contentMismatchCount} overflows=${overflowCount} clipped=${clippedControlCount} csp=${cspViolationCount} consoleErrors=${consoleErrorCount} failedReqs=${failedReqCount}`);
     console.table(matrixResults.map((r) => {
       const d = r.viewports.find((v) => v.viewport === '1440x900') || r.viewports[0];
-      return { route: r.route, status: d.status, ttfb: d.ttfbMs, fcp: d.fcpMs, domReady: d.domReadyMs, bytes: d.transferredBytes, reqs: d.requestCount, overflows: r.viewports.filter((v) => v.overflowX).length };
+      return {
+        route: r.route,
+        status: d.status,
+        okContent: d.contentMatched,
+        ttfb: d.ttfbMs,
+        fcp: d.fcpMs,
+        bytes: d.transferredBytes,
+        overflows: r.viewports.filter((v) => v.overflowX).length,
+        clipped: r.viewports.reduce((s, v) => s + v.clippedControls, 0),
+        csp: r.cspViolations.length,
+        errs: r.consoleErrors.length,
+      };
     }));
     console.log(`Saved ${outFile}`);
+
+    if (!passed) {
+      console.error('STRICT FRONTEND BENCHMARK FAILED');
+      process.exitCode = 1;
+    }
   } finally {
     await browser.close();
     child.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 300));
     if (!child.killed) child.kill('SIGKILL');
-    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
 }
 

@@ -546,13 +546,24 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   .bh-topbar-left,
   .bh-topbar-right {
     gap: 6px;
+    min-width: 0;
+  }
+  .bh-topbar-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .bh-topbar-chip {
     padding: 0 7px;
     font-size: 11px;
   }
   .bh-topbar-chip-dark {
-    max-width: 130px;
+    max-width: 115px;
+  }
+  .bh-topbar-user {
+    padding: 0 6px;
+    gap: 6px;
+    font-size: 11px;
   }
 }
 
