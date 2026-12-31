@@ -270,11 +270,15 @@ async function run() {
   const src118 = '1'.repeat(40);
   const sha119 = 'b'.repeat(40);
   const src119 = '2'.repeat(40);
+  const sha1110 = 'c'.repeat(40);
+  const src1110 = '3'.repeat(40);
 
-  // Build REAL compiled release tarballs (v1.1.9 signed valid, v1.1.9 tampered signature, and v1.1.8 baseline)
+  // Build REAL compiled release tarballs (v1.1.9 signed valid, v1.1.9 tampered signature, and v1.1.10 signed valid)
   const tar119Good = buildCompiledReleaseTarball(workDir, { version: '1.1.9', productionSha: sha119, sourceSha: src119, privPem: coreKey.privateKeyPem });
   const tar119BadSig = buildCompiledReleaseTarball(workDir, { version: '1.1.9', productionSha: sha119, sourceSha: src119, privPem: coreKey.privateKeyPem, tamperSignature: true });
+  const tar1110Good = buildCompiledReleaseTarball(workDir, { version: '1.1.10', productionSha: sha1110, sourceSha: src1110, privPem: coreKey.privateKeyPem });
   const coreZip119 = buildSignedCoreUpdateZip(workDir, { version: '1.1.9', privPem: coreKey.privateKeyPem });
+  const coreZip119Buf = fs.readFileSync(coreZip119);
 
   // Seed release 1.1.8 baseline directory inside releases/ so supervisor can roll back cleanly to 1.1.8!
   const rel118Dir = path.join(appRoot, 'releases', '1.1.8');
@@ -312,48 +316,59 @@ async function run() {
 
   // Controlled local HTTP GitHub API fixture
   const fixture = {
+    headSha: sha119,
     tamperTarball: false,
     requests: [],
   };
   const ghServer = http.createServer((req, res) => {
     fixture.requests.push({ method: req.method, url: req.url, hasAuth: Boolean(req.headers.authorization) });
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/releases/latest')) {
+      const base = `http://127.0.0.1:${ghServer.address().port}`;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         tag_name: 'v1.1.9',
         draft: false,
         prerelease: false,
         assets: [
-          { name: 'BasketHunt-CMS-v1.1.9-linux-x64.zip', browser_download_url: `http://127.0.0.1:${ghServer.address().port}/assets/fresh.zip` },
-          { name: 'BasketHunt-CMS-v1.1.9-update.zip.sha256', browser_download_url: `http://127.0.0.1:${ghServer.address().port}/assets/update.sha256` },
-          { name: 'BasketHunt-CMS-v1.1.9-update.zip.sig', browser_download_url: `http://127.0.0.1:${ghServer.address().port}/assets/update.sig` },
-          { name: 'BasketHunt-CMS-v1.1.9-update.zip', browser_download_url: `http://127.0.0.1:${ghServer.address().port}/assets/update.zip` },
-          { name: 'source-code.zip', browser_download_url: `http://127.0.0.1:${ghServer.address().port}/assets/source.zip` },
+          { name: 'BasketHunt-CMS-v1.1.9-linux-x64.zip', browser_download_url: `${base}/assets/fresh.zip` },
+          { name: 'BasketHunt-CMS-v1.1.9-update.zip.sha256', browser_download_url: `${base}/assets/update.sha256` },
+          { name: 'BasketHunt-CMS-v1.1.9-update.zip.sig', browser_download_url: `${base}/assets/update.sig` },
+          { name: 'BasketHunt-CMS-v1.1.9-update.zip', browser_download_url: `${base}/assets/BasketHunt-CMS-v1.1.9-update.zip` },
+          { name: 'source-code.zip', browser_download_url: `${base}/assets/source.zip` },
         ],
       }));
       return;
     }
+    if (req.url === '/assets/BasketHunt-CMS-v1.1.9-update.zip') {
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': String(coreZip119Buf.length) });
+      res.end(coreZip119Buf);
+      return;
+    }
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/branches/')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ name: 'production', commit: { sha: sha119 } }));
+      res.end(JSON.stringify({ name: 'production', commit: { sha: fixture.headSha } }));
       return;
     }
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/commits')) {
+      const list = [];
+      if (fixture.headSha === sha1110) {
+        list.push({ sha: sha1110, commit: { message: `chore(production): publish v1.1.10 from ${src1110}`, committer: { date: new Date().toISOString() } } });
+      }
+      list.push({ sha: sha119, commit: { message: `chore(production): publish v1.1.9 from ${src119}`, committer: { date: new Date().toISOString() } } });
+      list.push({ sha: sha118, commit: { message: `chore(production): publish v1.1.8 from ${src118}`, committer: { date: new Date().toISOString() } } });
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify([
-        { sha: sha119, commit: { message: `chore(production): publish v1.1.9 from ${src119}`, committer: { date: new Date().toISOString() } } },
-        { sha: sha118, commit: { message: `chore(production): publish v1.1.8 from ${src118}`, committer: { date: new Date().toISOString() } } },
-      ]));
+      res.end(JSON.stringify(list));
       return;
     }
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/contents/release-metadata.json')) {
+      const is1110 = req.url.includes(sha1110);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        version: '1.1.9',
+        version: is1110 ? '1.1.10' : '1.1.9',
         releaseDate: new Date().toISOString().slice(0, 10),
-        releaseTitle: 'BasketHunt CMS v1.1.9',
+        releaseTitle: is1110 ? 'BasketHunt CMS v1.1.10' : 'BasketHunt CMS v1.1.9',
         releaseType: 'Maintenance & Security Update',
-        summary: 'Real compiled v1.1.9 update release.',
+        summary: is1110 ? 'Real compiled v1.1.10 sequential update release.' : 'Real compiled v1.1.9 update release.',
         minCompatibleVersion: '1.1.0',
         cumulativeUpgradeSupported: true,
         restartRequired: true,
@@ -362,7 +377,8 @@ async function run() {
       return;
     }
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/tarball/')) {
-      const buf = fixture.tamperTarball ? tar119BadSig : tar119Good;
+      const requestedSha = req.url.split('/').pop()?.split('?')[0];
+      const buf = requestedSha === sha1110 ? tar1110Good : (fixture.tamperTarball ? tar119BadSig : tar119Good);
       res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': String(buf.length) });
       res.end(buf);
       return;
@@ -479,18 +495,24 @@ async function run() {
     });
     assert.ok(authRes.status() < 400 && !authRes.url().includes('error='), `Git auth save failed: ${authRes.url()}`);
 
-    // ---- GH-05: Select exact signed update ZIP from multiple GitHub Release assets + Bearer auth ----
-    await record('GH-05', 'Select exact signed update ZIP from multiple GitHub Release assets with Bearer auth', async () => {
-      const { selectSignedUpdateZipAsset } = await import('../../dist/src/updater/git-release-service.js');
-      const r = await fetch(`${ghApiBase}/repos/weesaalcummar/Node-CMS/releases/latest`, {
-        headers: { Authorization: 'Bearer ghp_p55a_real_browser_token_123456', Accept: 'application/vnd.github+json' },
-      });
-      assert.equal(r.status, 200);
-      const release = await r.json();
-      assert.equal(release.assets.length, 5);
-      const selected = selectSignedUpdateZipAsset(release.assets, '1.1.9');
-      assert.ok(selected && selected.name === 'BasketHunt-CMS-v1.1.9-update.zip', `Wrong asset selected: ${selected?.name}`);
-      return `Selected ${selected.name} out of ${release.assets.length} assets`;
+    // ---- GH-05: CMS ITSELF fetches /releases/latest, selects exact signed ZIP from 5 assets, downloads & verifies ----
+    await record('GH-05', 'CMS Update Center selects, downloads & verifies exact signed update ZIP from multiple GitHub Release assets', async () => {
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await Promise.all([
+        page.waitForURL(/status=release_asset_verified|error=/, { timeout: 20000 }),
+        page.locator('form[action="/super-admin/updates/git/download-release-asset"] button[type="submit"]').click(),
+      ]);
+      const resultUrl = page.url();
+      assert.ok(resultUrl.includes('status=release_asset_verified'), `CMS release asset fetch failed: ${resultUrl}`);
+      assert.ok(resultUrl.includes('BasketHunt-CMS-v1.1.9-update.zip'), `Expected exact asset in redirect: ${resultUrl}`);
+
+      const relApiReq = fixture.requests.find((r) => r.url === '/repos/weesaalcummar/Node-CMS/releases/latest');
+      assert.ok(relApiReq && relApiReq.hasAuth, 'CMS did not call /releases/latest with Bearer auth');
+      const assetReq = fixture.requests.find((r) => r.url === '/assets/BasketHunt-CMS-v1.1.9-update.zip');
+      assert.ok(assetReq && assetReq.hasAuth, 'CMS did not download selected BasketHunt-CMS-v1.1.9-update.zip with Bearer auth');
+      const decoyReqs = fixture.requests.filter((r) => /^\/assets\/(fresh\.zip|update\.sha256|update\.sig|source\.zip)$/.test(r.url || ''));
+      assert.equal(decoyReqs.length, 0, `CMS unexpectedly requested decoy asset(s): ${JSON.stringify(decoyReqs)}`);
+      return 'CMS called /releases/latest (Bearer), selected & downloaded BasketHunt-CMS-v1.1.9-update.zip, verified Ed25519 + SHA-256 (0 decoys hit)';
     });
 
     // ---- Check for Updates via real Chromium button click ----
@@ -619,7 +641,22 @@ async function run() {
       return 'Browser manual ZIP upload blocked due to bh-compat-browser@1.0.0; upgraded plugin to v1.0.1';
     });
 
-    // ---- GH-10, GH-11, COMP-10: REAL Activation + REAL Supervisor Restart (NO skipRestart!) ----
+    const assertPostTransitionHealthy = async (expectedVersion, label) => {
+      await loginBrowser(page, baseUrl, adminEmail, adminPass);
+      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'networkidle' });
+      const orgText = await page.textContent('body');
+      assert.ok(orgText.includes(orgName), `Customer org data missing after ${label}`);
+      assert.ok(orgText.includes(`Version ${expectedVersion}`), `Footer version mismatch after ${label}`);
+      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), `stderr.log sentinel lost after ${label}`);
+      // Verify active plugin bh-compat-browser@1.0.1 remains loaded & operational in Plugin Center
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
+      const plgText = await page.textContent('body');
+      assert.ok(plgText.includes('bh-compat-browser') && plgText.includes('1.0.1'), `Plugin bh-compat-browser@1.0.1 missing after ${label}`);
+      assert.ok(appLogs.includes('Loaded compiled plugin bh-compat-browser v1.0.1'), `Supervisor did not load plugin after ${label}`);
+    };
+
+    // ---- GH-10, GH-11, COMP-10: REAL Activation v1.1.8 -> v1.1.9 + REAL Supervisor Restart (NO skipRestart!) ----
+    let bootAfter119 = null;
     await record('GH-10/GH-11/COMP-10', 'Activate v1.1.9 via Chromium & verify real supervisor restart changes bootInstanceId and serves v1.1.9', async () => {
       const before = await waitForLivez(baseUrl, (h) => h.version === '1.1.8');
       await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
@@ -628,10 +665,10 @@ async function run() {
       await page.locator('form[action="/super-admin/updates/git/activate"] input[name="confirm_password"]').fill(adminPass);
       await page.locator('form[action="/super-admin/updates/git/activate"] button[type="submit"]').click();
 
-      // Wait for REAL bootstrap/supervisor.mjs restart (NO manual restart!)
       const after = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== before.bootInstanceId && h.version === '1.1.9', 60000);
       assert.notEqual(after.bootInstanceId, before.bootInstanceId);
       assert.equal(after.version, '1.1.9');
+      bootAfter119 = after;
       transitions.afterActivate119 = {
         beforeBootInstanceId: before.bootInstanceId,
         afterBootInstanceId: after.bootInstanceId,
@@ -639,45 +676,90 @@ async function run() {
         afterVersion: after.version,
         supervisorPid: child.pid,
       };
-
-      // Re-login after restart & verify org data + stderr.log sentinel preserved
-      await loginBrowser(page, baseUrl, adminEmail, adminPass);
-      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'networkidle' });
-      const orgText = await page.textContent('body');
-      assert.ok(orgText.includes(orgName), 'Customer org data missing after v1.1.9 activation restart');
-      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), 'stderr.log sentinel lost after v1.1.9 restart');
+      await assertPostTransitionHealthy('1.1.9', 'v1.1.8 -> v1.1.9 activation');
       await page.screenshot({ path: path.join(SHOT_DIR, `04-activated-v1-1-9-${DB_ENGINE}.png`), fullPage: false });
       return `bootInstanceId ${before.bootInstanceId} -> ${after.bootInstanceId}, version ${before.version} -> ${after.version}`;
     });
 
-    // ---- GH-15: REAL Rollback to v1.1.8 + REAL Supervisor Restart (NO skipRestart!) ----
-    await record('GH-15', 'Roll back v1.1.9 -> v1.1.8 via Chromium & verify real supervisor restart serves v1.1.8', async () => {
-      const beforeRollback = await waitForLivez(baseUrl, (h) => h.version === '1.1.9');
+    // ---- GH-14: Second Sequential Real Update v1.1.9 -> v1.1.10 + REAL Supervisor Restart ----
+    await record('GH-14', 'Second sequential update v1.1.9 -> v1.1.10 via Chromium & real supervisor restart', async () => {
+      const before1110 = await waitForLivez(baseUrl, (h) => h.version === '1.1.9');
+      fixture.headSha = sha1110;
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.locator('form[action="/super-admin/updates/git/check"] button[type="submit"]').click(),
+      ]);
+      assert.ok((await page.textContent('body')).includes('1.1.10'), 'Update Center did not show v1.1.10 after Check for Updates');
+
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.locator('form[action="/super-admin/updates/git/download"] button:has-text("Download Update")').first().click(),
+      ]);
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await page.locator('button[type="button"]:has-text("Install Update")').first().click();
+      await page.locator('input[name="confirm_activate"]').check();
+      await page.locator('form[action="/super-admin/updates/git/activate"] input[name="confirm_password"]').fill(adminPass);
+      await page.locator('form[action="/super-admin/updates/git/activate"] button[type="submit"]').click();
+
+      const after1110 = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== before1110.bootInstanceId && h.version === '1.1.10', 60000);
+      assert.notEqual(after1110.bootInstanceId, before1110.bootInstanceId);
+      assert.equal(after1110.version, '1.1.10');
+      transitions.afterActivate1110 = {
+        beforeBootInstanceId: before1110.bootInstanceId,
+        afterBootInstanceId: after1110.bootInstanceId,
+        beforeVersion: before1110.version,
+        afterVersion: after1110.version,
+        supervisorPid: child.pid,
+      };
+      await assertPostTransitionHealthy('1.1.10', 'v1.1.9 -> v1.1.10 activation');
+      await page.screenshot({ path: path.join(SHOT_DIR, `05-activated-v1-1-10-${DB_ENGINE}.png`), fullPage: false });
+      return `bootInstanceId ${before1110.bootInstanceId} -> ${after1110.bootInstanceId}, version ${before1110.version} -> ${after1110.version}`;
+    });
+
+    // ---- GH-15: Sequential Rollbacks v1.1.10 -> v1.1.9 -> v1.1.8 + REAL Supervisor Restarts ----
+    await record('GH-15', 'Roll back sequentially v1.1.10 -> v1.1.9 -> v1.1.8 via Chromium & real supervisor restarts', async () => {
+      // Rollback 1: v1.1.10 -> v1.1.9
+      const beforeRb119 = await waitForLivez(baseUrl, (h) => h.version === '1.1.10');
       await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
       await page.locator('button:has-text("Update History")').click();
-      await page.locator('button[type="button"]:has-text("Roll Back")').first().click();
+      await page.locator('tr:has-text("1.1.9") button[type="button"]:has-text("Roll Back")').first().click();
       await page.locator('form[action="/super-admin/updates/git/rollback"] input[name="confirm_password"]').fill(adminPass);
       await page.locator('form[action="/super-admin/updates/git/rollback"] button[type="submit"]').click();
 
-      const afterRollback = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== beforeRollback.bootInstanceId && h.version === '1.1.8', 60000);
-      assert.notEqual(afterRollback.bootInstanceId, beforeRollback.bootInstanceId);
-      assert.equal(afterRollback.version, '1.1.8');
-      transitions.afterRollback118 = {
-        beforeBootInstanceId: beforeRollback.bootInstanceId,
-        afterBootInstanceId: afterRollback.bootInstanceId,
-        beforeVersion: beforeRollback.version,
-        afterVersion: afterRollback.version,
+      const afterRb119 = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== beforeRb119.bootInstanceId && h.version === '1.1.9', 60000);
+      assert.notEqual(afterRb119.bootInstanceId, beforeRb119.bootInstanceId);
+      assert.equal(afterRb119.version, '1.1.9');
+      transitions.afterRollback119 = {
+        beforeBootInstanceId: beforeRb119.bootInstanceId,
+        afterBootInstanceId: afterRb119.bootInstanceId,
+        beforeVersion: beforeRb119.version,
+        afterVersion: afterRb119.version,
         supervisorPid: child.pid,
       };
+      await assertPostTransitionHealthy('1.1.9', 'v1.1.10 -> v1.1.9 rollback');
 
-      // Re-login after rollback & verify org data + stderr.log sentinel preserved
-      await loginBrowser(page, baseUrl, adminEmail, adminPass);
-      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'networkidle' });
-      const orgText = await page.textContent('body');
-      assert.ok(orgText.includes(orgName), 'Customer org data missing after rollback restart');
-      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), 'stderr.log sentinel lost after rollback restart');
-      await page.screenshot({ path: path.join(SHOT_DIR, `05-rolled-back-v1-1-8-${DB_ENGINE}.png`), fullPage: false });
-      return `bootInstanceId ${beforeRollback.bootInstanceId} -> ${afterRollback.bootInstanceId}, version ${beforeRollback.version} -> ${afterRollback.version}`;
+      // Rollback 2: v1.1.9 -> v1.1.8
+      const beforeRb118 = await waitForLivez(baseUrl, (h) => h.version === '1.1.9');
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await page.locator('button:has-text("Update History")').click();
+      await page.locator('tr:has-text("1.1.8") button[type="button"]:has-text("Roll Back")').first().click();
+      await page.locator('form[action="/super-admin/updates/git/rollback"] input[name="confirm_password"]').fill(adminPass);
+      await page.locator('form[action="/super-admin/updates/git/rollback"] button[type="submit"]').click();
+
+      const afterRb118 = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== beforeRb118.bootInstanceId && h.version === '1.1.8', 60000);
+      assert.notEqual(afterRb118.bootInstanceId, beforeRb118.bootInstanceId);
+      assert.equal(afterRb118.version, '1.1.8');
+      transitions.afterRollback118 = {
+        beforeBootInstanceId: beforeRb118.bootInstanceId,
+        afterBootInstanceId: afterRb118.bootInstanceId,
+        beforeVersion: beforeRb118.version,
+        afterVersion: afterRb118.version,
+        supervisorPid: child.pid,
+      };
+      await assertPostTransitionHealthy('1.1.8', 'v1.1.9 -> v1.1.8 rollback');
+      await page.screenshot({ path: path.join(SHOT_DIR, `06-rolled-back-v1-1-8-${DB_ENGINE}.png`), fullPage: false });
+      return `1.1.10(${beforeRb119.bootInstanceId}) -> 1.1.9(${afterRb119.bootInstanceId}) -> 1.1.8(${afterRb118.bootInstanceId})`;
     });
 
     await ctx.close();

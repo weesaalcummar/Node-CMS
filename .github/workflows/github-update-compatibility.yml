@@ -104,7 +104,7 @@ jobs:
                 else if (e.name.startsWith('phase5-5a-browser-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
                   console.log('[PW]', j.dbEngine, j.passed + '/' + j.total, JSON.stringify(j.transitions));
-                  if (j.passed !== 5) throw new Error('[PW] ' + j.dbEngine + ' failed');
+                  if (j.passed !== 6 || j.total !== 6) throw new Error('[PW] ' + j.dbEngine + ' failed');
                   pw += j.passed;
                   pwEngines++;
                 } else if (e.name.startsWith('phase5-5a-') && e.name.endsWith('.json')) {
@@ -119,6 +119,6 @@ jobs:
             };
             walk('all-results');
             if (engines !== 3 || gh !== 60 || comp !== 30) throw new Error('Expected 60 GH + 30 COMP = 90, got ' + gh + ' + ' + comp);
-            if (pwEngines !== 3 || pw !== 15) throw new Error('Expected 15/15 real Playwright supervisor checks, got ' + pw);
-            console.log('VERIFIED: 90/90 integration + 15/15 real Chromium/supervisor PASS!');
+            if (pwEngines !== 3 || pw !== 18) throw new Error('Expected 18/18 real Playwright supervisor checks, got ' + pw);
+            console.log('VERIFIED: 90/90 integration + 18/18 real Chromium/supervisor (1.1.8->1.1.9->1.1.10->1.1.9->1.1.8) PASS!');
           "

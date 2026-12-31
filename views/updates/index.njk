@@ -125,6 +125,15 @@
             <span>Check for Updates</span>
           </button>
         </form>
+        {% if session.role == 'super_admin' %}
+        <form method="post" action="/super-admin/updates/git/download-release-asset" style="margin:0;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">
+            {{ icon('shield-check') }}
+            <span>Fetch Release ZIP</span>
+          </button>
+        </form>
+        {% endif %}
         <form method="post" action="/super-admin/updates/backups/create" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">

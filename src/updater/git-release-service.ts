@@ -729,6 +729,7 @@ export class GitReleaseService {
     selectedAsset: GitHubReleaseAsset;
     totalAssets: number;
   }> {
+    const authSaved = readJsonIfExists<GitHubAuthConfig>(this.getAuthConfigPath());
     const auth = this.getAuthConfig();
     const repository = auth.repository;
     if (!repository) {
@@ -739,8 +740,8 @@ export class GitReleaseService {
       'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
     };
     const patToken =
-      auth.authMethod === 'pat' && auth.encryptedToken
-        ? this.decryptToken(auth.encryptedToken)
+      authSaved?.authMethod === 'pat' && authSaved.encryptedToken
+        ? this.decryptToken(authSaved.encryptedToken)
         : null;
     if (patToken) {
       headers.Authorization = `Bearer ${patToken}`;
@@ -767,6 +768,58 @@ export class GitReleaseService {
       selectedAsset,
       totalAssets: Array.isArray(release.assets) ? release.assets.length : 0,
     };
+  }
+
+  /**
+   * Downloads the exact signed core update ZIP selected from GitHub Releases API
+   * (`/releases/latest`) into a confined temp file using Bearer auth when configured.
+   */
+  public async downloadLatestReleaseAsset(destDir: string): Promise<{
+    tagName: string;
+    version: string;
+    selectedAsset: GitHubReleaseAsset;
+    totalAssets: number;
+    filePath: string;
+    sizeBytes: number;
+  }> {
+    const info = await this.checkLatestReleaseAssets();
+    const authSaved = readJsonIfExists<GitHubAuthConfig>(this.getAuthConfigPath());
+    const headers: Record<string, string> = {
+      Accept: 'application/octet-stream',
+      'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+    };
+    const patToken =
+      authSaved?.authMethod === 'pat' && authSaved.encryptedToken
+        ? this.decryptToken(authSaved.encryptedToken)
+        : null;
+    if (patToken) {
+      headers.Authorization = `Bearer ${patToken}`;
+    }
+
+    const res = await fetch(info.selectedAsset.browser_download_url, {
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to download release asset ${info.selectedAsset.name} (HTTP ${res.status})`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error(`Downloaded release asset ${info.selectedAsset.name} was empty.`);
+    }
+    fs.mkdirSync(destDir, { recursive: true, mode: 0o750 });
+    const safeName = path.basename(info.selectedAsset.name).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = resolveConfinedPath(destDir, `gh_asset_${Date.now()}_${safeName}`);
+    fs.writeFileSync(filePath, buf, { mode: 0o600 });
+
+    this.appendDeployLog('info', `Downloaded signed release asset ${info.selectedAsset.name}`, {
+      tagName: info.tagName,
+      version: info.version,
+      totalAssets: info.totalAssets,
+      sizeBytes: buf.length,
+    });
+
+    return { ...info, filePath, sizeBytes: buf.length };
   }
 
   public async inspectPendingMigrationsReadOnly(): Promise<ReleaseMigrationSummary> {

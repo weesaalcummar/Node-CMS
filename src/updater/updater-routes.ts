@@ -451,7 +451,9 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
                 ? updateStatusText
                 : query.status === 'git_downloaded'
                   ? 'Update downloaded and verified.'
-                  : query.status === 'git_activated'
+                  : query.status === 'release_asset_verified'
+                    ? 'Signed GitHub release ZIP selected, downloaded, and verified.'
+                    : query.status === 'git_activated'
                     ? verifiedRunningAfterActivate
                       ? `BasketHunt CMS has been successfully updated to v${CMS_VERSION}.`
                       : actState?.status === 'failed' ? 'Update failed. Check diagnostic logs.'
@@ -985,6 +987,75 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
         return reply.code(400).send({ ok: false, error: msg });
       }
       return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
+  app.post('/updates/git/download-release-asset', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    let tempAssetPath: string | null = null;
+    try {
+      const downloaded = await ctx.gitReleaseService.downloadLatestReleaseAsset(ctx.paths.tempDir);
+      tempAssetPath = downloaded.filePath;
+      const staged = await ctx.updateEngine.inspectAndStagePackage(
+        downloaded.filePath,
+        downloaded.selectedAsset.name
+      );
+      const pluginCompat = checkCmsCompatibility(ctx.pluginPackages, staged.manifest.version);
+      if (!pluginCompat.compatible) {
+        staged.compatibility.compatible = false;
+        for (const p of pluginCompat.incompatible) {
+          staged.compatibility.reasons.push(
+            `Incompatible active plugin: ${p.pluginId}@${p.version} (${p.reason})`
+          );
+        }
+      }
+      await ctx.audit.log({
+        eventType: 'release.asset_verified',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Selected & verified GitHub Release asset ${downloaded.selectedAsset.name} (${downloaded.tagName}, ${downloaded.totalAssets} assets)`,
+        metadata: {
+          tagName: downloaded.tagName,
+          version: staged.manifest.version,
+          selectedAsset: downloaded.selectedAsset.name,
+          totalAssets: downloaded.totalAssets,
+          stagedId: staged.stagedId,
+          signatureValid: staged.signature.valid,
+          keyId: staged.signature.keyId,
+          compatible: staged.compatibility.compatible,
+        },
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({
+          ok: true,
+          tagName: downloaded.tagName,
+          selectedAsset: downloaded.selectedAsset.name,
+          totalAssets: downloaded.totalAssets,
+          staged,
+        });
+      }
+      return reply.redirect(
+        '/super-admin/updates?status=release_asset_verified&asset=' +
+          encodeURIComponent(downloaded.selectedAsset.name)
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to fetch signed GitHub release asset.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
+    } finally {
+      if (tempAssetPath && fs.existsSync(tempAssetPath)) {
+        try {
+          fs.unlinkSync(tempAssetPath);
+        } catch {
+          // Non-fatal
+        }
+      }
     }
   });
 
