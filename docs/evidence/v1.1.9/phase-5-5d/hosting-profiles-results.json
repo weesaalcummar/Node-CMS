@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-31T11:16:44.044Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "results": [
+    {
+      "profile": "A_512MiB_node_heap_256",
+      "tier": "512 MiB target",
+      "limitType": "node-v8-max-old-space-size (not OS cgroup)",
+      "maxOldSpaceMB": 256,
+      "started": true,
+      "startupMs": 249.75,
+      "idleRssMB": 143.66,
+      "postLoadRssMB": 289.83,
+      "loadOkReqs": 84910,
+      "loadFailReqs": 0,
+      "rps": 16982
+    },
+    {
+      "profile": "B_1GiB_node_heap_384",
+      "tier": "1 GiB target",
+      "limitType": "node-v8-max-old-space-size (not OS cgroup)",
+      "maxOldSpaceMB": 384,
+      "started": true,
+      "startupMs": 245.3,
+      "idleRssMB": 142.11,
+      "postLoadRssMB": 286.03,
+      "loadOkReqs": 78026,
+      "loadFailReqs": 0,
+      "rps": 15605.2
+    },
+    {
+      "profile": "C_2GiB_node_heap_768",
+      "tier": "2 GiB target",
+      "limitType": "node-v8-max-old-space-size (not OS cgroup)",
+      "maxOldSpaceMB": 768,
+      "started": true,
+      "startupMs": 247.31,
+      "idleRssMB": 143.81,
+      "postLoadRssMB": 292.8,
+      "loadOkReqs": 75159,
+      "loadFailReqs": 0,
+      "rps": 15031.8
+    },
+    {
+      "profile": "D_4GiB_node_heap_1536",
+      "tier": "4 GiB target",
+      "limitType": "node-v8-max-old-space-size (not OS cgroup)",
+      "maxOldSpaceMB": 1536,
+      "started": true,
+      "startupMs": 246.67,
+      "idleRssMB": 148.19,
+      "postLoadRssMB": 308.23,
+      "loadOkReqs": 83984,
+      "loadFailReqs": 0,
+      "rps": 16796.8
+    }
+  ]
+}

@@ -216,7 +216,7 @@
             <form method="post" action="/admin/branding/branding-asset/reset" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><input type="hidden" name="redirect_to" value="/admin/branding" /><input type="hidden" name="slot" value="header_logo" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</button></form>
             {% endif %}
           </div>
-          <div class="bh-brand-preview-box"><img referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='{{ cmsAsset('images/baskethunt-wordmark.svg') }}'" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" /></div>
+          <div class="bh-brand-preview-box"><img referrerpolicy="no-referrer" data-fallback-src="{{ cmsAsset('images/baskethunt-wordmark.svg') }}" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="Header Logo Preview" /></div>
           <form method="post" action="/admin/branding/branding-asset?slot=header_logo&redirect_to=/admin/branding&_csrf={{ csrfToken }}" enctype="multipart/form-data">
             {{ uploadDropzone(name='file', accept='image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg', prompt='Drop header logo or click', submitLabel='Update Header Logo', compact=true) }}
           </form>

@@ -1,0 +1,62 @@
+{
+  "generatedAt": "2026-12-31T10:34:05.663Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "results": [
+    {
+      "installedPlugins": 0,
+      "coldRuntimeInitMs": 66.14,
+      "livezStatus": 200,
+      "livezMs": 5.62,
+      "pluginApiSampleMs": null,
+      "rssMB": 152.39,
+      "heapUsedMB": 31.39
+    },
+    {
+      "installedPlugins": 1,
+      "coldRuntimeInitMs": 10.73,
+      "livezStatus": 200,
+      "livezMs": 3.07,
+      "pluginApiSampleMs": 7.84,
+      "rssMB": 161.08,
+      "heapUsedMB": 43.53
+    },
+    {
+      "installedPlugins": 10,
+      "coldRuntimeInitMs": 18.71,
+      "livezStatus": 200,
+      "livezMs": 1.8,
+      "pluginApiSampleMs": 5.06,
+      "rssMB": 179.41,
+      "heapUsedMB": 48.35
+    },
+    {
+      "installedPlugins": 25,
+      "coldRuntimeInitMs": 29.33,
+      "livezStatus": 200,
+      "livezMs": 0.59,
+      "pluginApiSampleMs": 3.87,
+      "rssMB": 202.02,
+      "heapUsedMB": 56.77
+    },
+    {
+      "installedPlugins": 50,
+      "coldRuntimeInitMs": 50.68,
+      "livezStatus": 200,
+      "livezMs": 0.71,
+      "pluginApiSampleMs": 3.76,
+      "rssMB": 209.95,
+      "heapUsedMB": 61.2
+    },
+    {
+      "installedPlugins": 100,
+      "coldRuntimeInitMs": 85.01,
+      "livezStatus": 200,
+      "livezMs": 0.63,
+      "pluginApiSampleMs": 3.23,
+      "rssMB": 227.69,
+      "heapUsedMB": 66.94
+    }
+  ]
+}
