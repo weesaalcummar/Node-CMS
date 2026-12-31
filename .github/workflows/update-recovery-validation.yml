@@ -94,13 +94,13 @@ jobs:
                 else if (e.name.startsWith('update-recovery-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
                   console.log(j.dbEngine, j.passed + '/' + j.total, j.metrics);
-                  if (j.passed !== 40) throw new Error(j.dbEngine + ' failed: ' + j.passed + '/40');
+                  if (j.passed !== j.total || j.passed < 40) throw new Error(j.dbEngine + ' failed: ' + j.passed + '/' + j.total);
                   totalPass += j.passed;
                   engines++;
                 }
               }
             };
             walk('all-results');
-            if (engines !== 3 || totalPass !== 120) throw new Error('Expected 120/120 across 3 DB engines, got ' + totalPass + ' across ' + engines);
-            console.log('VERIFIED: 120/120 update & recovery executions passed.');
+            if (engines !== 3 || totalPass < 120) throw new Error('Expected >=120 passing across 3 DB engines, got ' + totalPass + ' across ' + engines);
+            console.log('VERIFIED: ' + totalPass + ' update & recovery executions passed across 3 DB engines.');
           "

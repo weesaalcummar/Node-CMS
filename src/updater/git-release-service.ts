@@ -77,6 +77,52 @@ export interface GitReleaseServiceOptions {
   audit: AuditService;
 }
 
+export interface GitHubReleaseAsset {
+  id?: number;
+  name: string;
+  size?: number;
+  content_type?: string;
+  browser_download_url: string;
+}
+
+export interface GitHubReleaseInfo {
+  tag_name: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets: GitHubReleaseAsset[];
+}
+
+/**
+ * Selects the exact signed core update ZIP from multiple GitHub Release assets.
+ * Excludes fresh-install bundles, checksum files, signatures, source archives, and unrelated assets.
+ */
+export function selectSignedUpdateZipAsset(
+  assets: GitHubReleaseAsset[],
+  targetVersion: string
+): GitHubReleaseAsset | null {
+  if (!Array.isArray(assets) || assets.length === 0) return null;
+  const ver = String(targetVersion || '').replace(/^v/i, '').trim();
+  const isZip = (a: GitHubReleaseAsset) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.zip');
+  const isExcluded = (a: GitHubReleaseAsset) =>
+    /fresh|linux-x64|checksum|sha256|\.sig$|\.asc$|source|debug|symbols/i.test(a.name);
+
+  if (ver) {
+    const exact = assets.find(
+      (a) =>
+        isZip(a) &&
+        !isExcluded(a) &&
+        a.name.toLowerCase() === `baskethunt-cms-v${ver.toLowerCase()}-update.zip`
+    );
+    if (exact) return exact;
+  }
+
+  return (
+    assets.find(
+      (a) => isZip(a) && !isExcluded(a) && /update\.zip$/i.test(a.name) && /baskethunt/i.test(a.name)
+    ) || null
+  );
+}
+
 function getGitHubApiBase(): string {
   return (process.env.BH_GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
 }
@@ -671,6 +717,109 @@ export class GitReleaseService {
         lastError: msg,
       });
     }
+  }
+
+  /**
+   * Queries GitHub Releases API (`/releases/latest`) with Bearer auth when configured
+   * and selects the exact signed core update ZIP from multiple release assets.
+   */
+  public async checkLatestReleaseAssets(): Promise<{
+    tagName: string;
+    version: string;
+    selectedAsset: GitHubReleaseAsset;
+    totalAssets: number;
+  }> {
+    const authSaved = readJsonIfExists<GitHubAuthConfig>(this.getAuthConfigPath());
+    const auth = this.getAuthConfig();
+    const repository = auth.repository;
+    if (!repository) {
+      throw new Error('GitHub repository is not configured.');
+    }
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+    };
+    const patToken =
+      authSaved?.authMethod === 'pat' && authSaved.encryptedToken
+        ? this.decryptToken(authSaved.encryptedToken)
+        : null;
+    if (patToken) {
+      headers.Authorization = `Bearer ${patToken}`;
+    }
+    const res = await fetch(`${getGitHubApiBase()}/repos/${repository}/releases/latest`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      throw new Error(`GitHub Releases API returned HTTP ${res.status} for ${repository}`);
+    }
+    const release = (await res.json()) as GitHubReleaseInfo;
+    if (release.draft || release.prerelease) {
+      throw new Error(`Latest GitHub release ${release.tag_name} is draft or prerelease.`);
+    }
+    const version = String(release.tag_name || '').replace(/^v/i, '').trim();
+    const selectedAsset = selectSignedUpdateZipAsset(release.assets || [], version);
+    if (!selectedAsset) {
+      throw new Error(`No signed core update ZIP asset found for release ${release.tag_name}.`);
+    }
+    return {
+      tagName: release.tag_name,
+      version,
+      selectedAsset,
+      totalAssets: Array.isArray(release.assets) ? release.assets.length : 0,
+    };
+  }
+
+  /**
+   * Downloads the exact signed core update ZIP selected from GitHub Releases API
+   * (`/releases/latest`) into a confined temp file using Bearer auth when configured.
+   */
+  public async downloadLatestReleaseAsset(destDir: string): Promise<{
+    tagName: string;
+    version: string;
+    selectedAsset: GitHubReleaseAsset;
+    totalAssets: number;
+    filePath: string;
+    sizeBytes: number;
+  }> {
+    const info = await this.checkLatestReleaseAssets();
+    const authSaved = readJsonIfExists<GitHubAuthConfig>(this.getAuthConfigPath());
+    const headers: Record<string, string> = {
+      Accept: 'application/octet-stream',
+      'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+    };
+    const patToken =
+      authSaved?.authMethod === 'pat' && authSaved.encryptedToken
+        ? this.decryptToken(authSaved.encryptedToken)
+        : null;
+    if (patToken) {
+      headers.Authorization = `Bearer ${patToken}`;
+    }
+
+    const res = await fetch(info.selectedAsset.browser_download_url, {
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to download release asset ${info.selectedAsset.name} (HTTP ${res.status})`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error(`Downloaded release asset ${info.selectedAsset.name} was empty.`);
+    }
+    fs.mkdirSync(destDir, { recursive: true, mode: 0o750 });
+    const safeName = path.basename(info.selectedAsset.name).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = resolveConfinedPath(destDir, `gh_asset_${Date.now()}_${safeName}`);
+    fs.writeFileSync(filePath, buf, { mode: 0o600 });
+
+    this.appendDeployLog('info', `Downloaded signed release asset ${info.selectedAsset.name}`, {
+      tagName: info.tagName,
+      version: info.version,
+      totalAssets: info.totalAssets,
+      sizeBytes: buf.length,
+    });
+
+    return { ...info, filePath, sizeBytes: buf.length };
   }
 
   public async inspectPendingMigrationsReadOnly(): Promise<ReleaseMigrationSummary> {

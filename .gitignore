@@ -1,6 +1,7 @@
 node_modules/
 build/
 dist/
+!tools/plugin-starter/dist/
 coverage/
 artifacts/
 private/

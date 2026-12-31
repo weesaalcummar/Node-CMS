@@ -172,6 +172,52 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
   const backupService = new BackupService(paths, () => dbManager.get());
+  const interruptedRestore = backupService.detectInterruptedRestore();
+  if (interruptedRestore) {
+    logger.warn('backup', `Detected interrupted restoration (${interruptedRestore.opId}) at stage "${interruptedRestore.stage}". Enabling maintenance protection.`, {
+      backupId: interruptedRestore.backupId,
+      safetyBackupId: interruptedRestore.safetyBackupId,
+    });
+    maintenance.enable('restoration_interrupted', 'system-recovery');
+
+    // If the database itself was torn mid-DDL (administrators table missing or empty),
+    // HTTP login is impossible. Automatically recover from the verified pre-restoration
+    // safety backup under exclusive lock with bounded retries (max 3).
+    if (dbManager.isConnected() && interruptedRestore.safetyBackupId && (interruptedRestore.retryCount || 0) < 3) {
+      let adminsHealthy = false;
+      try {
+        const db = dbManager.get();
+        if (await db.tableExists('administrators')) {
+          const check = await db.query<{ id: number | string }>(`SELECT id FROM ${db.table('administrators')} LIMIT 1`);
+          adminsHealthy = check.rows.length > 0;
+        }
+      } catch {
+        adminsHealthy = false;
+      }
+      if (!adminsHealthy) {
+        try {
+          logger.warn('backup', `Administrators table unavailable after interrupted restoration (${interruptedRestore.opId}); executing automatic startup recovery from safety backup ${interruptedRestore.safetyBackupId}.`);
+          const recovered = await backupService.recoverInterruptedRestore({
+            strategy: 'rollback_to_safety',
+            preserveSessions: false,
+            preserveBackups: true,
+            restoreConfig: true,
+          });
+          maintenance.disable();
+          logger.info('backup', `Automatic startup recovery completed (${recovered.opId}) in ${recovered.durationMs}ms (${recovered.restoredTables.length} tables). Exited maintenance.`);
+          await audit.log({
+            eventType: 'backup.auto_startup_recovery',
+            actorEmail: 'system-auto-recovery',
+            summary: `Auto-recovered torn database (${recovered.opId}) from safety backup ${recovered.restoredBackupId} (${recovered.restoredTables.length} tables, ${recovered.durationMs}ms)`,
+          }).catch(() => {});
+        } catch (autoErr) {
+          logger.error('backup', `Automatic startup recovery failed for ${interruptedRestore.opId}; keeping maintenance protection enabled.`, {
+            error: autoErr instanceof Error ? autoErr.message : String(autoErr),
+          });
+        }
+      }
+    }
+  }
   const updateTrustStore = new UpdateTrustStore(paths, () => (dbManager.isConnected() ? dbManager.get() : null));
   const gitReleaseService = new GitReleaseService({
     paths,
@@ -424,10 +470,19 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       urlPath === '/readyz' ||
       urlPath === '/api/v1/health';
 
-    // Controlled maintenance mode gate (allow health probes, assets, public branding/media, and update job polling)
+    // Controlled maintenance mode gate (allow health probes, assets, public branding/media, and update job polling).
+    // When maintenance was triggered by an interrupted restoration, also allow /login and
+    // /super-admin/updates so a Super Admin can authenticate and execute recovery.
+    const maintState = ctx.maintenance.isActive() ? ctx.maintenance.getState() : null;
+    const isRestoreRecoveryPath =
+      maintState?.reason === 'restoration_interrupted' &&
+      (urlPath === '/login' ||
+        urlPath === '/super-admin/updates' ||
+        urlPath === '/super-admin/updates/backups/recover-restore');
     if (
-      ctx.maintenance.isActive() &&
+      maintState &&
       !isHealthProbe &&
+      !isRestoreRecoveryPath &&
       !urlPath.startsWith('/assets/') &&
       !urlPath.startsWith('/cms-assets/') &&
       !urlPath.startsWith('/branding/public/') &&
@@ -435,11 +490,10 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       !urlPath.startsWith('/updates/jobs/') &&
       !urlPath.startsWith('/super-admin/updates/jobs/')
     ) {
-      const state = ctx.maintenance.getState();
       return reply.header('Retry-After', '10').header('Cache-Control', 'no-store').code(503).view('errors/maintenance.njk', {
         title: 'Maintenance in Progress',
-        reason: state?.reason || 'Applying BasketHunt Enterprise CMS update.',
-        startedAt: state?.startedAt,
+        reason: maintState.reason || 'Applying BasketHunt Enterprise CMS update.',
+        startedAt: maintState.startedAt,
       });
     }
 

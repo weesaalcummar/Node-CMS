@@ -63,6 +63,29 @@ export interface PluginCurrentPointer {
   activatedAt: string;
   status: 'installed' | 'inactive' | 'pending_restart' | 'active' | 'failed' | 'disabled';
   updatedBy: string;
+  pendingVerification?: boolean;
+  lastError?: string | null;
+}
+
+export interface PluginTableSnapshot {
+  tableName: string;
+  ddl: string;
+  rows: Record<string, unknown>[];
+}
+
+export interface PluginUpgradeJournal {
+  opId: string;
+  pluginId: string;
+  fromVersion: string | null;
+  toVersion: string;
+  stage: 'migrating' | 'pending_verification' | 'completed' | 'failed_recovered';
+  appliedMigrations: string[];
+  tableSnapshots: PluginTableSnapshot[];
+  existingTablesBefore: string[];
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  error?: string;
 }
 
 export interface TrustedPluginPublisher {
@@ -84,6 +107,7 @@ export interface PluginStoragePaths {
   stagingDir: string;
   backupsDir: string;
   logsDir: string;
+  stateDir: string;
 }
 
 export function getPluginStoragePaths(paths: AppPaths): PluginStoragePaths {
@@ -94,11 +118,12 @@ export function getPluginStoragePaths(paths: AppPaths): PluginStoragePaths {
     stagingDir: path.join(root, 'staging'),
     backupsDir: path.join(root, 'backups'),
     logsDir: path.join(root, 'logs'),
+    stateDir: path.join(root, 'state'),
   };
 }
 
 export function ensurePluginStorageDirs(storage: PluginStoragePaths): void {
-  for (const d of [storage.root, storage.installedDir, storage.stagingDir, storage.backupsDir, storage.logsDir]) {
+  for (const d of [storage.root, storage.installedDir, storage.stagingDir, storage.backupsDir, storage.logsDir, storage.stateDir]) {
     fs.mkdirSync(d, { recursive: true, mode: 0o750 });
   }
 }
@@ -356,6 +381,131 @@ export class PluginPackageService {
     return readJsonIfExists<PluginCurrentPointer>(ptrFile);
   }
 
+  private getLockPath(pluginId: string): string {
+    ensurePluginStorageDirs(this.storage);
+    return resolveConfinedPath(this.storage.stateDir, `op-${pluginId}.lock`);
+  }
+
+  public getUpgradeJournalPath(pluginId: string): string {
+    ensurePluginStorageDirs(this.storage);
+    return resolveConfinedPath(this.storage.stateDir, `upgrade-${pluginId}.json`);
+  }
+
+  public readUpgradeJournal(pluginId: string): PluginUpgradeJournal | null {
+    return readJsonIfExists<PluginUpgradeJournal>(this.getUpgradeJournalPath(pluginId));
+  }
+
+  public writeUpgradeJournal(journal: PluginUpgradeJournal): void {
+    atomicWriteJson(this.getUpgradeJournalPath(journal.pluginId), journal, 0o600);
+  }
+
+  public clearUpgradeJournal(pluginId: string): void {
+    const p = this.getUpgradeJournalPath(pluginId);
+    if (fs.existsSync(p)) {
+      try { fs.unlinkSync(p); } catch {}
+    }
+  }
+
+  public isPluginLocked(pluginId: string): boolean {
+    const p = this.getLockPath(pluginId);
+    if (!fs.existsSync(p)) return false;
+    const raw = readJsonIfExists<{ pid?: number }>(p);
+    if (!raw?.pid) return false;
+    try {
+      process.kill(raw.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private acquireLock(pluginId: string, opId: string): void {
+    const lockPath = this.getLockPath(pluginId);
+    if (fs.existsSync(lockPath)) {
+      const existing = readJsonIfExists<{ pid?: number; opId?: string }>(lockPath);
+      if (existing?.pid) {
+        try {
+          process.kill(existing.pid, 0);
+          throw new Error(`Another operation (${existing.opId || 'active'}) is already running for plugin "${pluginId}".`);
+        } catch (err) {
+          if (err instanceof Error && err.message.includes('Another operation')) throw err;
+          try { fs.unlinkSync(lockPath); } catch {}
+        }
+      }
+    }
+    atomicWriteJson(lockPath, { opId, pid: process.pid, startedAt: new Date().toISOString() }, 0o600);
+  }
+
+  private releaseLock(pluginId: string): void {
+    const lockPath = this.getLockPath(pluginId);
+    if (fs.existsSync(lockPath)) {
+      try { fs.unlinkSync(lockPath); } catch {}
+    }
+  }
+
+  private getPluginTablePrefix(db: DatabaseAdapter, pluginId: string): string {
+    const safePluginPrefix = pluginId.replace(/[^a-z0-9]/g, '_').slice(0, 20);
+    return db.table(`plg_${safePluginPrefix}_`);
+  }
+
+  public async snapshotPluginTables(db: DatabaseAdapter, pluginId: string): Promise<PluginTableSnapshot[]> {
+    const prefix = this.getPluginTablePrefix(db, pluginId);
+    const tables = (await db.listTables()).filter((t) => t.startsWith(prefix));
+    const snapshots: PluginTableSnapshot[] = [];
+    for (const tbl of tables) {
+      const ddl = await db.exportSchemaDdl(tbl);
+      const rows = await db.dumpTableRows(tbl);
+      snapshots.push({ tableName: tbl, ddl, rows });
+    }
+    return snapshots;
+  }
+
+  public async restorePluginTables(
+    db: DatabaseAdapter,
+    snapshots: PluginTableSnapshot[],
+    pluginId: string
+  ): Promise<void> {
+    const prefix = this.getPluginTablePrefix(db, pluginId);
+    const snapshotNames = new Set(snapshots.map((s) => s.tableName));
+    const currentTables = (await db.listTables()).filter((t) => t.startsWith(prefix));
+
+    if (db.driver === 'mariadb') await db.executeDdl('SET FOREIGN_KEY_CHECKS = 0');
+    else await db.executeDdl('PRAGMA foreign_keys = OFF');
+
+    try {
+      for (const cur of currentTables) {
+        if (!snapshotNames.has(cur)) {
+          await db.executeDdl(db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${cur}\`` : `DROP TABLE IF EXISTS "${cur}"`);
+        }
+      }
+      for (const snap of snapshots) {
+        const qTbl = db.driver === 'mariadb' ? `\`${snap.tableName}\`` : `"${snap.tableName}"`;
+        await db.executeDdl(`DROP TABLE IF EXISTS ${qTbl}`);
+        const stmts = snap.ddl
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const stmt of stmts) {
+          await db.executeDdl(stmt);
+        }
+        if (snap.rows.length > 0) {
+          const cols = Object.keys(snap.rows[0]!);
+          const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+          const ph = cols.map(() => '?').join(', ');
+          for (const row of snap.rows) {
+            await db.query(
+              `INSERT INTO ${qTbl} (${colList}) VALUES (${ph})`,
+              cols.map((c) => row[c] ?? null)
+            );
+          }
+        }
+      }
+    } finally {
+      if (db.driver === 'mariadb') await db.executeDdl('SET FOREIGN_KEY_CHECKS = 1');
+      else await db.executeDdl('PRAGMA foreign_keys = ON');
+    }
+  }
+
   public async installStagedPackage(params: {
     stagedId: string;
     actorEmail: string;
@@ -369,6 +519,9 @@ export class PluginPackageService {
     const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')));
     const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8')) as PluginSignatureEnvelope;
 
+    const opId = `plgop_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    this.acquireLock(manifest.pluginId, opId);
+
     const pluginRoot = resolveConfinedPath(this.storage.installedDir, manifest.pluginId);
     const releasesDir = path.join(pluginRoot, 'releases');
     const targetReleaseDir = resolveConfinedPath(releasesDir, manifest.version);
@@ -376,40 +529,177 @@ export class PluginPackageService {
 
     const existingPtr = this.getPluginPointer(manifest.pluginId);
     const action: 'install' | 'update' = existingPtr ? 'update' : 'install';
+    const fromVersion = existingPtr?.activeVersion ?? null;
+    const db = this.getDb();
 
-    if (fs.existsSync(targetReleaseDir)) {
-      removeDirectorySafe(targetReleaseDir, releasesDir);
+    let tableSnapshots: PluginTableSnapshot[] = [];
+    const appliedMigrations: string[] = [];
+
+    try {
+      if (action === 'update') {
+        tableSnapshots = await this.snapshotPluginTables(db, manifest.pluginId);
+      }
+
+      const journal: PluginUpgradeJournal = {
+        opId,
+        pluginId: manifest.pluginId,
+        fromVersion,
+        toVersion: manifest.version,
+        stage: 'migrating',
+        appliedMigrations: [],
+        tableSnapshots,
+        existingTablesBefore: tableSnapshots.map((s) => s.tableName),
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      this.writeUpgradeJournal(journal);
+
+      if (fs.existsSync(targetReleaseDir)) {
+        removeDirectorySafe(targetReleaseDir, releasesDir);
+      }
+      fs.cpSync(stagedDir, targetReleaseDir, { recursive: true });
+      removeDirectorySafe(stagedDir, this.storage.stagingDir);
+
+      const migDir = path.join(targetReleaseDir, 'migrations');
+      if (fs.existsSync(migDir)) {
+        const migFiles = fs
+          .readdirSync(migDir)
+          .filter((f) => f.endsWith('.js') || f.endsWith('.mjs'))
+          .sort();
+        const prevMigDir = fromVersion && fromVersion !== manifest.version ? path.join(releasesDir, fromVersion, 'migrations') : null;
+        const alreadyInPrev = new Set(
+          prevMigDir && fs.existsSync(prevMigDir)
+            ? fs.readdirSync(prevMigDir).filter((f) => f.endsWith('.js') || f.endsWith('.mjs'))
+            : []
+        );
+        const safePluginPrefix = manifest.pluginId.replace(/[^a-z0-9]/g, '_').slice(0, 20);
+        const migCtx = {
+          db,
+          table: (shortName: string) => {
+            const clean = shortName.replace(/[^a-z0-9_]/gi, '').toLowerCase().slice(0, 28);
+            return db.table(`plg_${safePluginPrefix}_${clean}`);
+          },
+          pluginId: manifest.pluginId,
+          version: manifest.version,
+        };
+        const { pathToFileURL } = await import('node:url');
+        for (const mf of migFiles) {
+          if (action === 'update' && alreadyInPrev.has(mf)) continue;
+          const modUrl = `${pathToFileURL(path.join(migDir, mf)).href}?t=${Date.now()}`;
+          const mod = (await import(modUrl)) as {
+            up?: (c: typeof migCtx) => Promise<void> | void;
+            default?: { up?: (c: typeof migCtx) => Promise<void> | void };
+          };
+          const upFn = mod.up || mod.default?.up;
+          if (typeof upFn === 'function') {
+            await Promise.resolve(upFn(migCtx));
+            appliedMigrations.push(mf);
+            journal.appliedMigrations = [...appliedMigrations];
+            journal.updatedAt = new Date().toISOString();
+            this.writeUpgradeJournal(journal);
+          }
+        }
+      }
+
+      const ptr: PluginCurrentPointer = {
+        pluginId: manifest.pluginId,
+        activeVersion: manifest.version,
+        previousVersion:
+          existingPtr?.activeVersion && existingPtr.activeVersion !== manifest.version
+            ? existingPtr.activeVersion
+            : existingPtr?.previousVersion ?? null,
+        publisherId: sig.publisherId,
+        keyId: sig.keyId,
+        activatedAt: new Date().toISOString(),
+        status: manifest.requiresRestart ? 'pending_restart' : 'installed',
+        updatedBy: params.actorEmail,
+        pendingVerification: action === 'update',
+        lastError: null,
+      };
+      atomicWriteJson(path.join(pluginRoot, 'current.json'), ptr, 0o640);
+
+      journal.stage = action === 'update' ? 'pending_verification' : 'completed';
+      journal.updatedAt = new Date().toISOString();
+      if (action === 'install') journal.completedAt = journal.updatedAt;
+      this.writeUpgradeJournal(journal);
+
+      await this.logHistory({
+        pluginId: manifest.pluginId,
+        action,
+        fromVersion,
+        toVersion: manifest.version,
+        publisherId: sig.publisherId,
+        keyId: sig.keyId,
+        status: 'succeeded',
+        summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${manifest.name} v${manifest.version}${appliedMigrations.length ? ` (${appliedMigrations.length} migration(s))` : ''}`,
+        actorEmail: params.actorEmail,
+      });
+
+      return { pointer: ptr, action };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (action === 'update' && fromVersion) {
+        try {
+          await this.restorePluginTables(db, tableSnapshots, manifest.pluginId);
+        } catch (restoreErr) {
+          throw new Error(
+            `Plugin upgrade to v${manifest.version} failed (${reason}) AND automatic schema recovery failed (${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}). Manual recovery required.`
+          );
+        }
+        if (existingPtr) {
+          const restoredPtr: PluginCurrentPointer = {
+            ...existingPtr,
+            pendingVerification: false,
+            lastError: reason,
+            activatedAt: new Date().toISOString(),
+            updatedBy: 'system-auto-recovery',
+          };
+          atomicWriteJson(path.join(pluginRoot, 'current.json'), restoredPtr, 0o640);
+        }
+        this.writeUpgradeJournal({
+          opId,
+          pluginId: manifest.pluginId,
+          fromVersion,
+          toVersion: manifest.version,
+          stage: 'failed_recovered',
+          appliedMigrations,
+          tableSnapshots: [],
+          existingTablesBefore: tableSnapshots.map((s) => s.tableName),
+          startedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          completedAt: new Date().toISOString(),
+          error: reason,
+        });
+        await this.logHistory({
+          pluginId: manifest.pluginId,
+          action: 'upgrade_failed_recovered',
+          fromVersion,
+          toVersion: manifest.version,
+          publisherId: sig.publisherId,
+          keyId: sig.keyId,
+          status: 'failed',
+          summary: `Upgrade v${fromVersion} -> v${manifest.version} failed (${reason}); automatically restored v${fromVersion} and database schema.`,
+          actorEmail: params.actorEmail,
+        }).catch(() => {});
+        throw new Error(
+          `Plugin upgrade to v${manifest.version} failed: ${reason}. Automatically recovered working v${fromVersion} and preserved all plugin data.`
+        );
+      }
+      await this.logHistory({
+        pluginId: manifest.pluginId,
+        action: 'install_failed',
+        fromVersion,
+        toVersion: manifest.version,
+        publisherId: sig.publisherId,
+        keyId: sig.keyId,
+        status: 'failed',
+        summary: `Install of v${manifest.version} failed: ${reason}`,
+        actorEmail: params.actorEmail,
+      }).catch(() => {});
+      throw err;
+    } finally {
+      this.releaseLock(manifest.pluginId);
     }
-    fs.cpSync(stagedDir, targetReleaseDir, { recursive: true });
-    removeDirectorySafe(stagedDir, this.storage.stagingDir);
-
-    const ptr: PluginCurrentPointer = {
-      pluginId: manifest.pluginId,
-      activeVersion: manifest.version,
-      previousVersion: existingPtr?.activeVersion && existingPtr.activeVersion !== manifest.version
-        ? existingPtr.activeVersion
-        : existingPtr?.previousVersion ?? null,
-      publisherId: sig.publisherId,
-      keyId: sig.keyId,
-      activatedAt: new Date().toISOString(),
-      status: manifest.requiresRestart ? 'pending_restart' : 'installed',
-      updatedBy: params.actorEmail,
-    };
-    atomicWriteJson(path.join(pluginRoot, 'current.json'), ptr, 0o640);
-
-    await this.logHistory({
-      pluginId: manifest.pluginId,
-      action,
-      fromVersion: existingPtr?.activeVersion ?? null,
-      toVersion: manifest.version,
-      publisherId: sig.publisherId,
-      keyId: sig.keyId,
-      status: 'succeeded',
-      summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${manifest.name} v${manifest.version}`,
-      actorEmail: params.actorEmail,
-    });
-
-    return { pointer: ptr, action };
   }
 
   public async setPluginStatus(

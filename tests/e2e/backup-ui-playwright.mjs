@@ -201,8 +201,19 @@ async function run() {
     await ctx.close();
   } finally {
     if (browser) await browser.close().catch(() => {});
-    if (!child.killed) child.kill('SIGTERM');
-    fs.rmSync(workDir, { recursive: true, force: true });
+    if (child.exitCode === null && child.signalCode === null) {
+      const exitPromise = new Promise((resolve) => {
+        child.once('exit', resolve);
+        setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill('SIGKILL'); } catch {}
+          }
+        }, 5000).unref?.();
+      });
+      try { child.kill('SIGTERM'); } catch {}
+      await exitPromise;
+    }
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   }
 }
 

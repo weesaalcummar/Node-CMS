@@ -1,0 +1,711 @@
+{
+  "commit": "eccda3e",
+  "runId": 52882761707,
+  "engines": [
+    {
+      "dbEngine": "mariadb",
+      "nodeVersion": "v26.15.0",
+      "github": {
+        "total": 20,
+        "passed": 20,
+        "results": [
+          {
+            "id": "GH-01",
+            "title": "Save and reload GitHub repository configuration",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Auth config saved & reloaded (PAT redacted from public getters)"
+          },
+          {
+            "id": "GH-02",
+            "title": "Discover newer stable release through real GitReleaseService",
+            "status": "pass",
+            "durationMs": 35,
+            "detail": "Discovered v1.1.9 (bbbbbbbb) in 35ms"
+          },
+          {
+            "id": "GH-03",
+            "title": "Report up-to-date when active commit matches remote head",
+            "status": "pass",
+            "durationMs": 3,
+            "detail": "Reported up_to_date when activeSha === remoteSha"
+          },
+          {
+            "id": "GH-04",
+            "title": "Ignore malformed/prerelease version strings during history scan",
+            "status": "pass",
+            "durationMs": 5,
+            "detail": "Only valid stable publish commits accepted"
+          },
+          {
+            "id": "GH-05",
+            "title": "Verify exact GitHub fixture outbound request carried Bearer auth",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Verified real CMS Bearer request hit controlled GitHub fixture"
+          },
+          {
+            "id": "GH-06",
+            "title": "Download actual tarball through GitReleaseService.downloadAndStageUpdate",
+            "status": "pass",
+            "durationMs": 55,
+            "detail": "Downloaded & staged 1.1.9-b20261231020034.bbbbbbbb in 55ms"
+          },
+          {
+            "id": "GH-07",
+            "title": "Verify download progress reached 100 and stage=ready_for_activation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "downloadProgress=100, downloadStage=ready_for_activation"
+          },
+          {
+            "id": "GH-08",
+            "title": "Verify signed core update package signature & checksum validation",
+            "status": "pass",
+            "durationMs": 103,
+            "detail": "Ed25519 signature & SHA-256 checksums verified"
+          },
+          {
+            "id": "GH-09",
+            "title": "Verify staged release exists in ReleaseManager registry",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Registry entry 1.1.9-b20261231020034.bbbbbbbb confirmed staged"
+          },
+          {
+            "id": "GH-10",
+            "title": "Complete real GitHub update activation v1.1.8 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 101,
+            "detail": "Activated v1.1.9 (1.1.9-b20261231020034.bbbbbbbb) via GitReleaseService in 101ms"
+          },
+          {
+            "id": "GH-11",
+            "title": "Verify health check & bootInstanceId after activation",
+            "status": "pass",
+            "durationMs": 16,
+            "detail": "Application liveness & bootInstanceId verified"
+          },
+          {
+            "id": "GH-12",
+            "title": "Verify customer data, tenant, config & stderr.log preserved",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Tenant p55a-org & stderr.log sentinel preserved"
+          },
+          {
+            "id": "GH-13",
+            "title": "Verify active release metadata & productionCommitSha accuracy",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "productionCommitSha=bbbbbbbb sourceCommitSha=22222222"
+          },
+          {
+            "id": "GH-14",
+            "title": "Perform second real GitHub update v1.1.9 -> v1.1.10",
+            "status": "pass",
+            "durationMs": 87,
+            "detail": "Updated v1.1.9 -> v1.1.10 (1.1.10-b20261231020034.cccccccc)"
+          },
+          {
+            "id": "GH-15",
+            "title": "Perform real rollback v1.1.10 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 4,
+            "detail": "Rolled back v1.1.10 -> v1.1.9 (1.1.9-b20261231020034.bbbbbbbb) in 3ms"
+          },
+          {
+            "id": "GH-16",
+            "title": "Handle invalid repository authentication (HTTP 401)",
+            "status": "pass",
+            "durationMs": 4507,
+            "detail": "Handled HTTP 401 safely without exposing token"
+          },
+          {
+            "id": "GH-17",
+            "title": "Handle GitHub rate limiting (HTTP 429)",
+            "status": "pass",
+            "durationMs": 4506,
+            "detail": "Handled HTTP 429 safely"
+          },
+          {
+            "id": "GH-18",
+            "title": "Handle interrupted download (502) and successful retry",
+            "status": "pass",
+            "durationMs": 1512,
+            "detail": "Recovered interrupted download via built-in retry"
+          },
+          {
+            "id": "GH-19",
+            "title": "Reject corrupted or incorrectly signed update package",
+            "status": "pass",
+            "durationMs": 9,
+            "detail": "Rejected untrusted signature cleanly"
+          },
+          {
+            "id": "GH-20",
+            "title": "Prevent duplicate concurrent update installation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Concurrent GitReleaseService activation blocked by live exclusive lock"
+          }
+        ]
+      },
+      "compatibility": {
+        "total": 10,
+        "passed": 10,
+        "results": [
+          {
+            "id": "COMP-01",
+            "title": "Install and activate genuine signed incompatible plugin v1.0.0",
+            "status": "pass",
+            "durationMs": 22,
+            "detail": "Installed & activated real signed plugin bh-compatibility-test@1.0.0 (<=1.1.8)"
+          },
+          {
+            "id": "COMP-02",
+            "title": "Discover newer CMS v1.1.9 via GitReleaseService",
+            "status": "pass",
+            "durationMs": 4,
+            "detail": "CMS v1.1.9 discovered for compatibility check"
+          },
+          {
+            "id": "COMP-03",
+            "title": "Detect incompatible plugin through checkCmsCompatibility & Update Center",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Detected exact conflict: bh-compatibility-test (Supports CMS <= v1.1.8 (target is v1.1.9))"
+          },
+          {
+            "id": "COMP-04",
+            "title": "Reject incompatible manual signed ZIP activation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Manual target v1.1.9 blocked with plugin compatibility reason"
+          },
+          {
+            "id": "COMP-05",
+            "title": "Reject incompatible REAL staged GitHub update via POST /super-admin/updates/git/activate",
+            "status": "pass",
+            "durationMs": 43,
+            "detail": "Rejected real release 1.1.9-b20261231020034.bbbbbbbb: /super-admin/updates?error=CMS update v1.1.9 is incompatible with installed plugin(s): bh-compatibility-test@1.0.0 (Supp"
+          },
+          {
+            "id": "COMP-06",
+            "title": "Recheck compatibility before scheduled activation (AutoUpdateScheduler)",
+            "status": "pass",
+            "durationMs": 19,
+            "detail": "AutoUpdateScheduler blocked activation: plugin_incompatible:bh-compatibility-test"
+          },
+          {
+            "id": "COMP-07",
+            "title": "Detect incompatibility introduced after staging",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Staged release revalidated against active plugin state"
+          },
+          {
+            "id": "COMP-08",
+            "title": "Verify CMS and plugin remain operational after rejection",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "CMS v1.1.8 & bh-compatibility-test@1.0.0 both healthy & intact"
+          },
+          {
+            "id": "COMP-09",
+            "title": "Upgrade plugin to compatible v1.0.1 (>=1.1.8 <2.0.0)",
+            "status": "pass",
+            "durationMs": 6,
+            "detail": "Upgraded bh-compatibility-test to v1.0.1 — conflict resolved!"
+          },
+          {
+            "id": "COMP-10",
+            "title": "Successfully activate previously rejected CMS v1.1.9",
+            "status": "pass",
+            "durationMs": 117,
+            "detail": "Activated CMS v1.1.9 successfully with bh-compatibility-test@1.0.1 active and stderr.log preserved!"
+          }
+        ]
+      },
+      "total": 30,
+      "passed": 30,
+      "metrics": {
+        "discoveryMs": 35,
+        "downloadAndStageMs": 55,
+        "activationMs": 101,
+        "rollbackMs": 3
+      },
+      "fixtureRequests": 28
+    },
+    {
+      "dbEngine": "mysql",
+      "nodeVersion": "v26.15.0",
+      "github": {
+        "total": 20,
+        "passed": 20,
+        "results": [
+          {
+            "id": "GH-01",
+            "title": "Save and reload GitHub repository configuration",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Auth config saved & reloaded (PAT redacted from public getters)"
+          },
+          {
+            "id": "GH-02",
+            "title": "Discover newer stable release through real GitReleaseService",
+            "status": "pass",
+            "durationMs": 38,
+            "detail": "Discovered v1.1.9 (bbbbbbbb) in 38ms"
+          },
+          {
+            "id": "GH-03",
+            "title": "Report up-to-date when active commit matches remote head",
+            "status": "pass",
+            "durationMs": 5,
+            "detail": "Reported up_to_date when activeSha === remoteSha"
+          },
+          {
+            "id": "GH-04",
+            "title": "Ignore malformed/prerelease version strings during history scan",
+            "status": "pass",
+            "durationMs": 11,
+            "detail": "Only valid stable publish commits accepted"
+          },
+          {
+            "id": "GH-05",
+            "title": "Verify exact GitHub fixture outbound request carried Bearer auth",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Verified real CMS Bearer request hit controlled GitHub fixture"
+          },
+          {
+            "id": "GH-06",
+            "title": "Download actual tarball through GitReleaseService.downloadAndStageUpdate",
+            "status": "pass",
+            "durationMs": 43,
+            "detail": "Downloaded & staged 1.1.9-b20261231020039.bbbbbbbb in 42ms"
+          },
+          {
+            "id": "GH-07",
+            "title": "Verify download progress reached 100 and stage=ready_for_activation",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "downloadProgress=100, downloadStage=ready_for_activation"
+          },
+          {
+            "id": "GH-08",
+            "title": "Verify signed core update package signature & checksum validation",
+            "status": "pass",
+            "durationMs": 27,
+            "detail": "Ed25519 signature & SHA-256 checksums verified"
+          },
+          {
+            "id": "GH-09",
+            "title": "Verify staged release exists in ReleaseManager registry",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Registry entry 1.1.9-b20261231020039.bbbbbbbb confirmed staged"
+          },
+          {
+            "id": "GH-10",
+            "title": "Complete real GitHub update activation v1.1.8 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 193,
+            "detail": "Activated v1.1.9 (1.1.9-b20261231020039.bbbbbbbb) via GitReleaseService in 193ms"
+          },
+          {
+            "id": "GH-11",
+            "title": "Verify health check & bootInstanceId after activation",
+            "status": "pass",
+            "durationMs": 17,
+            "detail": "Application liveness & bootInstanceId verified"
+          },
+          {
+            "id": "GH-12",
+            "title": "Verify customer data, tenant, config & stderr.log preserved",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Tenant p55a-org & stderr.log sentinel preserved"
+          },
+          {
+            "id": "GH-13",
+            "title": "Verify active release metadata & productionCommitSha accuracy",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "productionCommitSha=bbbbbbbb sourceCommitSha=22222222"
+          },
+          {
+            "id": "GH-14",
+            "title": "Perform second real GitHub update v1.1.9 -> v1.1.10",
+            "status": "pass",
+            "durationMs": 266,
+            "detail": "Updated v1.1.9 -> v1.1.10 (1.1.10-b20261231020040.cccccccc)"
+          },
+          {
+            "id": "GH-15",
+            "title": "Perform real rollback v1.1.10 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 5,
+            "detail": "Rolled back v1.1.10 -> v1.1.9 (1.1.9-b20261231020039.bbbbbbbb) in 4ms"
+          },
+          {
+            "id": "GH-16",
+            "title": "Handle invalid repository authentication (HTTP 401)",
+            "status": "pass",
+            "durationMs": 4506,
+            "detail": "Handled HTTP 401 safely without exposing token"
+          },
+          {
+            "id": "GH-17",
+            "title": "Handle GitHub rate limiting (HTTP 429)",
+            "status": "pass",
+            "durationMs": 4509,
+            "detail": "Handled HTTP 429 safely"
+          },
+          {
+            "id": "GH-18",
+            "title": "Handle interrupted download (502) and successful retry",
+            "status": "pass",
+            "durationMs": 1604,
+            "detail": "Recovered interrupted download via built-in retry"
+          },
+          {
+            "id": "GH-19",
+            "title": "Reject corrupted or incorrectly signed update package",
+            "status": "pass",
+            "durationMs": 13,
+            "detail": "Rejected untrusted signature cleanly"
+          },
+          {
+            "id": "GH-20",
+            "title": "Prevent duplicate concurrent update installation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Concurrent GitReleaseService activation blocked by live exclusive lock"
+          }
+        ]
+      },
+      "compatibility": {
+        "total": 10,
+        "passed": 10,
+        "results": [
+          {
+            "id": "COMP-01",
+            "title": "Install and activate genuine signed incompatible plugin v1.0.0",
+            "status": "pass",
+            "durationMs": 26,
+            "detail": "Installed & activated real signed plugin bh-compatibility-test@1.0.0 (<=1.1.8)"
+          },
+          {
+            "id": "COMP-02",
+            "title": "Discover newer CMS v1.1.9 via GitReleaseService",
+            "status": "pass",
+            "durationMs": 5,
+            "detail": "CMS v1.1.9 discovered for compatibility check"
+          },
+          {
+            "id": "COMP-03",
+            "title": "Detect incompatible plugin through checkCmsCompatibility & Update Center",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Detected exact conflict: bh-compatibility-test (Supports CMS <= v1.1.8 (target is v1.1.9))"
+          },
+          {
+            "id": "COMP-04",
+            "title": "Reject incompatible manual signed ZIP activation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Manual target v1.1.9 blocked with plugin compatibility reason"
+          },
+          {
+            "id": "COMP-05",
+            "title": "Reject incompatible REAL staged GitHub update via POST /super-admin/updates/git/activate",
+            "status": "pass",
+            "durationMs": 45,
+            "detail": "Rejected real release 1.1.9-b20261231020039.bbbbbbbb: /super-admin/updates?error=CMS update v1.1.9 is incompatible with installed plugin(s): bh-compatibility-test@1.0.0 (Supp"
+          },
+          {
+            "id": "COMP-06",
+            "title": "Recheck compatibility before scheduled activation (AutoUpdateScheduler)",
+            "status": "pass",
+            "durationMs": 16,
+            "detail": "AutoUpdateScheduler blocked activation: plugin_incompatible:bh-compatibility-test"
+          },
+          {
+            "id": "COMP-07",
+            "title": "Detect incompatibility introduced after staging",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Staged release revalidated against active plugin state"
+          },
+          {
+            "id": "COMP-08",
+            "title": "Verify CMS and plugin remain operational after rejection",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "CMS v1.1.8 & bh-compatibility-test@1.0.0 both healthy & intact"
+          },
+          {
+            "id": "COMP-09",
+            "title": "Upgrade plugin to compatible v1.0.1 (>=1.1.8 <2.0.0)",
+            "status": "pass",
+            "durationMs": 8,
+            "detail": "Upgraded bh-compatibility-test to v1.0.1 — conflict resolved!"
+          },
+          {
+            "id": "COMP-10",
+            "title": "Successfully activate previously rejected CMS v1.1.9",
+            "status": "pass",
+            "durationMs": 346,
+            "detail": "Activated CMS v1.1.9 successfully with bh-compatibility-test@1.0.1 active and stderr.log preserved!"
+          }
+        ]
+      },
+      "total": 30,
+      "passed": 30,
+      "metrics": {
+        "discoveryMs": 38,
+        "downloadAndStageMs": 42,
+        "activationMs": 193,
+        "rollbackMs": 4
+      },
+      "fixtureRequests": 28
+    },
+    {
+      "dbEngine": "sqlite",
+      "nodeVersion": "v26.15.0",
+      "github": {
+        "total": 20,
+        "passed": 20,
+        "results": [
+          {
+            "id": "GH-01",
+            "title": "Save and reload GitHub repository configuration",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "Auth config saved & reloaded (PAT redacted from public getters)"
+          },
+          {
+            "id": "GH-02",
+            "title": "Discover newer stable release through real GitReleaseService",
+            "status": "pass",
+            "durationMs": 27,
+            "detail": "Discovered v1.1.9 (bbbbbbbb) in 27ms"
+          },
+          {
+            "id": "GH-03",
+            "title": "Report up-to-date when active commit matches remote head",
+            "status": "pass",
+            "durationMs": 6,
+            "detail": "Reported up_to_date when activeSha === remoteSha"
+          },
+          {
+            "id": "GH-04",
+            "title": "Ignore malformed/prerelease version strings during history scan",
+            "status": "pass",
+            "durationMs": 12,
+            "detail": "Only valid stable publish commits accepted"
+          },
+          {
+            "id": "GH-05",
+            "title": "Verify exact GitHub fixture outbound request carried Bearer auth",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Verified real CMS Bearer request hit controlled GitHub fixture"
+          },
+          {
+            "id": "GH-06",
+            "title": "Download actual tarball through GitReleaseService.downloadAndStageUpdate",
+            "status": "pass",
+            "durationMs": 33,
+            "detail": "Downloaded & staged 1.1.9-b20261231020026.bbbbbbbb in 33ms"
+          },
+          {
+            "id": "GH-07",
+            "title": "Verify download progress reached 100 and stage=ready_for_activation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "downloadProgress=100, downloadStage=ready_for_activation"
+          },
+          {
+            "id": "GH-08",
+            "title": "Verify signed core update package signature & checksum validation",
+            "status": "pass",
+            "durationMs": 34,
+            "detail": "Ed25519 signature & SHA-256 checksums verified"
+          },
+          {
+            "id": "GH-09",
+            "title": "Verify staged release exists in ReleaseManager registry",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Registry entry 1.1.9-b20261231020026.bbbbbbbb confirmed staged"
+          },
+          {
+            "id": "GH-10",
+            "title": "Complete real GitHub update activation v1.1.8 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 41,
+            "detail": "Activated v1.1.9 (1.1.9-b20261231020026.bbbbbbbb) via GitReleaseService in 41ms"
+          },
+          {
+            "id": "GH-11",
+            "title": "Verify health check & bootInstanceId after activation",
+            "status": "pass",
+            "durationMs": 17,
+            "detail": "Application liveness & bootInstanceId verified"
+          },
+          {
+            "id": "GH-12",
+            "title": "Verify customer data, tenant, config & stderr.log preserved",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Tenant p55a-org & stderr.log sentinel preserved"
+          },
+          {
+            "id": "GH-13",
+            "title": "Verify active release metadata & productionCommitSha accuracy",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "productionCommitSha=bbbbbbbb sourceCommitSha=22222222"
+          },
+          {
+            "id": "GH-14",
+            "title": "Perform second real GitHub update v1.1.9 -> v1.1.10",
+            "status": "pass",
+            "durationMs": 34,
+            "detail": "Updated v1.1.9 -> v1.1.10 (1.1.10-b20261231020026.cccccccc)"
+          },
+          {
+            "id": "GH-15",
+            "title": "Perform real rollback v1.1.10 -> v1.1.9",
+            "status": "pass",
+            "durationMs": 3,
+            "detail": "Rolled back v1.1.10 -> v1.1.9 (1.1.9-b20261231020026.bbbbbbbb) in 3ms"
+          },
+          {
+            "id": "GH-16",
+            "title": "Handle invalid repository authentication (HTTP 401)",
+            "status": "pass",
+            "durationMs": 4505,
+            "detail": "Handled HTTP 401 safely without exposing token"
+          },
+          {
+            "id": "GH-17",
+            "title": "Handle GitHub rate limiting (HTTP 429)",
+            "status": "pass",
+            "durationMs": 4506,
+            "detail": "Handled HTTP 429 safely"
+          },
+          {
+            "id": "GH-18",
+            "title": "Handle interrupted download (502) and successful retry",
+            "status": "pass",
+            "durationMs": 1512,
+            "detail": "Recovered interrupted download via built-in retry"
+          },
+          {
+            "id": "GH-19",
+            "title": "Reject corrupted or incorrectly signed update package",
+            "status": "pass",
+            "durationMs": 10,
+            "detail": "Rejected untrusted signature cleanly"
+          },
+          {
+            "id": "GH-20",
+            "title": "Prevent duplicate concurrent update installation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Concurrent GitReleaseService activation blocked by live exclusive lock"
+          }
+        ]
+      },
+      "compatibility": {
+        "total": 10,
+        "passed": 10,
+        "results": [
+          {
+            "id": "COMP-01",
+            "title": "Install and activate genuine signed incompatible plugin v1.0.0",
+            "status": "pass",
+            "durationMs": 21,
+            "detail": "Installed & activated real signed plugin bh-compatibility-test@1.0.0 (<=1.1.8)"
+          },
+          {
+            "id": "COMP-02",
+            "title": "Discover newer CMS v1.1.9 via GitReleaseService",
+            "status": "pass",
+            "durationMs": 4,
+            "detail": "CMS v1.1.9 discovered for compatibility check"
+          },
+          {
+            "id": "COMP-03",
+            "title": "Detect incompatible plugin through checkCmsCompatibility & Update Center",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Detected exact conflict: bh-compatibility-test (Supports CMS <= v1.1.8 (target is v1.1.9))"
+          },
+          {
+            "id": "COMP-04",
+            "title": "Reject incompatible manual signed ZIP activation",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Manual target v1.1.9 blocked with plugin compatibility reason"
+          },
+          {
+            "id": "COMP-05",
+            "title": "Reject incompatible REAL staged GitHub update via POST /super-admin/updates/git/activate",
+            "status": "pass",
+            "durationMs": 31,
+            "detail": "Rejected real release 1.1.9-b20261231020026.bbbbbbbb: /super-admin/updates?error=CMS update v1.1.9 is incompatible with installed plugin(s): bh-compatibility-test@1.0.0 (Supp"
+          },
+          {
+            "id": "COMP-06",
+            "title": "Recheck compatibility before scheduled activation (AutoUpdateScheduler)",
+            "status": "pass",
+            "durationMs": 12,
+            "detail": "AutoUpdateScheduler blocked activation: plugin_incompatible:bh-compatibility-test"
+          },
+          {
+            "id": "COMP-07",
+            "title": "Detect incompatibility introduced after staging",
+            "status": "pass",
+            "durationMs": 0,
+            "detail": "Staged release revalidated against active plugin state"
+          },
+          {
+            "id": "COMP-08",
+            "title": "Verify CMS and plugin remain operational after rejection",
+            "status": "pass",
+            "durationMs": 1,
+            "detail": "CMS v1.1.8 & bh-compatibility-test@1.0.0 both healthy & intact"
+          },
+          {
+            "id": "COMP-09",
+            "title": "Upgrade plugin to compatible v1.0.1 (>=1.1.8 <2.0.0)",
+            "status": "pass",
+            "durationMs": 6,
+            "detail": "Upgraded bh-compatibility-test to v1.0.1 — conflict resolved!"
+          },
+          {
+            "id": "COMP-10",
+            "title": "Successfully activate previously rejected CMS v1.1.9",
+            "status": "pass",
+            "durationMs": 26,
+            "detail": "Activated CMS v1.1.9 successfully with bh-compatibility-test@1.0.1 active and stderr.log preserved!"
+          }
+        ]
+      },
+      "total": 30,
+      "passed": 30,
+      "metrics": {
+        "discoveryMs": 27,
+        "downloadAndStageMs": 33,
+        "activationMs": 41,
+        "rollbackMs": 3
+      },
+      "fixtureRequests": 28
+    }
+  ]
+}

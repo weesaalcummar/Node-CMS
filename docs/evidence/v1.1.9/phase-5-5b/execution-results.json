@@ -1,0 +1,932 @@
+{
+  "commit": "9678899",
+  "runId": 52925965837,
+  "plugin": [
+    {
+      "dbEngine": "mariadb",
+      "suite": "PW-40",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "migrationRecoveryMs": 14,
+        "initRecoveryMs": 45,
+        "healthRecoveryMs": 41
+      },
+      "results": [
+        {
+          "id": "PLG-01",
+          "title": "Install genuine working signed plugin v1.0.0 & unrelated plugin",
+          "status": "pass",
+          "durationMs": 24,
+          "detail": "Installed & activated bh-upgrade-recovery-test@1.0.0 + bh-unrelated-demo@1.0.0"
+        },
+        {
+          "id": "PLG-02",
+          "title": "Seed & verify baseline records, settings, permissions & tenant assignments",
+          "status": "pass",
+          "durationMs": 60,
+          "detail": "Baseline checksum=e82b4fbf8093, 2 records, 2 tenants, permissions & settings saved"
+        },
+        {
+          "id": "PLG-03",
+          "title": "Verify valid failing Package B passes Ed25519 signature & compatibility verification",
+          "status": "pass",
+          "durationMs": 26,
+          "detail": "Package B verified (5 files, key pub_e3da0fb92573)"
+        },
+        {
+          "id": "PLG-04",
+          "title": "Trigger genuine multi-step migration failure (step 1 mutates, step 2 throws)",
+          "status": "pass",
+          "durationMs": 14,
+          "detail": "Caught step 2 failure & auto-recovered in 14ms"
+        },
+        {
+          "id": "PLG-05",
+          "title": "Verify previous database schema recovered (no partial table or row)",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "Schema & row checksum match baseline exactly (no partial artifacts)"
+        },
+        {
+          "id": "PLG-06",
+          "title": "Verify previous working plugin version v1.0.0 active & operational",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "current.json restored to active v1.0.0"
+        },
+        {
+          "id": "PLG-07",
+          "title": "Trigger controlled plugin initialization failure (Package C register() throws)",
+          "status": "pass",
+          "durationMs": 6,
+          "detail": "Package C staged & marked pendingVerification=true"
+        },
+        {
+          "id": "PLG-08",
+          "title": "Automatically recover to working v1.0.0 after Package C initialization failure",
+          "status": "pass",
+          "durationMs": 46,
+          "detail": "Auto-rolled back & reloaded v1.0.0 in 45ms"
+        },
+        {
+          "id": "PLG-09",
+          "title": "Trigger controlled activation/health verification failure (Package D healthCheck() throws)",
+          "status": "pass",
+          "durationMs": 8,
+          "detail": "Package D installed & marked active prior to healthCheck()"
+        },
+        {
+          "id": "PLG-10",
+          "title": "Automatically recover to working v1.0.0 after Package D health check failure",
+          "status": "pass",
+          "durationMs": 41,
+          "detail": "Auto-rolled back after healthCheck() failure in 41ms"
+        },
+        {
+          "id": "PLG-11",
+          "title": "Preserve complete plugin customer records",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "2 records intact, SHA-256=e82b4fbf8093"
+        },
+        {
+          "id": "PLG-12",
+          "title": "Preserve plugin settings and configuration",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "Plugin settings preserved intact"
+        },
+        {
+          "id": "PLG-13",
+          "title": "Preserve permissions and tenant assignments",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "Permissions & 2 tenant assignments preserved"
+        },
+        {
+          "id": "PLG-14",
+          "title": "Preserve unrelated plugin functionality",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "bh-unrelated-demo@1.0.0 remained active & healthy"
+        },
+        {
+          "id": "PLG-15",
+          "title": "Preserve existing application logs & media file",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "stderr.log sentinel & media checksum preserved"
+        },
+        {
+          "id": "PLG-16",
+          "title": "Release all failed operation locks",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "No stale or held plugin operation locks remain"
+        },
+        {
+          "id": "PLG-17",
+          "title": "Record accurate failure and recovery history",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "7 history rows & 2 auto_rollback audit entries verified"
+        },
+        {
+          "id": "PLG-18",
+          "title": "Successfully install corrected upgrade Package E (same target v1.0.1)",
+          "status": "pass",
+          "durationMs": 11,
+          "detail": "Corrected Package E v1.0.1 installed cleanly after prior failures"
+        },
+        {
+          "id": "PLG-19",
+          "title": "Verify corrected plugin functionality & preserved data after reload",
+          "status": "pass",
+          "durationMs": 46,
+          "detail": "bh-upgrade-recovery-test@1.0.1 active with original 2 records intact"
+        },
+        {
+          "id": "PLG-20",
+          "title": "Repeat migration failure & recovery without duplicate migrations or corruption",
+          "status": "pass",
+          "durationMs": 19,
+          "detail": "Repeated failed upgrade cleanly recovered back to v1.0.1 with 0 corruption"
+        }
+      ]
+    },
+    {
+      "dbEngine": "mysql",
+      "suite": "PW-40",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "migrationRecoveryMs": 43,
+        "initRecoveryMs": 106,
+        "healthRecoveryMs": 87
+      },
+      "results": [
+        {
+          "id": "PLG-01",
+          "title": "Install genuine working signed plugin v1.0.0 & unrelated plugin",
+          "status": "pass",
+          "durationMs": 38,
+          "detail": "Installed & activated bh-upgrade-recovery-test@1.0.0 + bh-unrelated-demo@1.0.0"
+        },
+        {
+          "id": "PLG-02",
+          "title": "Seed & verify baseline records, settings, permissions & tenant assignments",
+          "status": "pass",
+          "durationMs": 99,
+          "detail": "Baseline checksum=e82b4fbf8093, 2 records, 2 tenants, permissions & settings saved"
+        },
+        {
+          "id": "PLG-03",
+          "title": "Verify valid failing Package B passes Ed25519 signature & compatibility verification",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Package B verified (5 files, key pub_7a0862542110)"
+        },
+        {
+          "id": "PLG-04",
+          "title": "Trigger genuine multi-step migration failure (step 1 mutates, step 2 throws)",
+          "status": "pass",
+          "durationMs": 44,
+          "detail": "Caught step 2 failure & auto-recovered in 43ms"
+        },
+        {
+          "id": "PLG-05",
+          "title": "Verify previous database schema recovered (no partial table or row)",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "Schema & row checksum match baseline exactly (no partial artifacts)"
+        },
+        {
+          "id": "PLG-06",
+          "title": "Verify previous working plugin version v1.0.0 active & operational",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "current.json restored to active v1.0.0"
+        },
+        {
+          "id": "PLG-07",
+          "title": "Trigger controlled plugin initialization failure (Package C register() throws)",
+          "status": "pass",
+          "durationMs": 11,
+          "detail": "Package C staged & marked pendingVerification=true"
+        },
+        {
+          "id": "PLG-08",
+          "title": "Automatically recover to working v1.0.0 after Package C initialization failure",
+          "status": "pass",
+          "durationMs": 106,
+          "detail": "Auto-rolled back & reloaded v1.0.0 in 106ms"
+        },
+        {
+          "id": "PLG-09",
+          "title": "Trigger controlled activation/health verification failure (Package D healthCheck() throws)",
+          "status": "pass",
+          "durationMs": 12,
+          "detail": "Package D installed & marked active prior to healthCheck()"
+        },
+        {
+          "id": "PLG-10",
+          "title": "Automatically recover to working v1.0.0 after Package D health check failure",
+          "status": "pass",
+          "durationMs": 87,
+          "detail": "Auto-rolled back after healthCheck() failure in 87ms"
+        },
+        {
+          "id": "PLG-11",
+          "title": "Preserve complete plugin customer records",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "2 records intact, SHA-256=e82b4fbf8093"
+        },
+        {
+          "id": "PLG-12",
+          "title": "Preserve plugin settings and configuration",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "Plugin settings preserved intact"
+        },
+        {
+          "id": "PLG-13",
+          "title": "Preserve permissions and tenant assignments",
+          "status": "pass",
+          "durationMs": 3,
+          "detail": "Permissions & 2 tenant assignments preserved"
+        },
+        {
+          "id": "PLG-14",
+          "title": "Preserve unrelated plugin functionality",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "bh-unrelated-demo@1.0.0 remained active & healthy"
+        },
+        {
+          "id": "PLG-15",
+          "title": "Preserve existing application logs & media file",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "stderr.log sentinel & media checksum preserved"
+        },
+        {
+          "id": "PLG-16",
+          "title": "Release all failed operation locks",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "No stale or held plugin operation locks remain"
+        },
+        {
+          "id": "PLG-17",
+          "title": "Record accurate failure and recovery history",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "7 history rows & 2 auto_rollback audit entries verified"
+        },
+        {
+          "id": "PLG-18",
+          "title": "Successfully install corrected upgrade Package E (same target v1.0.1)",
+          "status": "pass",
+          "durationMs": 18,
+          "detail": "Corrected Package E v1.0.1 installed cleanly after prior failures"
+        },
+        {
+          "id": "PLG-19",
+          "title": "Verify corrected plugin functionality & preserved data after reload",
+          "status": "pass",
+          "durationMs": 56,
+          "detail": "bh-upgrade-recovery-test@1.0.1 active with original 2 records intact"
+        },
+        {
+          "id": "PLG-20",
+          "title": "Repeat migration failure & recovery without duplicate migrations or corruption",
+          "status": "pass",
+          "durationMs": 47,
+          "detail": "Repeated failed upgrade cleanly recovered back to v1.0.1 with 0 corruption"
+        }
+      ]
+    },
+    {
+      "dbEngine": "sqlite",
+      "suite": "PW-40",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "migrationRecoveryMs": 14,
+        "initRecoveryMs": 44,
+        "healthRecoveryMs": 32
+      },
+      "results": [
+        {
+          "id": "PLG-01",
+          "title": "Install genuine working signed plugin v1.0.0 & unrelated plugin",
+          "status": "pass",
+          "durationMs": 31,
+          "detail": "Installed & activated bh-upgrade-recovery-test@1.0.0 + bh-unrelated-demo@1.0.0"
+        },
+        {
+          "id": "PLG-02",
+          "title": "Seed & verify baseline records, settings, permissions & tenant assignments",
+          "status": "pass",
+          "durationMs": 39,
+          "detail": "Baseline checksum=e82b4fbf8093, 2 records, 2 tenants, permissions & settings saved"
+        },
+        {
+          "id": "PLG-03",
+          "title": "Verify valid failing Package B passes Ed25519 signature & compatibility verification",
+          "status": "pass",
+          "durationMs": 9,
+          "detail": "Package B verified (5 files, key pub_bba25bed174d)"
+        },
+        {
+          "id": "PLG-04",
+          "title": "Trigger genuine multi-step migration failure (step 1 mutates, step 2 throws)",
+          "status": "pass",
+          "durationMs": 14,
+          "detail": "Caught step 2 failure & auto-recovered in 14ms"
+        },
+        {
+          "id": "PLG-05",
+          "title": "Verify previous database schema recovered (no partial table or row)",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Schema & row checksum match baseline exactly (no partial artifacts)"
+        },
+        {
+          "id": "PLG-06",
+          "title": "Verify previous working plugin version v1.0.0 active & operational",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "current.json restored to active v1.0.0"
+        },
+        {
+          "id": "PLG-07",
+          "title": "Trigger controlled plugin initialization failure (Package C register() throws)",
+          "status": "pass",
+          "durationMs": 9,
+          "detail": "Package C staged & marked pendingVerification=true"
+        },
+        {
+          "id": "PLG-08",
+          "title": "Automatically recover to working v1.0.0 after Package C initialization failure",
+          "status": "pass",
+          "durationMs": 44,
+          "detail": "Auto-rolled back & reloaded v1.0.0 in 44ms"
+        },
+        {
+          "id": "PLG-09",
+          "title": "Trigger controlled activation/health verification failure (Package D healthCheck() throws)",
+          "status": "pass",
+          "durationMs": 9,
+          "detail": "Package D installed & marked active prior to healthCheck()"
+        },
+        {
+          "id": "PLG-10",
+          "title": "Automatically recover to working v1.0.0 after Package D health check failure",
+          "status": "pass",
+          "durationMs": 32,
+          "detail": "Auto-rolled back after healthCheck() failure in 32ms"
+        },
+        {
+          "id": "PLG-11",
+          "title": "Preserve complete plugin customer records",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "2 records intact, SHA-256=e82b4fbf8093"
+        },
+        {
+          "id": "PLG-12",
+          "title": "Preserve plugin settings and configuration",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "Plugin settings preserved intact"
+        },
+        {
+          "id": "PLG-13",
+          "title": "Preserve permissions and tenant assignments",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Permissions & 2 tenant assignments preserved"
+        },
+        {
+          "id": "PLG-14",
+          "title": "Preserve unrelated plugin functionality",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "bh-unrelated-demo@1.0.0 remained active & healthy"
+        },
+        {
+          "id": "PLG-15",
+          "title": "Preserve existing application logs & media file",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "stderr.log sentinel & media checksum preserved"
+        },
+        {
+          "id": "PLG-16",
+          "title": "Release all failed operation locks",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "No stale or held plugin operation locks remain"
+        },
+        {
+          "id": "PLG-17",
+          "title": "Record accurate failure and recovery history",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "7 history rows & 2 auto_rollback audit entries verified"
+        },
+        {
+          "id": "PLG-18",
+          "title": "Successfully install corrected upgrade Package E (same target v1.0.1)",
+          "status": "pass",
+          "durationMs": 12,
+          "detail": "Corrected Package E v1.0.1 installed cleanly after prior failures"
+        },
+        {
+          "id": "PLG-19",
+          "title": "Verify corrected plugin functionality & preserved data after reload",
+          "status": "pass",
+          "durationMs": 30,
+          "detail": "bh-upgrade-recovery-test@1.0.1 active with original 2 records intact"
+        },
+        {
+          "id": "PLG-20",
+          "title": "Repeat migration failure & recovery without duplicate migrations or corruption",
+          "status": "pass",
+          "durationMs": 29,
+          "detail": "Repeated failed upgrade cleanly recovered back to v1.0.1 with 0 corruption"
+        }
+      ]
+    }
+  ],
+  "restore": [
+    {
+      "dbEngine": "mariadb",
+      "suite": "REC-15",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "safetyBackupMs": 58,
+        "detectionMs": 48,
+        "recoveryMs": 360
+      },
+      "results": [
+        {
+          "id": "RST-01",
+          "title": "Create and verify complete baseline State A backup",
+          "status": "pass",
+          "durationMs": 127,
+          "detail": "Backup A created & verified: bkp_20261231074743_29c32468"
+        },
+        {
+          "id": "RST-02",
+          "title": "Prepare independently identifiable State B",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "State B digest=9c2aa619b071 (distinct from State A=69f3c0cb3489)"
+        },
+        {
+          "id": "RST-03",
+          "title": "Create & verify pre-restoration safety backup of State B",
+          "status": "pass",
+          "durationMs": 60,
+          "detail": "Safety backup B created (58ms): bkp_20261231074743_7083cade"
+        },
+        {
+          "id": "RST-04",
+          "title": "Verify durable restoration journal created outside DB with no credentials",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Journal rst_1798703263931_9495e350 verified at /tmp/bh-p55b-rst-mariadb-TdbheW/shared/update-state/restore-journal.json"
+        },
+        {
+          "id": "RST-05",
+          "title": "Interrupt immediately after safety backup creation",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Interrupted cleanly at safety_backup (opId=rst_1798703263935_24ea5dee)"
+        },
+        {
+          "id": "RST-06",
+          "title": "Interrupt during schema restoration",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Interrupted cleanly at schema_restore (opId=rst_1798703263939_7abf6917)"
+        },
+        {
+          "id": "RST-07",
+          "title": "Interrupt during genuine record restoration after actual DB mutations",
+          "status": "pass",
+          "durationMs": 22,
+          "detail": "Interrupted mid-mutation (3 tables mutated, 49 pending)"
+        },
+        {
+          "id": "RST-08",
+          "title": "Interrupt during media restoration",
+          "status": "pass",
+          "durationMs": 528,
+          "detail": "Interrupted cleanly at media_restore"
+        },
+        {
+          "id": "RST-09",
+          "title": "Interrupt during config restoration",
+          "status": "pass",
+          "durationMs": 644,
+          "detail": "Interrupted cleanly at config_restore"
+        },
+        {
+          "id": "RST-10",
+          "title": "Interrupt during final verification before completion",
+          "status": "pass",
+          "durationMs": 320,
+          "detail": "Interrupted cleanly at final_verify (0 pending tables)"
+        },
+        {
+          "id": "RST-11",
+          "title": "Detect interrupted restoration automatically on real app startup & enable maintenance",
+          "status": "pass",
+          "durationMs": 49,
+          "detail": "Auto-detected rst_1798703265139_112c3571 in 48ms with maintenance protection active"
+        },
+        {
+          "id": "RST-13",
+          "title": "Verify recovery handles a second interruption during recovery itself",
+          "status": "pass",
+          "durationMs": 21,
+          "detail": "Second interruption detected cleanly (retryCount=1)"
+        },
+        {
+          "id": "RST-12",
+          "title": "Execute supported rollback_to_safety recovery to consistent State B",
+          "status": "pass",
+          "durationMs": 360,
+          "detail": "Recovered State B (52 tables, retry=2) in 360ms"
+        },
+        {
+          "id": "RST-14",
+          "title": "Verify complete database record integrity (exact State B digest)",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "State B digest verified (9c2aa619b071) — zero State A/B mixing"
+        },
+        {
+          "id": "RST-15",
+          "title": "Verify schema, indexes & tables consistency",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "52 tables & 103 indexes verified"
+        },
+        {
+          "id": "RST-16",
+          "title": "Verify administrator authentication & dashboard accessibility after recovery",
+          "status": "pass",
+          "durationMs": 85,
+          "detail": "Fresh Super Admin login succeeded after recovery"
+        },
+        {
+          "id": "RST-17",
+          "title": "Verify media & plugin storage consistency",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Both State A and State B media files verified intact"
+        },
+        {
+          "id": "RST-18",
+          "title": "Verify recovery lock & maintenance cleanup",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Lock released, maintenance disabled, journal stage=recovered"
+        },
+        {
+          "id": "RST-19",
+          "title": "Verify accurate recovery journal & backup preservation",
+          "status": "pass",
+          "durationMs": 7,
+          "detail": "Both source Backup A and safety Backup B remain intact & verifiable"
+        },
+        {
+          "id": "RST-20",
+          "title": "Perform subsequent complete backup & clean restoration to State A",
+          "status": "pass",
+          "durationMs": 274,
+          "detail": "Clean subsequent restore to State A verified (69f3c0cb3489)"
+        }
+      ]
+    },
+    {
+      "dbEngine": "mysql",
+      "suite": "REC-15",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "safetyBackupMs": 71,
+        "detectionMs": 58,
+        "recoveryMs": 713
+      },
+      "results": [
+        {
+          "id": "RST-01",
+          "title": "Create and verify complete baseline State A backup",
+          "status": "pass",
+          "durationMs": 147,
+          "detail": "Backup A created & verified: bkp_20261231074745_144ce91c"
+        },
+        {
+          "id": "RST-02",
+          "title": "Prepare independently identifiable State B",
+          "status": "pass",
+          "durationMs": 83,
+          "detail": "State B digest=9c2aa619b071 (distinct from State A=69f3c0cb3489)"
+        },
+        {
+          "id": "RST-03",
+          "title": "Create & verify pre-restoration safety backup of State B",
+          "status": "pass",
+          "durationMs": 74,
+          "detail": "Safety backup B created (71ms): bkp_20261231074745_e5f92c5f"
+        },
+        {
+          "id": "RST-04",
+          "title": "Verify durable restoration journal created outside DB with no credentials",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Journal rst_1798703265750_71e21bf1 verified at /tmp/bh-p55b-rst-mysql-Khh3yx/shared/update-state/restore-journal.json"
+        },
+        {
+          "id": "RST-05",
+          "title": "Interrupt immediately after safety backup creation",
+          "status": "pass",
+          "durationMs": 4,
+          "detail": "Interrupted cleanly at safety_backup (opId=rst_1798703265754_75fc0aa5)"
+        },
+        {
+          "id": "RST-06",
+          "title": "Interrupt during schema restoration",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Interrupted cleanly at schema_restore (opId=rst_1798703265758_ab1bd6a8)"
+        },
+        {
+          "id": "RST-07",
+          "title": "Interrupt during genuine record restoration after actual DB mutations",
+          "status": "pass",
+          "durationMs": 47,
+          "detail": "Interrupted mid-mutation (3 tables mutated, 49 pending)"
+        },
+        {
+          "id": "RST-08",
+          "title": "Interrupt during media restoration",
+          "status": "pass",
+          "durationMs": 810,
+          "detail": "Interrupted cleanly at media_restore"
+        },
+        {
+          "id": "RST-09",
+          "title": "Interrupt during config restoration",
+          "status": "pass",
+          "durationMs": 707,
+          "detail": "Interrupted cleanly at config_restore"
+        },
+        {
+          "id": "RST-10",
+          "title": "Interrupt during final verification before completion",
+          "status": "pass",
+          "durationMs": 708,
+          "detail": "Interrupted cleanly at final_verify (0 pending tables)"
+        },
+        {
+          "id": "RST-11",
+          "title": "Detect interrupted restoration automatically on real app startup & enable maintenance",
+          "status": "pass",
+          "durationMs": 59,
+          "detail": "Auto-detected rst_1798703267328_49910840 in 58ms with maintenance protection active"
+        },
+        {
+          "id": "RST-13",
+          "title": "Verify recovery handles a second interruption during recovery itself",
+          "status": "pass",
+          "durationMs": 27,
+          "detail": "Second interruption detected cleanly (retryCount=1)"
+        },
+        {
+          "id": "RST-12",
+          "title": "Execute supported rollback_to_safety recovery to consistent State B",
+          "status": "pass",
+          "durationMs": 713,
+          "detail": "Recovered State B (52 tables, retry=2) in 713ms"
+        },
+        {
+          "id": "RST-14",
+          "title": "Verify complete database record integrity (exact State B digest)",
+          "status": "pass",
+          "durationMs": 1,
+          "detail": "State B digest verified (9c2aa619b071) — zero State A/B mixing"
+        },
+        {
+          "id": "RST-15",
+          "title": "Verify schema, indexes & tables consistency",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "52 tables & 103 indexes verified"
+        },
+        {
+          "id": "RST-16",
+          "title": "Verify administrator authentication & dashboard accessibility after recovery",
+          "status": "pass",
+          "durationMs": 79,
+          "detail": "Fresh Super Admin login succeeded after recovery"
+        },
+        {
+          "id": "RST-17",
+          "title": "Verify media & plugin storage consistency",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Both State A and State B media files verified intact"
+        },
+        {
+          "id": "RST-18",
+          "title": "Verify recovery lock & maintenance cleanup",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Lock released, maintenance disabled, journal stage=recovered"
+        },
+        {
+          "id": "RST-19",
+          "title": "Verify accurate recovery journal & backup preservation",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Both source Backup A and safety Backup B remain intact & verifiable"
+        },
+        {
+          "id": "RST-20",
+          "title": "Perform subsequent complete backup & clean restoration to State A",
+          "status": "pass",
+          "durationMs": 1146,
+          "detail": "Clean subsequent restore to State A verified (69f3c0cb3489)"
+        }
+      ]
+    },
+    {
+      "dbEngine": "sqlite",
+      "suite": "REC-15",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "metrics": {
+        "safetyBackupMs": 17,
+        "detectionMs": 29,
+        "recoveryMs": 241
+      },
+      "results": [
+        {
+          "id": "RST-01",
+          "title": "Create and verify complete baseline State A backup",
+          "status": "pass",
+          "durationMs": 28,
+          "detail": "Backup A created & verified: bkp_20261231074743_795fda51"
+        },
+        {
+          "id": "RST-02",
+          "title": "Prepare independently identifiable State B",
+          "status": "pass",
+          "durationMs": 2,
+          "detail": "State B digest=9c2aa619b071 (distinct from State A=69f3c0cb3489)"
+        },
+        {
+          "id": "RST-03",
+          "title": "Create & verify pre-restoration safety backup of State B",
+          "status": "pass",
+          "durationMs": 19,
+          "detail": "Safety backup B created (17ms): bkp_20261231074743_497502a7"
+        },
+        {
+          "id": "RST-04",
+          "title": "Verify durable restoration journal created outside DB with no credentials",
+          "status": "pass",
+          "durationMs": 6,
+          "detail": "Journal rst_1798703263386_ddebfb17 verified at /tmp/bh-p55b-rst-sqlite-W25yXf/shared/update-state/restore-journal.json"
+        },
+        {
+          "id": "RST-05",
+          "title": "Interrupt immediately after safety backup creation",
+          "status": "pass",
+          "durationMs": 4,
+          "detail": "Interrupted cleanly at safety_backup (opId=rst_1798703263390_100f3957)"
+        },
+        {
+          "id": "RST-06",
+          "title": "Interrupt during schema restoration",
+          "status": "pass",
+          "durationMs": 4,
+          "detail": "Interrupted cleanly at schema_restore (opId=rst_1798703263394_8ae2350c)"
+        },
+        {
+          "id": "RST-07",
+          "title": "Interrupt during genuine record restoration after actual DB mutations",
+          "status": "pass",
+          "durationMs": 14,
+          "detail": "Interrupted mid-mutation (3 tables mutated, 49 pending)"
+        },
+        {
+          "id": "RST-08",
+          "title": "Interrupt during media restoration",
+          "status": "pass",
+          "durationMs": 578,
+          "detail": "Interrupted cleanly at media_restore"
+        },
+        {
+          "id": "RST-09",
+          "title": "Interrupt during config restoration",
+          "status": "pass",
+          "durationMs": 333,
+          "detail": "Interrupted cleanly at config_restore"
+        },
+        {
+          "id": "RST-10",
+          "title": "Interrupt during final verification before completion",
+          "status": "pass",
+          "durationMs": 269,
+          "detail": "Interrupted cleanly at final_verify (0 pending tables)"
+        },
+        {
+          "id": "RST-11",
+          "title": "Detect interrupted restoration automatically on real app startup & enable maintenance",
+          "status": "pass",
+          "durationMs": 32,
+          "detail": "Auto-detected rst_1798703264323_e8254cbc in 29ms with maintenance protection active"
+        },
+        {
+          "id": "RST-13",
+          "title": "Verify recovery handles a second interruption during recovery itself",
+          "status": "pass",
+          "durationMs": 43,
+          "detail": "Second interruption detected cleanly (retryCount=1)"
+        },
+        {
+          "id": "RST-12",
+          "title": "Execute supported rollback_to_safety recovery to consistent State B",
+          "status": "pass",
+          "durationMs": 241,
+          "detail": "Recovered State B (52 tables, retry=2) in 241ms"
+        },
+        {
+          "id": "RST-14",
+          "title": "Verify complete database record integrity (exact State B digest)",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "State B digest verified (9c2aa619b071) — zero State A/B mixing"
+        },
+        {
+          "id": "RST-15",
+          "title": "Verify schema, indexes & tables consistency",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "52 tables & 26 indexes verified"
+        },
+        {
+          "id": "RST-16",
+          "title": "Verify administrator authentication & dashboard accessibility after recovery",
+          "status": "pass",
+          "durationMs": 62,
+          "detail": "Fresh Super Admin login succeeded after recovery"
+        },
+        {
+          "id": "RST-17",
+          "title": "Verify media & plugin storage consistency",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Both State A and State B media files verified intact"
+        },
+        {
+          "id": "RST-18",
+          "title": "Verify recovery lock & maintenance cleanup",
+          "status": "pass",
+          "durationMs": 0,
+          "detail": "Lock released, maintenance disabled, journal stage=recovered"
+        },
+        {
+          "id": "RST-19",
+          "title": "Verify accurate recovery journal & backup preservation",
+          "status": "pass",
+          "durationMs": 5,
+          "detail": "Both source Backup A and safety Backup B remain intact & verifiable"
+        },
+        {
+          "id": "RST-20",
+          "title": "Perform subsequent complete backup & clean restoration to State A",
+          "status": "pass",
+          "durationMs": 341,
+          "detail": "Clean subsequent restore to State A verified (69f3c0cb3489)"
+        }
+      ]
+    }
+  ]
+}
