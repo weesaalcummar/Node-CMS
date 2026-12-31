@@ -9,6 +9,37 @@ import { validateSafeIdentifier } from '../database/types.js';
 import { sha256Buffer, sha256File } from './crypto.js';
 import { atomicWriteFile, getAvailableDiskBytes, resolveConfinedPath } from '../utilities/fs-safe.js';
 
+export type RestoreStage =
+  | 'safety_backup'
+  | 'schema_restore'
+  | 'record_restore'
+  | 'config_restore'
+  | 'media_restore'
+  | 'final_verify'
+  | 'completed'
+  | 'interrupted'
+  | 'recovered';
+
+export interface RestoreJournal {
+  opId: string;
+  backupId: string;
+  backupChecksum: string;
+  safetyBackupId: string | null;
+  dbDriver: 'mariadb' | 'sqlite';
+  dbPrefix: string;
+  stage: RestoreStage;
+  completedTables: string[];
+  pendingTables: string[];
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  bootInstanceId: string;
+  pid: number;
+  retryCount: number;
+  recoveryStatus: 'in_progress' | 'completed' | 'interrupted_detected' | 'recovering' | 'recovered' | 'failed';
+  failureReason?: string | null;
+}
+
 export interface BackupRecord {
   id: number;
   backup_id: string;
@@ -424,9 +455,158 @@ export class BackupService {
    * Restores a verified backup archive into the target database (used for rollback and recovery).
    * Preserves active session rows if preserveSessions=true so the operator stays authenticated.
    */
+  public getRestoreJournalPath(): string {
+    return path.join(this.paths.updateStateDir, 'restore-journal.json');
+  }
+
+  public getRestoreLockPath(): string {
+    return path.join(this.paths.updateStateDir, 'restore.lock');
+  }
+
+  public readRestoreJournal(): RestoreJournal | null {
+    const p = this.getRestoreJournalPath();
+    if (!fs.existsSync(p)) return null;
+    try {
+      return JSON.parse(fs.readFileSync(p, 'utf8')) as RestoreJournal;
+    } catch {
+      return null;
+    }
+  }
+
+  public writeRestoreJournal(journal: RestoreJournal): void {
+    fs.mkdirSync(path.dirname(this.getRestoreJournalPath()), { recursive: true, mode: 0o750 });
+    atomicWriteFile(this.getRestoreJournalPath(), Buffer.from(JSON.stringify(journal, null, 2) + '\n'), 0o600);
+  }
+
+  private acquireRestoreLock(opId: string): void {
+    const lockPath = this.getRestoreLockPath();
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o750 });
+    if (fs.existsSync(lockPath)) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: number; opId?: string };
+        if (existing.pid && existing.pid !== process.pid) {
+          try {
+            process.kill(existing.pid, 0);
+            throw new Error(`Another restoration (${existing.opId || 'active'}) is already running (PID ${existing.pid}).`);
+          } catch (err) {
+            if (err instanceof Error && err.message.includes('Another restoration')) throw err;
+            try { fs.unlinkSync(lockPath); } catch {}
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Another restoration')) throw err;
+        try { fs.unlinkSync(lockPath); } catch {}
+      }
+    }
+    atomicWriteFile(lockPath, Buffer.from(JSON.stringify({ opId, pid: process.pid, startedAt: new Date().toISOString() }, null, 2)), 0o600);
+  }
+
+  private releaseRestoreLock(): void {
+    const lockPath = this.getRestoreLockPath();
+    if (fs.existsSync(lockPath)) {
+      try { fs.unlinkSync(lockPath); } catch {}
+    }
+  }
+
+  /**
+   * Detects an interrupted restoration from the durable restore-journal.json outside the DB.
+   * Never treats a live PID's in-progress operation as interrupted.
+   */
+  public detectInterruptedRestore(): RestoreJournal | null {
+    const journal = this.readRestoreJournal();
+    if (!journal) return null;
+    if (journal.stage === 'completed' || journal.stage === 'recovered') return null;
+    if (journal.recoveryStatus === 'completed' || journal.recoveryStatus === 'recovered') return null;
+    // Check if the owning PID is still alive
+    let pidAlive = false;
+    if (journal.pid && journal.pid !== process.pid) {
+      try {
+        process.kill(journal.pid, 0);
+        pidAlive = true;
+      } catch {
+        pidAlive = false;
+      }
+    }
+    if (pidAlive) return null;
+    const marked: RestoreJournal = {
+      ...journal,
+      stage: journal.stage === 'interrupted' ? 'interrupted' : journal.stage,
+      recoveryStatus: 'interrupted_detected',
+      updatedAt: new Date().toISOString(),
+    };
+    this.writeRestoreJournal(marked);
+    return marked;
+  }
+
+  /**
+   * Recovers an interrupted restoration deterministically using either:
+   * - `rollback_to_safety` (default): restores the verified pre-restoration safety backup (preserves State B)
+   * - `resume_source`: replays restoration from the verified source backup (completes transition to State A)
+   */
+  public async recoverInterruptedRestore(options?: {
+    strategy?: 'rollback_to_safety' | 'resume_source';
+    onStage?: (stage: RestoreStage, detail?: Record<string, unknown>) => Promise<void> | void;
+    preserveSessions?: boolean;
+    preserveBackups?: boolean;
+    restoreConfig?: boolean;
+  }): Promise<{
+    opId: string;
+    strategy: 'rollback_to_safety' | 'resume_source';
+    restoredBackupId: string;
+    restoredTables: string[];
+    retryCount: number;
+    durationMs: number;
+  }> {
+    const started = Date.now();
+    const journal = this.readRestoreJournal();
+    if (!journal) {
+      throw new Error('No restoration journal found to recover.');
+    }
+    const strategy = options?.strategy || (journal.safetyBackupId ? 'rollback_to_safety' : 'resume_source');
+    const targetBackupId = strategy === 'rollback_to_safety' ? journal.safetyBackupId : journal.backupId;
+    if (!targetBackupId) {
+      throw new Error(`Cannot recover using strategy "${strategy}": target backup ID is missing from journal.`);
+    }
+    const retryCount = (journal.retryCount || 0) + 1;
+    this.writeRestoreJournal({
+      ...journal,
+      retryCount,
+      recoveryStatus: 'recovering',
+      updatedAt: new Date().toISOString(),
+    });
+    const res = await this.restoreBackup(targetBackupId, {
+      opId: journal.opId,
+      safetyBackupId: journal.safetyBackupId,
+      retryCount,
+      preserveSessions: options?.preserveSessions ?? true,
+      preserveBackups: options?.preserveBackups ?? true,
+      restoreConfig: options?.restoreConfig ?? true,
+      onStage: options?.onStage,
+      isRecovery: true,
+    });
+    return {
+      opId: journal.opId,
+      strategy,
+      restoredBackupId: targetBackupId,
+      restoredTables: res.restoredTables,
+      retryCount,
+      durationMs: Date.now() - started,
+    };
+  }
+
   public async restoreBackup(
     backupId: string,
-    options?: { targetDb?: DatabaseAdapter; restoreConfig?: boolean; preserveSessions?: boolean; preserveBackups?: boolean }
+    options?: {
+      targetDb?: DatabaseAdapter;
+      restoreConfig?: boolean;
+      preserveSessions?: boolean;
+      preserveBackups?: boolean;
+      safetyBackupId?: string | null;
+      opId?: string;
+      retryCount?: number;
+      isRecovery?: boolean;
+      onStage?: (stage: RestoreStage, detail?: Record<string, unknown>) => Promise<void> | void;
+    }
   ): Promise<{ restoredTables: string[]; restoredIndexes: string[]; restoredViews: string[]; restoredVersion: string }> {
     const record = await this.getBackupById(backupId);
     if (!record) {
@@ -442,232 +622,278 @@ export class BackupService {
       throw new Error('Backup checksum mismatch — archive may be corrupted or tampered with.');
     }
 
+    const opId = options?.opId || `rst_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    this.acquireRestoreLock(opId);
+
     const files = await this.readArchiveEntries(archivePath);
     const manifestBuf = files.get('backup-manifest.json');
     const manifest = manifestBuf ? (JSON.parse(manifestBuf.toString('utf8')) as { encrypted?: boolean }) : {};
     const rawDumpBuf = files.get('database-dump.json');
     if (!rawDumpBuf) {
+      this.releaseRestoreLock();
       throw new Error('Backup archive is missing database-dump.json');
     }
     const dumpBuf = manifest.encrypted ? this.decryptBytes(rawDumpBuf) : rawDumpBuf;
     const dump = JSON.parse(dumpBuf.toString('utf8')) as BackupDumpFile;
     const db = options?.targetDb ?? this.getDb();
 
-    // Optionally snapshot active sessions and backup registry before wiping/restoring
-    let activeSessions: Record<string, unknown>[] = [];
-    const sessionsTable = db.table('sessions');
-    if (options?.preserveSessions) {
-      try {
-        activeSessions = await db.dumpTableRows(sessionsTable);
-      } catch {
-        activeSessions = [];
-      }
-    }
-    let existingBackupRows: Record<string, unknown>[] = [];
-    const backupsTable = db.table('backups');
-    if (options?.preserveBackups !== false) {
-      try {
-        existingBackupRows = await db.dumpTableRows(backupsTable);
-      } catch {
-        existingBackupRows = [];
-      }
-    }
-
-    // Disable FK checks briefly during full table restore
-    if (db.driver === 'mariadb') {
-      await db.executeDdl('SET FOREIGN_KEY_CHECKS = 0');
-    } else {
-      await db.executeDdl('PRAGMA foreign_keys = OFF');
-    }
-
-    const restoredTables: string[] = [];
-    const expectedIndexNames = new Set<string>();
-    const expectedViewNames = new Set<string>();
-    const deferredObjectDdls: string[] = [];
+    const journal: RestoreJournal = {
+      opId,
+      backupId,
+      backupChecksum: actualSha,
+      safetyBackupId: options?.safetyBackupId ?? null,
+      dbDriver: db.driver,
+      dbPrefix: dump.metadata.tablePrefix || '',
+      stage: 'safety_backup',
+      completedTables: [],
+      pendingTables: [...dump.metadata.tables],
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      bootInstanceId: String(process.pid),
+      pid: process.pid,
+      retryCount: options?.retryCount || 0,
+      recoveryStatus: options?.isRecovery ? 'recovering' : 'in_progress',
+      failureReason: null,
+    };
+    const checkpoint = async (stage: RestoreStage, detail?: Record<string, unknown>) => {
+      journal.stage = stage;
+      journal.updatedAt = new Date().toISOString();
+      this.writeRestoreJournal(journal);
+      if (options?.onStage) await options.onStage(stage, detail);
+    };
 
     try {
-      // Drop any views and tables created after the backup (e.g. from a rolled-back migration)
-      const currentViews = await db.listViews();
-      for (const v of currentViews) {
-        const safeView = validateSafeIdentifier(v.name);
-        await db.executeDdl(
-          db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
-        );
+      await checkpoint('safety_backup', { safetyBackupId: journal.safetyBackupId });
+
+      // Optionally snapshot active sessions and backup registry before wiping/restoring
+      let activeSessions: Record<string, unknown>[] = [];
+      const sessionsTable = db.table('sessions');
+      if (options?.preserveSessions) {
+        try {
+          activeSessions = await db.dumpTableRows(sessionsTable);
+        } catch {
+          activeSessions = [];
+        }
+      }
+      let existingBackupRows: Record<string, unknown>[] = [];
+      const backupsTable = db.table('backups');
+      if (options?.preserveBackups !== false) {
+        try {
+          existingBackupRows = await db.dumpTableRows(backupsTable);
+        } catch {
+          existingBackupRows = [];
+        }
       }
 
-      const currentTables = await db.listTables();
-      const backupTableSet = new Set(dump.metadata.tables);
-      for (const cur of currentTables) {
-        if (!backupTableSet.has(cur)) {
-          const safe = validateSafeIdentifier(cur);
+      if (db.driver === 'mariadb') {
+        await db.executeDdl('SET FOREIGN_KEY_CHECKS = 0');
+      } else {
+        await db.executeDdl('PRAGMA foreign_keys = OFF');
+      }
+
+      const restoredTables: string[] = [];
+      const expectedIndexNames = new Set<string>();
+      const expectedViewNames = new Set<string>();
+      const deferredObjectDdls: string[] = [];
+
+      try {
+        await checkpoint('schema_restore', { tableCount: dump.metadata.tables.length });
+
+        const currentViews = await db.listViews();
+        for (const v of currentViews) {
+          const safeView = validateSafeIdentifier(v.name);
+          await db.executeDdl(
+            db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+          );
+        }
+
+        const currentTables = await db.listTables();
+        const backupTableSet = new Set(dump.metadata.tables);
+        for (const cur of currentTables) {
+          if (!backupTableSet.has(cur)) {
+            const safe = validateSafeIdentifier(cur);
+            await db.executeDdl(
+              db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
+            );
+          }
+        }
+
+        for (const tbl of dump.metadata.tables) {
+          const safe = validateSafeIdentifier(tbl);
+          const ddl = dump.schema[tbl];
+          if (!ddl) continue;
+
+          for (const idxName of dump.metadata.indexes?.[tbl] || []) {
+            if (idxName) expectedIndexNames.add(idxName);
+          }
+
+          const statements = splitSqlStatements(ddl);
+          const tableStatements: string[] = [];
+          const objectStatements: string[] = [];
+          for (const stmt of statements) {
+            if (/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\b/i.test(stmt)) {
+              tableStatements.push(stmt);
+            } else {
+              objectStatements.push(stmt);
+              const idxMatch = stmt.match(
+                /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?([a-zA-Z0-9_]+)["`\]]?)\s+ON\b/i
+              );
+              if (idxMatch?.[1]) {
+                expectedIndexNames.add(idxMatch[1]);
+              }
+            }
+          }
+
           await db.executeDdl(
             db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
           );
+          for (const tblStmt of tableStatements) {
+            await db.executeDdl(tblStmt);
+          }
+
+          const rows = dump.data[tbl] || [];
+          if (rows.length > 0) {
+            const cols = Object.keys(rows[0]!);
+            const safeCols = cols.map((c) => validateSafeIdentifier(c));
+            const colList = safeCols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+            const placeholders = safeCols.map(() => '?').join(', ');
+            const quoteTbl = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
+            for (const row of rows) {
+              const values = cols.map((c) => row[c] ?? null);
+              await db.query(`INSERT INTO ${quoteTbl} (${colList}) VALUES (${placeholders})`, values);
+            }
+          }
+
+          deferredObjectDdls.push(...objectStatements);
+          restoredTables.push(tbl);
+          journal.completedTables.push(tbl);
+          journal.pendingTables = journal.pendingTables.filter((t) => t !== tbl);
+          await checkpoint('record_restore', { table: tbl, completedCount: restoredTables.length });
         }
-      }
 
-      // Restore table schema + rows for each table in backup, deferring secondary indexes & triggers until rows are loaded
-      for (const tbl of dump.metadata.tables) {
-        const safe = validateSafeIdentifier(tbl);
-        const ddl = dump.schema[tbl];
-        if (!ddl) continue;
-
-        for (const idxName of dump.metadata.indexes?.[tbl] || []) {
-          if (idxName) expectedIndexNames.add(idxName);
+        for (const objStmt of deferredObjectDdls) {
+          await db.executeDdl(objStmt);
         }
 
-        const statements = splitSqlStatements(ddl);
-        const tableStatements: string[] = [];
-        const objectStatements: string[] = [];
-        for (const stmt of statements) {
-          if (/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\b/i.test(stmt)) {
-            tableStatements.push(stmt);
-          } else {
-            objectStatements.push(stmt);
-            const idxMatch = stmt.match(
-              /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?([a-zA-Z0-9_]+)["`\]]?)\s+ON\b/i
+        for (const view of dump.views || []) {
+          const safeView = validateSafeIdentifier(view.name);
+          await db.executeDdl(
+            db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+          );
+          if (view.sql.trim()) {
+            await db.executeDdl(view.sql);
+            expectedViewNames.add(safeView);
+          }
+        }
+
+        if (options?.preserveSessions && activeSessions.length > 0) {
+          const quoteSessions = db.driver === 'mariadb' ? `\`${sessionsTable}\`` : `"${sessionsTable}"`;
+          for (const s of activeSessions) {
+            const exists = await db.query<{ id: string }>(
+              `SELECT id FROM ${quoteSessions} WHERE id = ? LIMIT 1`,
+              [s.id]
             );
-            if (idxMatch?.[1]) {
-              expectedIndexNames.add(idxMatch[1]);
+            if (exists.rows.length === 0) {
+              const cols = Object.keys(s).map((c) => validateSafeIdentifier(c));
+              const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+              const placeholders = cols.map(() => '?').join(', ');
+              await db.query(
+                `INSERT INTO ${quoteSessions} (${colList}) VALUES (${placeholders})`,
+                cols.map((c) => s[c] ?? null)
+              );
             }
           }
         }
 
-        await db.executeDdl(
-          db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
-        );
-        for (const tblStmt of tableStatements) {
-          await db.executeDdl(tblStmt);
-        }
-
-        const rows = dump.data[tbl] || [];
-        if (rows.length > 0) {
-          const cols = Object.keys(rows[0]!);
-          const safeCols = cols.map((c) => validateSafeIdentifier(c));
-          const colList = safeCols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
-          const placeholders = safeCols.map(() => '?').join(', ');
-          const quoteTbl = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
-          for (const row of rows) {
-            const values = cols.map((c) => row[c] ?? null);
-            await db.query(`INSERT INTO ${quoteTbl} (${colList}) VALUES (${placeholders})`, values);
-          }
-        }
-
-        deferredObjectDdls.push(...objectStatements);
-        restoredTables.push(tbl);
-      }
-
-      // Restore explicit indexes and triggers after table data is loaded
-      for (const objStmt of deferredObjectDdls) {
-        await db.executeDdl(objStmt);
-      }
-
-      // Restore backed-up views
-      for (const view of dump.views || []) {
-        const safeView = validateSafeIdentifier(view.name);
-        await db.executeDdl(
-          db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
-        );
-        if (view.sql.trim()) {
-          await db.executeDdl(view.sql);
-          expectedViewNames.add(safeView);
-        }
-      }
-
-      // Re-insert preserved sessions so Super Admin isn't logged out unexpectedly during UI rollback
-      if (options?.preserveSessions && activeSessions.length > 0) {
-        const quoteSessions = db.driver === 'mariadb' ? `\`${sessionsTable}\`` : `"${sessionsTable}"`;
-        for (const s of activeSessions) {
-          const exists = await db.query<{ id: string }>(
-            `SELECT id FROM ${quoteSessions} WHERE id = ? LIMIT 1`,
-            [s.id]
-          );
-          if (exists.rows.length === 0) {
-            const cols = Object.keys(s).map((c) => validateSafeIdentifier(c));
-            const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
-            const placeholders = cols.map(() => '?').join(', ');
-            await db.query(
-              `INSERT INTO ${quoteSessions} (${colList}) VALUES (${placeholders})`,
-              cols.map((c) => s[c] ?? null)
+        if (options?.preserveBackups !== false && existingBackupRows.length > 0) {
+          const quoteBackups = db.driver === 'mariadb' ? `\`${backupsTable}\`` : `"${backupsTable}"`;
+          for (const b of existingBackupRows) {
+            const exists = await db.query<{ backup_id: string }>(
+              `SELECT backup_id FROM ${quoteBackups} WHERE backup_id = ? LIMIT 1`,
+              [b.backup_id]
             );
+            if (exists.rows.length === 0) {
+              const cols = Object.keys(b).filter((c) => c !== 'id').map((c) => validateSafeIdentifier(c));
+              const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+              const placeholders = cols.map(() => '?').join(', ');
+              await db.query(
+                `INSERT INTO ${quoteBackups} (${colList}) VALUES (${placeholders})`,
+                cols.map((c) => b[c] ?? null)
+              );
+            }
           }
+        }
+      } finally {
+        if (db.driver === 'mariadb') {
+          await db.executeDdl('SET FOREIGN_KEY_CHECKS = 1');
+        } else {
+          await db.executeDdl('PRAGMA foreign_keys = ON');
         }
       }
 
-      // Preserve existing backup registry rows so the backup just restored remains visible & verifiable
-      if (options?.preserveBackups !== false && existingBackupRows.length > 0) {
-        const quoteBackups = db.driver === 'mariadb' ? `\`${backupsTable}\`` : `"${backupsTable}"`;
-        for (const b of existingBackupRows) {
-          const exists = await db.query<{ backup_id: string }>(
-            `SELECT backup_id FROM ${quoteBackups} WHERE backup_id = ? LIMIT 1`,
-            [b.backup_id]
-          );
-          if (exists.rows.length === 0) {
-            const cols = Object.keys(b).filter((c) => c !== 'id').map((c) => validateSafeIdentifier(c));
-            const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
-            const placeholders = cols.map(() => '?').join(', ');
-            await db.query(
-              `INSERT INTO ${quoteBackups} (${colList}) VALUES (${placeholders})`,
-              cols.map((c) => b[c] ?? null)
-            );
-          }
+      if (options?.restoreConfig !== false) {
+        await checkpoint('config_restore');
+        const rawCfgBuf = files.get('config-snapshot.json');
+        if (rawCfgBuf) {
+          const cfgBuf = manifest.encrypted ? this.decryptBytes(rawCfgBuf) : rawCfgBuf;
+          atomicWriteFile(this.paths.configFile, cfgBuf, 0o600);
         }
       }
+
+      await checkpoint('media_restore');
+      for (const [entryName, entryBuf] of files.entries()) {
+        if (entryName.startsWith('media/') && entryName.length > 6) {
+          const dest = resolveConfinedPath(path.join(this.paths.storageDir, 'media'), entryName.slice(6));
+          fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+          atomicWriteFile(dest, entryBuf, 0o640);
+        } else if (entryName.startsWith('plugins/') && entryName.length > 8) {
+          const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), entryName.slice(8));
+          fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+          atomicWriteFile(dest, entryBuf, 0o640);
+        }
+      }
+
+      await checkpoint('final_verify');
+      const actualTableSet = new Set(await db.listTables());
+      const missingTables = restoredTables.filter((t) => !actualTableSet.has(t));
+      if (missingTables.length > 0) {
+        throw new Error(`Backup restoration verification failed: missing table(s): ${missingTables.join(', ')}`);
+      }
+
+      const actualIndexes = await db.listIndexes();
+      const actualIndexSet = new Set(actualIndexes.map((idx) => idx.name));
+      const missingIndexes = Array.from(expectedIndexNames).filter((name) => !actualIndexSet.has(name));
+      if (missingIndexes.length > 0) {
+        throw new Error(`Backup restoration verification failed: missing index(es): ${missingIndexes.join(', ')}`);
+      }
+
+      const actualViewSet = new Set((await db.listViews()).map((v) => v.name));
+      const missingViews = Array.from(expectedViewNames).filter((name) => !actualViewSet.has(name));
+      if (missingViews.length > 0) {
+        throw new Error(`Backup restoration verification failed: missing view(s): ${missingViews.join(', ')}`);
+      }
+
+      journal.stage = options?.isRecovery ? 'recovered' : 'completed';
+      journal.recoveryStatus = options?.isRecovery ? 'recovered' : 'completed';
+      journal.completedAt = new Date().toISOString();
+      journal.updatedAt = journal.completedAt;
+      this.writeRestoreJournal(journal);
+
+      return {
+        restoredTables,
+        restoredIndexes: Array.from(expectedIndexNames),
+        restoredViews: Array.from(expectedViewNames),
+        restoredVersion: dump.metadata.version,
+      };
+    } catch (err) {
+      journal.failureReason = err instanceof Error ? err.message : String(err);
+      journal.recoveryStatus = 'interrupted_detected';
+      journal.updatedAt = new Date().toISOString();
+      this.writeRestoreJournal(journal);
+      throw err;
     } finally {
-      if (db.driver === 'mariadb') {
-        await db.executeDdl('SET FOREIGN_KEY_CHECKS = 1');
-      } else {
-        await db.executeDdl('PRAGMA foreign_keys = ON');
-      }
+      this.releaseRestoreLock();
     }
-
-    // Verify all expected tables, indexes, and views exist in the restored schema
-    const actualTableSet = new Set(await db.listTables());
-    const missingTables = restoredTables.filter((t) => !actualTableSet.has(t));
-    if (missingTables.length > 0) {
-      throw new Error(`Backup restoration verification failed: missing table(s): ${missingTables.join(', ')}`);
-    }
-
-    const actualIndexes = await db.listIndexes();
-    const actualIndexSet = new Set(actualIndexes.map((idx) => idx.name));
-    const missingIndexes = Array.from(expectedIndexNames).filter((name) => !actualIndexSet.has(name));
-    if (missingIndexes.length > 0) {
-      throw new Error(`Backup restoration verification failed: missing index(es): ${missingIndexes.join(', ')}`);
-    }
-
-    const actualViewSet = new Set((await db.listViews()).map((v) => v.name));
-    const missingViews = Array.from(expectedViewNames).filter((name) => !actualViewSet.has(name));
-    if (missingViews.length > 0) {
-      throw new Error(`Backup restoration verification failed: missing view(s): ${missingViews.join(', ')}`);
-    }
-
-    if (options?.restoreConfig !== false) {
-      const rawCfgBuf = files.get('config-snapshot.json');
-      if (rawCfgBuf) {
-        const cfgBuf = manifest.encrypted ? this.decryptBytes(rawCfgBuf) : rawCfgBuf;
-        atomicWriteFile(this.paths.configFile, cfgBuf, 0o600);
-      }
-    }
-
-    // Restore media/ and plugins/ files if present in complete/category archive
-    for (const [entryName, entryBuf] of files.entries()) {
-      if (entryName.startsWith('media/') && entryName.length > 6) {
-        const dest = resolveConfinedPath(path.join(this.paths.storageDir, 'media'), entryName.slice(6));
-        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
-        atomicWriteFile(dest, entryBuf, 0o640);
-      } else if (entryName.startsWith('plugins/') && entryName.length > 8) {
-        const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), entryName.slice(8));
-        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
-        atomicWriteFile(dest, entryBuf, 0o640);
-      }
-    }
-
-    return {
-      restoredTables,
-      restoredIndexes: Array.from(expectedIndexNames),
-      restoredViews: Array.from(expectedViewNames),
-      restoredVersion: dump.metadata.version,
-    };
   }
 
   public async verifyBackupById(backupId: string): Promise<{ ok: boolean; error?: string }> {

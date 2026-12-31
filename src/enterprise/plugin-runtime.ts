@@ -217,6 +217,53 @@ async function loadSingleCompiledPlugin(
   const releaseDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.activeVersion);
 
   const fail = async (reason: string, name = ptr.pluginId): Promise<LoadedCompiledPlugin> => {
+    // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
+    if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
+      const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
+      if (fs.existsSync(prevDir)) {
+        ctx.logger.warn(
+          'plugins',
+          `Plugin ${ptr.pluginId}@${ptr.activeVersion} failed (${reason}); automatically rolling back to v${ptr.previousVersion}.`
+        );
+        const journal = pkgService.readUpgradeJournal(ptr.pluginId);
+        if (journal && journal.fromVersion === ptr.previousVersion && journal.tableSnapshots?.length > 0) {
+          try {
+            await pkgService.restorePluginTables(ctx.dbManager.get(), journal.tableSnapshots, ptr.pluginId);
+          } catch (restoreErr) {
+            ctx.logger.error('plugins', `Schema restore during auto-rollback failed: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`);
+          }
+        }
+        const rolledBackPtr: PluginCurrentPointer = {
+          ...ptr,
+          activeVersion: ptr.previousVersion,
+          previousVersion: null,
+          pendingVerification: false,
+          lastError: reason,
+          status: 'active',
+          activatedAt: new Date().toISOString(),
+          updatedBy: 'system-auto-recovery',
+        };
+        const { atomicWriteJson } = await import('../utilities/fs-safe.js');
+        atomicWriteJson(path.join(pluginRoot, 'current.json'), rolledBackPtr, 0o640);
+        if (journal) {
+          pkgService.writeUpgradeJournal({
+            ...journal,
+            stage: 'failed_recovered',
+            tableSnapshots: [],
+            updatedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            error: reason,
+          });
+        }
+        await ctx.audit.log({
+          eventType: 'plugin.auto_rollback',
+          actorEmail: 'system-auto-recovery',
+          summary: `Auto-rolled back plugin ${ptr.pluginId} from failed v${ptr.activeVersion} to working v${ptr.previousVersion}: ${reason}`.slice(0, 250),
+        }).catch(() => {});
+        return await loadSingleCompiledPlugin(app, ctx, pkgService, rolledBackPtr);
+      }
+    }
+
     ctx.logger.error('plugins', `Quarantined plugin ${ptr.pluginId}@${ptr.activeVersion}: ${reason}`);
     await pkgService.setPluginStatus(ptr.pluginId, 'failed', 'system-runtime').catch(() => {});
     return {
@@ -357,7 +404,11 @@ async function loadSingleCompiledPlugin(
     const modUrl = `${pathToFileURL(entryPath).href}?v=${encodeURIComponent(manifest.version)}&t=${Date.now()}`;
     const mod = (await import(modUrl)) as {
       register?: (ctx: PluginSdkContext) => Promise<void> | void;
-      default?: { register?: (ctx: PluginSdkContext) => Promise<void> | void };
+      healthCheck?: (ctx: PluginSdkContext) => Promise<void> | void;
+      default?: {
+        register?: (ctx: PluginSdkContext) => Promise<void> | void;
+        healthCheck?: (ctx: PluginSdkContext) => Promise<void> | void;
+      };
     };
     const registerFn = mod.register || mod.default?.register;
     if (typeof registerFn !== 'function') {
@@ -365,6 +416,32 @@ async function loadSingleCompiledPlugin(
     }
 
     await withTimeout(Promise.resolve(registerFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} register()`);
+
+    // Optional post-activation health verification hook (Package D)
+    const healthFn = mod.healthCheck || mod.default?.healthCheck;
+    if (typeof healthFn === 'function') {
+      await withTimeout(Promise.resolve(healthFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} healthCheck()`);
+    }
+
+    // Verification succeeded — clear pendingVerification flag & mark upgrade journal completed
+    if (ptr.pendingVerification) {
+      const { atomicWriteJson } = await import('../utilities/fs-safe.js');
+      atomicWriteJson(
+        path.join(pluginRoot, 'current.json'),
+        { ...ptr, pendingVerification: false, lastError: null, activatedAt: new Date().toISOString() },
+        0o640
+      );
+      const journal = pkgService.readUpgradeJournal(ptr.pluginId);
+      if (journal && journal.toVersion === manifest.version) {
+        pkgService.writeUpgradeJournal({
+          ...journal,
+          stage: 'completed',
+          tableSnapshots: [],
+          updatedAt: new Date().toISOString(),
+          completedAt: new Date().toISOString(),
+        });
+      }
+    }
 
     if (menus.length === 0 && manifest.menus.length > 0) {
       for (const m of manifest.menus) {

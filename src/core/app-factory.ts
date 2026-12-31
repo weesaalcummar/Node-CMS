@@ -172,6 +172,14 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
   const backupService = new BackupService(paths, () => dbManager.get());
+  const interruptedRestore = backupService.detectInterruptedRestore();
+  if (interruptedRestore) {
+    logger.warn('backup', `Detected interrupted restoration (${interruptedRestore.opId}) at stage "${interruptedRestore.stage}". Enabling maintenance protection.`, {
+      backupId: interruptedRestore.backupId,
+      safetyBackupId: interruptedRestore.safetyBackupId,
+    });
+    maintenance.enable('restoration_interrupted', 'system-recovery');
+  }
   const updateTrustStore = new UpdateTrustStore(paths, () => (dbManager.isConnected() ? dbManager.get() : null));
   const gitReleaseService = new GitReleaseService({
     paths,

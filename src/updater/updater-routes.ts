@@ -843,6 +843,41 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   });
 
   // Controlled rollback (requires password reauthentication)
+  app.post('/updates/backups/recover-restore', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const body = (req.body || {}) as Record<string, string>;
+    const strategy = body.strategy === 'resume_source' ? 'resume_source' : 'rollback_to_safety';
+    try {
+      const recovered = await ctx.backupService.recoverInterruptedRestore({
+        strategy,
+        preserveSessions: true,
+        preserveBackups: true,
+        restoreConfig: true,
+      });
+      ctx.maintenance.disable();
+      await ctx.audit.log({
+        eventType: 'backup.restore_recovered',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Recovered interrupted restoration (${recovered.opId}) via ${recovered.strategy} using ${recovered.restoredBackupId} (${recovered.restoredTables.length} tables, ${recovered.durationMs}ms)`,
+      });
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.send({ ok: true, recovered });
+      }
+      return reply.redirect('/super-admin/updates?status=restore_recovered');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to recover interrupted restoration.';
+      if (String(req.headers.accept || '').includes('application/json')) {
+        return reply.code(400).send({ ok: false, error: msg });
+      }
+      return reply.redirect('/super-admin/updates?error=' + encodeURIComponent(msg));
+    }
+  });
+
   app.post('/updates/rollback', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
