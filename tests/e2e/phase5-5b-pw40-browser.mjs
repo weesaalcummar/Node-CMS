@@ -181,6 +181,8 @@ async function runSingleInstallation(browser, installNum) {
 
   let ctx = null;
   let anonCtx = null;
+  let isolatedDbName = null;
+  let adminDbConn = null;
   try {
     await waitForLivez(baseUrl);
     ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -193,7 +195,16 @@ async function runSingleInstallation(browser, installNum) {
       const urlStr = DB_ENGINE === 'mariadb' ? process.env.TEST_MARIADB_URL : process.env.TEST_MYSQL_URL;
       if (!urlStr) throw new Error(`Missing TEST_${DB_ENGINE.toUpperCase()}_URL`);
       const u = parseDbUrl(urlStr);
-      dbPayload = { db_driver: 'mariadb', db_host: u.host, db_port: String(u.port), db_user: u.user, db_password: u.password, db_name: u.database, db_prefix: prefix };
+      isolatedDbName = `bh_pw40_i${installNum}_${crypto.randomBytes(3).toString('hex')}`;
+      const mysql = await import('mysql2/promise');
+      adminDbConn = await mysql.createConnection({
+        host: u.host,
+        port: u.port,
+        user: u.user,
+        password: u.password,
+      });
+      await adminDbConn.query(`CREATE DATABASE IF NOT EXISTS \`${isolatedDbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      dbPayload = { db_driver: 'mariadb', db_host: u.host, db_port: String(u.port), db_user: u.user, db_password: u.password, db_name: isolatedDbName, db_prefix: prefix };
     }
 
     // Install & Login via real browser
@@ -508,6 +519,12 @@ async function runSingleInstallation(browser, installNum) {
       });
       try { child.kill('SIGTERM'); } catch {}
       await exitP;
+    }
+    if (adminDbConn) {
+      if (isolatedDbName) {
+        await adminDbConn.query(`DROP DATABASE IF EXISTS \`${isolatedDbName}\``).catch(() => {});
+      }
+      await adminDbConn.end().catch(() => {});
     }
     fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   }
