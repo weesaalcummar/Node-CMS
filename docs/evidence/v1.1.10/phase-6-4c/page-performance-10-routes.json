@@ -1,0 +1,206 @@
+{
+  "generatedAt": "2026-12-31T18:53:36.539Z",
+  "externalRequests": 0,
+  "results": [
+    {
+      "route": "Login",
+      "path": "/login",
+      "cold": {
+        "ttfbMs": 6.6,
+        "fcpMs": null,
+        "domReadyMs": 88.9,
+        "requests": 6,
+        "transferredBytes": 65829,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 5.6,
+        "fcpMs": null,
+        "domReadyMs": 10.5,
+        "requests": 6,
+        "transferredBytes": 1428,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Super Admin Dashboard",
+      "path": "/super-admin",
+      "cold": {
+        "ttfbMs": 16.9,
+        "fcpMs": null,
+        "domReadyMs": 25,
+        "requests": 7,
+        "transferredBytes": 9988,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 11.9,
+        "fcpMs": null,
+        "domReadyMs": 19.7,
+        "requests": 7,
+        "transferredBytes": 9988,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Tenant Admin Dashboard",
+      "path": "/admin/users",
+      "cold": {
+        "ttfbMs": 20.8,
+        "fcpMs": null,
+        "domReadyMs": 26.8,
+        "requests": 7,
+        "transferredBytes": 7088,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 22.1,
+        "fcpMs": null,
+        "domReadyMs": 28.5,
+        "requests": 7,
+        "transferredBytes": 7088,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Update Center",
+      "path": "/super-admin/updates",
+      "cold": {
+        "ttfbMs": 28.3,
+        "fcpMs": null,
+        "domReadyMs": 41.5,
+        "requests": 9,
+        "transferredBytes": 33956,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 19.5,
+        "fcpMs": null,
+        "domReadyMs": 30.3,
+        "requests": 9,
+        "transferredBytes": 33956,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Plugin Center",
+      "path": "/super-admin/plugins",
+      "cold": {
+        "ttfbMs": 21.7,
+        "fcpMs": null,
+        "domReadyMs": 30.4,
+        "requests": 7,
+        "transferredBytes": 9231,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 17,
+        "fcpMs": null,
+        "domReadyMs": 24.7,
+        "requests": 7,
+        "transferredBytes": 9231,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Media Library",
+      "path": "/super-admin/media",
+      "cold": {
+        "ttfbMs": 20,
+        "fcpMs": null,
+        "domReadyMs": 30.7,
+        "requests": 7,
+        "transferredBytes": 17421,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 19,
+        "fcpMs": null,
+        "domReadyMs": 27.3,
+        "requests": 7,
+        "transferredBytes": 17421,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Organization Profile",
+      "path": "/super-admin/organization-profile",
+      "cold": {
+        "ttfbMs": 11.5,
+        "fcpMs": null,
+        "domReadyMs": 19.9,
+        "requests": 7,
+        "transferredBytes": 9169,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 12,
+        "fcpMs": null,
+        "domReadyMs": 19.3,
+        "requests": 7,
+        "transferredBytes": 9169,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "User Management",
+      "path": "/admin/users",
+      "cold": {
+        "ttfbMs": 20.4,
+        "fcpMs": null,
+        "domReadyMs": 26.6,
+        "requests": 7,
+        "transferredBytes": 7088,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 21.1,
+        "fcpMs": null,
+        "domReadyMs": 27.2,
+        "requests": 7,
+        "transferredBytes": 7088,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Security Settings",
+      "path": "/super-admin/security",
+      "cold": {
+        "ttfbMs": 16.2,
+        "fcpMs": null,
+        "domReadyMs": 25.5,
+        "requests": 7,
+        "transferredBytes": 11629,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 14.8,
+        "fcpMs": null,
+        "domReadyMs": 23.9,
+        "requests": 7,
+        "transferredBytes": 11629,
+        "skelActive": false
+      }
+    },
+    {
+      "route": "Migration Center",
+      "path": "/super-admin/migrations",
+      "cold": {
+        "ttfbMs": 13.5,
+        "fcpMs": null,
+        "domReadyMs": 20.7,
+        "requests": 7,
+        "transferredBytes": 8625,
+        "skelActive": false
+      },
+      "warm": {
+        "ttfbMs": 11.5,
+        "fcpMs": null,
+        "domReadyMs": 18.6,
+        "requests": 7,
+        "transferredBytes": 8625,
+        "skelActive": false
+      }
+    }
+  ]
+}
