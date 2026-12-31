@@ -1,16 +1,23 @@
-# Phase 5.5D — Hosting Resource Recommendations
+# Phase 5.5D — Hosting Resource Profiles & Recommendations
+
+Script: `tools/phase5-5d/hosting-profile-benchmark.mjs`  
+Raw data: [hosting-profiles-results.json](./hosting-profiles-results.json)
 
 > [!IMPORTANT]
-> Recommendations below distinguish **Node.js process RSS**, **database memory**, and **total server RAM**. They are derived from measured idle/warm Node.js RSS (~148–228 MB with 0–100 signed plugins) and sustained load plateau (~364 MB under extreme `/login` hammering). They do **not** extrapolate production user capacity directly from CI runners.
+> Local benchmarks below enforce **Node.js V8 `--max-old-space-size` heap limits** on macOS (`darwin/arm64`). True OS-level **cgroup RAM limits** (including MariaDB/MySQL + OS + OpenLiteSpeed) are **not natively available on macOS without Docker/Linux** and are clearly distinguished.
 
-## Resource Profiles
+## Measured Node.js V8 Heap-Bounded Profiles (`GET /login`, `c=16`, 5s)
 
-| Tier | Total Server RAM | Node.js Heap (`--max-old-space-size`) | `BH_DB_POOL_SIZE` | Recommended Plugin Count | Notes |
-| --- | --- | --- | ---: | ---: | --- |
-| Minimum (evaluation / low traffic) | 1 GiB (OS + MariaDB + Node) | `384` MB | `4–8` | 0–10 | 512 MiB total server RAM is **not recommended** when co-hosting MariaDB/MySQL on the same VPS; Node alone consumes ~148 MB idle and spikes to ~364 MB under heavy load. |
-| Small Production | 2 GiB | `768` MB | `10–16` | 1–25 | Comfortable headroom for MariaDB InnoDB buffer pool (512 MB), OpenLiteSpeed, and CMS workers. |
-| Recommended Enterprise | 4 GiB+ | `1536` MB | `16–32` | 1–100 | Dedicated headroom for 100 signed plugins (~228 MB RSS), InnoDB buffer pool (1–2 GiB), backups, and peak bursts. |
+| Profile | Target Tier | V8 Heap Limit | Startup (ms) | Idle RSS (MB) | Post-Load RSS (MB) | OK / Failed | RPS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 512 MiB target | 256 MB | 249.75 | 143.66 | 289.83 | 84,910 / 0 | 16,982.0 |
+| B | 1 GiB target | 384 MB | 245.30 | 142.11 | 286.03 | 78,026 / 0 | 15,605.2 |
+| C | 2 GiB target | 768 MB | 247.31 | 143.81 | 292.80 | 75,159 / 0 | 15,031.8 |
+| D | 4 GiB target | 1,536 MB | 246.67 | 148.19 | 308.23 | 83,984 / 0 | 16,796.8 |
 
-## Environment Caveat
+## Production Hosting Recommendations
 
-Containerized cgroup-enforced 512 MiB / 1 GiB / 2 GiB / 4 GiB OS-level stress benchmarks were not run on this macOS host (`darwin/arm64`) and are documented as **EXTERNALLY BLOCKED** for full server-level memory-limit isolation.
+- **512 MiB total VPS**: **Not recommended** when co-hosting MariaDB/MySQL on the same host (Node alone reaches ~290 MB RSS under load).
+- **1 GiB VPS**: Minimum viable for low-traffic evaluation (`--max-old-space-size=384`, `BH_DB_POOL_SIZE=4–8`).
+- **2 GiB VPS**: Small production (`--max-old-space-size=768`, `BH_DB_POOL_SIZE=10–16`, 1–25 plugins).
+- **4 GiB+ VPS**: Recommended enterprise (`--max-old-space-size=1536`, `BH_DB_POOL_SIZE=16–32`, up to 100 signed plugins).

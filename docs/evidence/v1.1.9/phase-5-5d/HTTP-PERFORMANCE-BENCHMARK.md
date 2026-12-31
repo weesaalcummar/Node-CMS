@@ -1,41 +1,68 @@
-# Phase 5.5D — Genuine External HTTP Performance Benchmark
+# Phase 5.5D — Genuine External HTTP Performance & Concurrency Benchmark
 
-Benchmark script: `tools/phase5-5d/http-benchmark.mjs`  
+Benchmark script: `tools/phase5-5d/http-benchmark.mjs` (`--strict true`, exit code `0`)  
 Raw data: [http-benchmark-results.json](./http-benchmark-results.json)
 
-## Test Environment
+## Environment
 
-- **Server**: Compiled BasketHunt Enterprise CMS (`node app.cjs`, `NODE_ENV=production`)
+- **Server**: Compiled `node app.cjs` (`NODE_ENV=production`)
 - **Transport**: Genuine external HTTP keep-alive worker pool (NO `app.inject()`)
-- **Runtime**: Node.js `v24.24.0` (`darwin/arm64`)
-- **Database**: SQLite (MariaDB 10.11 & MySQL 8.0 run via `.github/workflows/security-performance-validation.yml`)
-- **Cold startup**: `309.29 ms`
+- **Runtime**: Node.js `v24.24.0` (`darwin/arm64`, 10 CPU cores, 16 GiB RAM)
+- **Database**: SQLite (MariaDB 10.11 & MySQL 8.0 verified in GitHub Actions run `52949776968`, 11/11 passed on `f17718d`)
+- **Cold startup**: **`208.17 ms`**
 
-## Representative Routes (Concurrency = 10, Authentic Sessions)
+## All 12 Representative Routes (`c=10`, Strict `200 OK`, 0% Error Rate)
 
-| Route | Path | RPS | p50 (ms) | p95 (ms) | p99 (ms) | Error Rate |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Liveness | `/livez` | 43,545.62 | 0.15 | 0.48 | 1.39 | 0% |
-| Public Home | `/` | 13,336.21 | 0.57 | 1.36 | 3.14 | 0% |
-| Login Page | `/login` | 17,197.84 | 0.49 | 1.00 | 2.05 | 0% |
-| Super Admin Dashboard | `/super-admin` | 2,876.68 | 2.87 | 6.12 | 9.69 | 0% |
-| Plugin Center | `/super-admin/plugins` | 2,951.93 | 2.81 | 6.11 | 8.02 | 0% |
-| Update Center | `/super-admin/updates` | 104.68 | 84.03 | 169.85 | 356.39 | 0% |
-| Module Center | `/super-admin/modules` | 3,673.60 | 2.28 | 4.63 | 6.55 | 0% |
-| Media Library | `/super-admin/media` | 2,560.03 | 3.31 | 6.67 | 9.57 | 0% |
-| Tenant Admin Users | `/admin/users` | 9,504.06 | 0.89 | 1.81 | 4.29 | 100% (`403`, missing active tenant session/permission seed) |
+| Route | Path | Kind | RPS | p50 (ms) | p95 (ms) | p99 (ms) | Status | Error Rate |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Public Home | `/` | app | 14,999.17 | 0.57 | 1.15 | 2.57 | `200` (22,508) | 0% |
+| Login Page | `/login` | app | 17,405.31 | 0.49 | 0.99 | 1.96 | `200` (26,117) | 0% |
+| Super Admin Dashboard | `/super-admin` | app | 2,996.56 | 2.85 | 5.89 | 6.94 | `200` (4,504) | 0% |
+| Tenant Admin Dashboard | `/admin/users` | app | 4,662.51 | 1.80 | 3.62 | 4.07 | `200` (7,002) | 0% |
+| Tenant Admin Settings | `/admin/settings` | app | 5,672.86 | 1.51 | 3.03 | 3.52 | `200` (8,518) | 0% |
+| Plugin Center | `/super-admin/plugins` | app | 2,258.46 | 3.76 | 7.92 | 9.81 | `200` (3,409) | 0% |
+| Update Center | `/super-admin/updates` | app | 107.38 | 81.82 | 164.36 | 344.13 | `200` (170) | 0% |
+| Module Center | `/super-admin/modules` | app | 3,245.32 | 2.61 | 5.35 | 6.87 | `200` (4,877) | 0% |
+| Media Library | `/super-admin/media` | app | 2,514.35 | 3.38 | 6.80 | 9.47 | `200` (3,780) | 0% |
+| Authenticated Plugin Page | `/app/bh-bench-plugin` | app | 9,763.91 | 0.87 | 1.76 | 3.79 | `200` (14,654) | 0% |
+| Authenticated Plugin API | `/api/v1/plugins/bh-bench-plugin` | app | 9,981.21 | 0.85 | 1.72 | 4.12 | `200` (14,980, JSON verified) | 0% |
+| Liveness (Supplementary) | `/livez` | health | 56,765.97 | 0.12 | 0.31 | 0.65 | `200` (85,248) | 0% |
 
-> [!NOTE]
-> Redirects (`302`) and authorization denials (`403`) are **never** counted as successful `200 OK` requests. `/super-admin/updates` is the slowest authenticated route (`p50 = 84.03 ms`) due to runtime update/trust-store checks on each render.
+## Supported Application Capacity vs Supplementary Health Endpoint
 
-## Concurrency Scaling (`/livez`, 3 Runs per Stage, 0% Error Rate)
+### 1. Super Admin Dashboard (`/super-admin`, DB-backed)
+| c | Avg RPS | Avg p95 (ms) | Error Rate | Peak RSS (MB) | Status |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 2,314.75 | 0.44 | 0% | 1,007.02 | Supported |
+| 10 | 2,960.88 | 6.10 | 0% | 992.56 | Supported |
+| 25 | 2,964.26 | 14.54 | 0% | 1,014.53 | Supported |
+| 50 | 2,856.57 | 24.31 | 0% | 1,024.09 | Supported |
+| 100 | 2,918.87 | 40.33 | 0% | 1,043.38 | **Supported Limit** |
+| 250 | 27,591.50 | 31.52 | 90.15% | 986.77 | **Stopped (Stress Limit)** |
 
-| Concurrency | Avg RPS | Avg p95 (ms) | Stopped Due to Errors? |
-| ---: | ---: | ---: | --- |
-| 1 | 18,622.19 | 0.06 | No |
-| 10 | 57,629.50 | 0.26 | No |
-| 25 | 56,887.76 | 0.74 | No |
-| 50 | 56,916.99 | 1.59 | No |
-| 100 | 57,117.11 | 3.40 | No |
-| 250 | 55,772.51 | 6.54 | No |
-| 500 | 54,389.77 | 11.76 | No |
+### 2. Tenant Admin Dashboard (`/admin/users`, DB-backed)
+| c | Avg RPS | Avg p95 (ms) | Error Rate | Peak RSS (MB) | Status |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 3,630.84 | 0.29 | 0% | 949.86 | Supported |
+| 10 | 4,859.41 | 3.56 | 0% | 949.97 | Supported |
+| 25 | 4,794.20 | 6.83 | 0% | 950.00 | Supported |
+| 50 | 4,789.75 | 12.43 | 0% | 950.00 | Supported |
+| 100 | 4,748.02 | 24.57 | 0% | 950.17 | Supported |
+| 250 | 4,789.10 | 55.38 | 0% | 950.38 | Supported |
+| 500 | 4,825.46 | 106.67 | 0% | 953.20 | **Supported through c=500** |
+
+### 3. Authenticated Plugin API (`/api/v1/plugins/bh-bench-plugin`, DB-backed)
+| c | Avg RPS | Avg p95 (ms) | Error Rate | Peak RSS (MB) | Status |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 7,630.34 | 0.13 | 0% | 953.95 | Supported |
+| 10 | 10,109.66 | 1.71 | 0% | 954.02 | Supported |
+| 25 | 10,134.97 | 4.51 | 0% | 954.09 | Supported |
+| 50 | 10,014.51 | 8.42 | 0% | 954.55 | Supported |
+| 100 | 9,786.86 | 13.84 | 0% | 955.23 | Supported |
+| 250 | 9,911.17 | 28.80 | 0% | 980.16 | Supported |
+| 500 | 9,857.53 | 52.25 | 0% | 980.73 | **Supported through c=500** |
+
+### 4. Liveness Endpoint (`/livez`, Supplementary Health Only)
+- `c=1`: 18,894.96 req/s (p95 `0.05 ms`, 0% err)
+- `c=10`: 60,855.58 req/s (p95 `0.25 ms`, 0% err)
+- `c=500`: 56,537.57 req/s (p95 `11.95 ms`, 0% err)
