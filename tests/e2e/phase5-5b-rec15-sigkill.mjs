@@ -87,6 +87,7 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
     try {
       schemaDdls[shortName] = (await db.exportSchemaDdl(tbl))
         .replace(/\s+AUTO_INCREMENT=\d+/gi, '')
+        .replace(/\s+CHARACTER SET utf8mb4(?=\s+COLLATE)/gi, '')
         .replace(/\s+/g, ' ')
         .trim();
     } catch {
