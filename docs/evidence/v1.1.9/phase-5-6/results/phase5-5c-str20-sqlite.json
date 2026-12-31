@@ -1,0 +1,149 @@
+{
+  "dbEngine": "sqlite",
+  "suite": "STR-20",
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "results": [
+    {
+      "id": "STR-01",
+      "title": "Interrupted streaming export leaves no ready archive",
+      "status": "pass",
+      "durationMs": 471,
+      "detail": "SIGKILL pid=24593, zero partial backups registered"
+    },
+    {
+      "id": "STR-02",
+      "title": "Interrupted archive creation never promotes incomplete .zip",
+      "status": "pass",
+      "durationMs": 979,
+      "detail": "SIGKILL pid=24597, final .zip directory unchanged"
+    },
+    {
+      "id": "STR-03",
+      "title": "Interrupted streaming restoration recovered via journal",
+      "status": "pass",
+      "durationMs": 855,
+      "detail": "SIGKILL pid=24782 recovered (56 tables)"
+    },
+    {
+      "id": "STR-04",
+      "title": "Corrupted archive rejected before destructive DDL",
+      "status": "pass",
+      "durationMs": 1,
+      "detail": "verifyBackupArchive returned false"
+    },
+    {
+      "id": "STR-05",
+      "title": "Truncated archive rejected before destructive DDL",
+      "status": "pass",
+      "durationMs": 2,
+      "detail": "Half-size truncated archive rejected"
+    },
+    {
+      "id": "STR-06",
+      "title": "Invalid SHA-256 checksum rejected before restoration",
+      "status": "pass",
+      "durationMs": 1,
+      "detail": "Checksum mismatch blocked restore before DDL"
+    },
+    {
+      "id": "STR-07",
+      "title": "Incorrect encryption key fails GCM authentication",
+      "status": "pass",
+      "durationMs": 7,
+      "detail": "Wrong key rejected by BHE2 AES-256-GCM"
+    },
+    {
+      "id": "STR-08",
+      "title": "Missing encryption key fails explicitly",
+      "status": "pass",
+      "durationMs": 7,
+      "detail": "Missing key blocked restore explicitly"
+    },
+    {
+      "id": "STR-09",
+      "title": "Insufficient temporary storage fails safely",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Storage guard rejected backup cleanly"
+    },
+    {
+      "id": "STR-10",
+      "title": "Concurrent backup requests rejected by active lock",
+      "status": "pass",
+      "durationMs": 18,
+      "detail": "Second concurrent backup rejected cleanly"
+    },
+    {
+      "id": "STR-11",
+      "title": "Concurrent restoration requests rejected by PID-checked lock",
+      "status": "pass",
+      "durationMs": 121,
+      "detail": "Second concurrent restore rejected cleanly"
+    },
+    {
+      "id": "STR-12",
+      "title": "Consistent snapshot across related tables during concurrent writes",
+      "status": "pass",
+      "durationMs": 239,
+      "detail": "Verified live MVCC/WAL snapshot bkp_20261231114616_8175a194 (0 orphans, 0 torn parents)"
+    },
+    {
+      "id": "STR-13",
+      "title": "Real dedicated snapshot connection closed mid-stream fails safely & recovers",
+      "status": "pass",
+      "durationMs": 73,
+      "detail": "Real driver error (database is not open) aborted safely; recovered bkp_20261231114616_96717605"
+    },
+    {
+      "id": "STR-14",
+      "title": "Invalid schema/manifest rejected before mutation",
+      "status": "pass",
+      "durationMs": 13,
+      "detail": "Bad manifest/schema archive rejected"
+    },
+    {
+      "id": "STR-15",
+      "title": "Foreign-key parent/child relationship intact after restore",
+      "status": "pass",
+      "durationMs": 163,
+      "detail": "Unicode, decimal, JSON & FK row intact"
+    },
+    {
+      "id": "STR-16",
+      "title": "Empty database table preserved with 0 rows and schema",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Empty table schema preserved (0 rows)"
+    },
+    {
+      "id": "STR-17",
+      "title": "2 MiB record + BIGINT, decimal, BLOB, composite PK & keyless table preserved losslessly",
+      "status": "pass",
+      "durationMs": 314,
+      "detail": "2 MiB + BIGINT + DECIMAL(18,6) + BLOB + composite PK + keyless table verified"
+    },
+    {
+      "id": "STR-18",
+      "title": "Legacy v1.0 database-dump.json + BHE1 archive restores cleanly",
+      "status": "pass",
+      "durationMs": 290,
+      "detail": "Legacy v1.0 + BHE1 restored (59 tables)"
+    },
+    {
+      "id": "STR-19",
+      "title": "Temporary staging files and restore lock cleaned up",
+      "status": "pass",
+      "durationMs": 0,
+      "detail": "Zero leftover locks or temp files"
+    },
+    {
+      "id": "STR-20",
+      "title": "Successful backup & restore retry after failures",
+      "status": "pass",
+      "durationMs": 367,
+      "detail": "Retry bkp_20261231114617_b2d456f4 verified & restored"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "dbEngine": "sqlite",
+  "suite": "LARGE-DB-BENCH",
+  "generatedAt": "2026-12-31T11:46:45.878Z",
+  "nodeVersion": "v24.24.0",
+  "sizes": [
+    100000,
+    1000000
+  ],
+  "reports": [
+    {
+      "dbEngine": "sqlite",
+      "targetRows": 100000,
+      "actualRowsBefore": 100000,
+      "actualRowsAfter": 100000,
+      "sha256Before": "db9d1dc158835c90508af0e50df995b53cabf7caa3a045891f62ff3144a6eac7",
+      "sha256After": "db9d1dc158835c90508af0e50df995b53cabf7caa3a045891f62ff3144a6eac7",
+      "integrityVerified": true,
+      "dbSizeBytes": 19025920,
+      "archiveSizeBytes": 1712214,
+      "compressionRatio": 11.11,
+      "backupMs": 350,
+      "restoreMs": 365,
+      "verifyMs": 27,
+      "backupRowsPerSec": 285714,
+      "restoreRowsPerSec": 273973,
+      "peakRssBytes": 346554368,
+      "peakRssMiB": 330.5,
+      "peakHeapMiB": 85.1,
+      "peakTmpMiB": 16.4,
+      "backupCpuMs": 404,
+      "eventLoopP95Ms": 27.59
+    },
+    {
+      "dbEngine": "sqlite",
+      "targetRows": 1000000,
+      "actualRowsBefore": 1000000,
+      "actualRowsAfter": 1000000,
+      "sha256Before": "a11fce370a7cc2c7305f50966c1be93379a916bc7cdc3b0455f754084769e485",
+      "sha256After": "a11fce370a7cc2c7305f50966c1be93379a916bc7cdc3b0455f754084769e485",
+      "integrityVerified": true,
+      "dbSizeBytes": 187998208,
+      "archiveSizeBytes": 17091503,
+      "compressionRatio": 11,
+      "backupMs": 7812,
+      "restoreMs": 2579,
+      "verifyMs": 195,
+      "backupRowsPerSec": 128008,
+      "restoreRowsPerSec": 387747,
+      "peakRssBytes": 568246272,
+      "peakRssMiB": 541.9,
+      "peakHeapMiB": 161.3,
+      "peakTmpMiB": 164.9,
+      "backupCpuMs": 3007,
+      "eventLoopP95Ms": 23.82
+    }
+  ]
+}

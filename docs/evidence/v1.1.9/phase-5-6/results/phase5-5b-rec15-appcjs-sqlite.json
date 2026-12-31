@@ -1,0 +1,43 @@
+{
+  "dbEngine": "sqlite",
+  "suite": "REC-15-APPCJS",
+  "total": 4,
+  "passed": 4,
+  "failed": 0,
+  "genuineSigkillPassed": 2,
+  "syntheticNegativePassed": 2,
+  "results": [
+    {
+      "id": "APP-REC-CRASH-INTACT",
+      "kind": "genuine-sigkill",
+      "title": "Real SIGKILL mid record_restore -> node app.cjs -> authenticated HTTP recovery",
+      "status": "pass",
+      "durationMs": 3014,
+      "detail": "SIGKILL pid=32666 -> genuine journal (rst_1798717592437_6de06fe9) -> HTTP recovery 200 -> State B intact"
+    },
+    {
+      "id": "APP-REC-CRASH-TORN",
+      "kind": "genuine-sigkill",
+      "title": "Real SIGKILL when administrators genuinely dropped mid-DDL -> node app.cjs auto-recovery",
+      "status": "pass",
+      "durationMs": 1780,
+      "detail": "SIGKILL pid=32694 mid real DROP administrators (ZERO manual drop) -> auto-recovered -> State B intact"
+    },
+    {
+      "id": "APP-REC-SYNTH-01",
+      "kind": "synthetic-negative",
+      "title": "Invalid safety backup fails safely & keeps maintenance enabled",
+      "status": "pass",
+      "durationMs": 266,
+      "detail": "Invalid safety backup kept public / at HTTP 503 maintenance safely"
+    },
+    {
+      "id": "APP-REC-SYNTH-02",
+      "kind": "synthetic-negative",
+      "title": "Bounded retry cap (retryCount=3) stays safely in maintenance",
+      "status": "pass",
+      "durationMs": 267,
+      "detail": "retryCount=3 refused auto-loop & kept maintenance 503 active"
+    }
+  ]
+}
