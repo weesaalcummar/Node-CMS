@@ -85,7 +85,10 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
     const shortName = tbl.slice(prefix.length);
     if (VOLATILE_TABLES.has(shortName)) continue;
     try {
-      schemaDdls[shortName] = (await db.exportSchemaDdl(tbl)).replace(/\s+/g, ' ').trim();
+      schemaDdls[shortName] = (await db.exportSchemaDdl(tbl))
+        .replace(/\s+AUTO_INCREMENT=\d+/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     } catch {
       schemaDdls[shortName] = '';
     }
