@@ -515,6 +515,15 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       }
 
       const staged = await ctx.updateEngine.inspectAndStagePackage(tempUploadPath, origName);
+      const pluginCompat = checkCmsCompatibility(ctx.pluginPackages, staged.manifest.version);
+      if (!pluginCompat.compatible) {
+        staged.compatibility.compatible = false;
+        for (const p of pluginCompat.incompatible) {
+          staged.compatibility.reasons.push(
+            `Incompatible active plugin: ${p.pluginId}@${p.version} (${p.reason})`
+          );
+        }
+      }
       await ctx.audit.log({
         eventType: 'update.package_staged',
         actorEmail: session.email,
@@ -608,6 +617,16 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     await ctx.sessions.markReauthVerified(session.idHash);
 
     try {
+      const stagedCheck = ctx.updateEngine.getStagedPackage(stagedId);
+      if (stagedCheck) {
+        const pluginCompat = checkCmsCompatibility(ctx.pluginPackages, stagedCheck.manifest.version);
+        if (!pluginCompat.compatible && body.override_plugin_compat !== 'yes') {
+          const names = pluginCompat.incompatible.map((p) => `${p.pluginId}@${p.version} (${p.reason})`).join('; ');
+          return reply.code(400).view('updates/partials/package-error.njk', {
+            error: `Update blocked by incompatible active plugin(s): ${names}. Update or deactivate them first.`,
+          });
+        }
+      }
       const jobId = await ctx.updateEngine.startUpdateJob(stagedId, session.email);
       const job = await ctx.updateEngine.getJob(jobId);
       const logs = await ctx.updateEngine.getJobLogs(jobId);
