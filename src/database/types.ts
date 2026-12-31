@@ -74,6 +74,14 @@ export interface DatabaseAdapter {
   commit(): Promise<void>;
   rollback(): Promise<void>;
   withTransaction<T>(fn: (tx: DatabaseAdapter) => Promise<T>): Promise<T>;
+  /**
+   * Executes `fn` against a dedicated, isolated point-in-time consistent read snapshot connection.
+   * On MariaDB/MySQL (InnoDB), reserves a dedicated pooled connection and runs
+   * `START TRANSACTION WITH CONSISTENT SNAPSHOT`, binding all reads/streams to that connection.
+   * On file-backed SQLite, opens an isolated read-only connection with a read transaction.
+   * Guarantees commit/rollback and connection release on success, error, or cancellation.
+   */
+  withConsistentSnapshot?<T>(fn: (snapDb: DatabaseAdapter) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 

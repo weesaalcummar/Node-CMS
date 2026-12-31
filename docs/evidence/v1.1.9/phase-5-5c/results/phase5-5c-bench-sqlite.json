@@ -1,7 +1,7 @@
 {
   "dbEngine": "sqlite",
   "suite": "LARGE-DB-BENCH",
-  "generatedAt": "2026-12-31T11:16:00.700Z",
+  "generatedAt": "2026-12-31T11:33:06.674Z",
   "nodeVersion": "v24.24.0",
   "sizes": [
     1000000
@@ -16,19 +16,19 @@
       "sha256After": "a11fce370a7cc2c7305f50966c1be93379a916bc7cdc3b0455f754084769e485",
       "integrityVerified": true,
       "dbSizeBytes": 187998208,
-      "archiveSizeBytes": 17091473,
+      "archiveSizeBytes": 17091505,
       "compressionRatio": 11,
-      "backupMs": 4031,
-      "restoreMs": 4401,
-      "verifyMs": 423,
-      "backupRowsPerSec": 248077,
-      "restoreRowsPerSec": 227221,
-      "peakRssBytes": 450707456,
-      "peakRssMiB": 429.8,
-      "peakHeapMiB": 140.5,
+      "backupMs": 7682,
+      "restoreMs": 2560,
+      "verifyMs": 187,
+      "backupRowsPerSec": 130174,
+      "restoreRowsPerSec": 390625,
+      "peakRssBytes": 528285696,
+      "peakRssMiB": 503.8,
+      "peakHeapMiB": 175.4,
       "peakTmpMiB": 164.9,
-      "backupCpuMs": 4697,
-      "eventLoopP95Ms": 24.28
+      "backupCpuMs": 2801,
+      "eventLoopP95Ms": 23.87
     }
   ]
 }

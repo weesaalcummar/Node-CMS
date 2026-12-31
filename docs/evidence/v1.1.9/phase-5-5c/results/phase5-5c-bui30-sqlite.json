@@ -9,64 +9,64 @@
       "id": "BUI-01",
       "title": "Open Backup Administration",
       "status": "pass",
-      "durationMs": 148,
+      "durationMs": 83,
       "detail": "Backup Administration panel visible"
     },
     {
       "id": "BUI-02",
       "title": "Create database-only backup",
       "status": "pass",
-      "durationMs": 378,
-      "detail": "bkp_20261231111540_311db5c4"
+      "durationMs": 285,
+      "detail": "bkp_20261231113252_37000d80"
     },
     {
       "id": "BUI-03",
       "title": "Create configuration backup",
       "status": "pass",
-      "durationMs": 384,
-      "detail": "bkp_20261231111541_0c3a7dcd"
+      "durationMs": 234,
+      "detail": "bkp_20261231113252_d0faac1f"
     },
     {
       "id": "BUI-04",
       "title": "Create media backup",
       "status": "pass",
-      "durationMs": 332,
-      "detail": "bkp_20261231111541_7fa1c2c0"
+      "durationMs": 233,
+      "detail": "bkp_20261231113253_378bd0e0"
     },
     {
       "id": "BUI-05",
       "title": "Create plugin backup",
       "status": "pass",
-      "durationMs": 325,
-      "detail": "bkp_20261231111541_81a6078d"
+      "durationMs": 250,
+      "detail": "bkp_20261231113253_5e889c41"
     },
     {
       "id": "BUI-06",
       "title": "Create complete backup",
       "status": "pass",
-      "durationMs": 417,
-      "detail": "bkp_20261231111542_ddcd9658"
+      "durationMs": 267,
+      "detail": "bkp_20261231113253_7f376661"
     },
     {
       "id": "BUI-07",
       "title": "Create encrypted complete backup (State A)",
       "status": "pass",
-      "durationMs": 410,
-      "detail": "bkp_20261231111542_6903adea"
+      "durationMs": 283,
+      "detail": "bkp_20261231113253_6b7977e9"
     },
     {
       "id": "BUI-08",
       "title": "Verify backup integrity via browser",
       "status": "pass",
-      "durationMs": 229,
-      "detail": "bkp_20261231111542_6903adea verified"
+      "durationMs": 150,
+      "detail": "bkp_20261231113253_6b7977e9 verified"
     },
     {
       "id": "BUI-09",
       "title": "Download backup through browser",
       "status": "pass",
-      "durationMs": 8,
-      "detail": "Downloaded 97081 bytes"
+      "durationMs": 1,
+      "detail": "Downloaded 97028 bytes"
     },
     {
       "id": "BUI-10",
@@ -79,112 +79,112 @@
       "id": "BUI-11",
       "title": "Protect backup via browser",
       "status": "pass",
-      "durationMs": 209,
-      "detail": "bkp_20261231111542_6903adea protected"
+      "durationMs": 147,
+      "detail": "bkp_20261231113253_6b7977e9 protected"
     },
     {
       "id": "BUI-12",
       "title": "Reject deletion of protected backup",
       "status": "pass",
-      "durationMs": 218,
+      "durationMs": 134,
       "detail": "Protected backup deletion blocked"
     },
     {
       "id": "BUI-13",
       "title": "Unprotect backup via browser",
       "status": "pass",
-      "durationMs": 198,
-      "detail": "bkp_20261231111542_6903adea unprotected"
+      "durationMs": 149,
+      "detail": "bkp_20261231113253_6b7977e9 unprotected"
     },
     {
       "id": "BUI-14",
       "title": "Delete eligible backup via browser",
       "status": "pass",
-      "durationMs": 333,
-      "detail": "bkp_20261231111541_81a6078d deleted"
+      "durationMs": 233,
+      "detail": "bkp_20261231113253_5e889c41 deleted"
     },
     {
       "id": "BUI-15",
       "title": "Protect sole remaining backup guard verified",
       "status": "pass",
-      "durationMs": 134,
+      "durationMs": 86,
       "detail": "5 recovery snapshots retained"
     },
     {
       "id": "BUI-16",
       "title": "Configure scheduled backup via browser",
       "status": "pass",
-      "durationMs": 231,
+      "durationMs": 195,
       "detail": "Schedule configured"
     },
     {
       "id": "BUI-17",
       "title": "Execute actual scheduled backup via run-due endpoint",
       "status": "pass",
-      "durationMs": 237,
-      "detail": "Scheduled backup executed: bkp_20261231111544_43cea762"
+      "durationMs": 186,
+      "detail": "Scheduled backup executed: bkp_20261231113255_9d8babfa"
     },
     {
       "id": "BUI-18",
       "title": "Verify retention pruning ran and preserved protected backup",
       "status": "pass",
-      "durationMs": 420,
-      "detail": "Protected bkp_20261231111540_311db5c4 survived; retained 4 snapshot(s) (keepCount=3)"
+      "durationMs": 350,
+      "detail": "Protected bkp_20261231113252_37000d80 survived; retained 4 snapshot(s) (keepCount=3)"
     },
     {
       "id": "BUI-19",
       "title": "Verify backup storage usage displayed",
       "status": "pass",
-      "durationMs": 65,
+      "durationMs": 32,
       "detail": "Storage usage & free space displayed"
     },
     {
       "id": "BUI-20",
       "title": "Reject unauthorized tenant viewer from Backup Administration",
       "status": "pass",
-      "durationMs": 269,
+      "durationMs": 188,
       "detail": "Tenant viewer blocked (403)"
     },
     {
       "id": "BUI-21",
       "title": "Reject incorrect restoration password",
       "status": "pass",
-      "durationMs": 138,
+      "durationMs": 100,
       "detail": "Wrong password rejected (403)"
     },
     {
       "id": "BUI-22",
       "title": "Cancel restoration safely (missing confirmation/password)",
       "status": "pass",
-      "durationMs": 138,
+      "durationMs": 102,
       "detail": "Empty password cancelled cleanly (403)"
     },
     {
       "id": "BUI-23",
       "title": "Restore database-only backup via Chromium with changed data verification",
       "status": "pass",
-      "durationMs": 338,
-      "detail": "DB-only bkp_20261231111540_311db5c4 restored & verified State A Enterprise"
+      "durationMs": 211,
+      "detail": "DB-only bkp_20261231113252_37000d80 restored & verified State A Enterprise"
     },
     {
       "id": "BUI-24",
       "title": "Restore encrypted complete State A backup via browser",
       "status": "pass",
-      "durationMs": 405,
-      "detail": "Restored bkp_20261231111542_6903adea, safety=bkp_20261231111546_d2a1dd5e"
+      "durationMs": 273,
+      "detail": "Restored bkp_20261231113253_6b7977e9, safety=bkp_20261231113256_098080f9"
     },
     {
       "id": "BUI-25",
       "title": "Verify automatic pre-restore safety backup created",
       "status": "pass",
       "durationMs": 0,
-      "detail": "bkp_20261231111546_d2a1dd5e"
+      "detail": "bkp_20261231113256_098080f9"
     },
     {
       "id": "BUI-26",
       "title": "Verify restored State A tenant & organization records",
       "status": "pass",
-      "durationMs": 24,
+      "durationMs": 17,
       "detail": "State A Enterprise restored"
     },
     {
@@ -198,22 +198,22 @@
       "id": "BUI-28",
       "title": "Verify maintenance exit and fresh Chromium login",
       "status": "pass",
-      "durationMs": 181,
+      "durationMs": 147,
       "detail": "Maintenance exited & fresh login succeeded"
     },
     {
       "id": "BUI-29",
       "title": "Restore pre-restore safety backup back to State B",
       "status": "pass",
-      "durationMs": 369,
+      "durationMs": 201,
       "detail": "State B restored from pre-restore safety backup"
     },
     {
       "id": "BUI-30",
       "title": "Repeat complete backup, mutation, restoration & integrity verification cycle",
       "status": "pass",
-      "durationMs": 985,
-      "detail": "Repeat cycle bkp_20261231111547_2837f8aa backed up, mutated, restored & verified"
+      "durationMs": 656,
+      "detail": "Repeat cycle bkp_20261231113257_d9fd781d backed up, mutated, restored & verified"
     }
   ]
 }

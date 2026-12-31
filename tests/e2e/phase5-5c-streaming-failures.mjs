@@ -285,7 +285,7 @@ async function run() {
       return 'Second concurrent restore rejected cleanly';
     });
 
-    // STR-12: Consistent snapshot integrity across related parent/child tables during concurrent writes
+    // STR-12: Strict bidirectional point-in-time consistency across related tables during concurrent writes
     await record('STR-12', 'Consistent snapshot across related tables during concurrent writes', async () => {
       const writeLoop = (async () => {
         for (let i = 100; i < 140; i++) {
@@ -301,35 +301,49 @@ async function run() {
       const orphans = await db.query(
         `SELECT COUNT(*) AS cnt FROM ${q(childTbl)} c LEFT JOIN ${q(parentTbl)} p ON c.parent_id = p.id WHERE p.id IS NULL`
       );
-      assert.equal(Number(orphans.rows[0]?.cnt || 0), 0, 'Consistent snapshot violation: orphan child rows detected!');
-      return `Verified live snapshot ${b.backup_id} (0 orphan children)`;
+      const tornParents = await db.query(
+        `SELECT COUNT(*) AS cnt FROM ${q(parentTbl)} p LEFT JOIN ${q(childTbl)} c ON c.parent_id = p.id WHERE p.id >= 100 AND c.id IS NULL`
+      );
+      assert.equal(Number(orphans.rows[0]?.cnt || 0), 0, 'Snapshot violation: orphan child rows detected!');
+      assert.equal(Number(tornParents.rows[0]?.cnt || 0), 0, 'Snapshot violation: parent committed without child!');
+      return `Verified live MVCC/WAL snapshot ${b.backup_id} (0 orphans, 0 torn parents)`;
     });
 
-    // STR-13: Interrupt actual disposable DB connection during streaming backup and verify safe recovery
-    await record('STR-13', 'Actual DB connection interruption mid-stream fails safely & recovers', async () => {
+    // STR-13: GENUINE interruption of the dedicated snapshot database connection mid-stream (NO simulated throw)
+    await record('STR-13', 'Real dedicated snapshot connection closed mid-stream fails safely & recovers', async () => {
       const before = (await ctx.backupService.listBackups(100)).length;
-      const origStream = db.streamTableRows?.bind(db);
-      let tripped = false;
-      db.streamTableRows = async (tblName, batchSize, onBatch) => {
-        if (!tripped && tblName === parentTbl) {
-          tripped = true;
-          throw new Error('ECONNRESET: Simulated mid-stream disposable DB connection drop');
-        }
-        return origStream ? origStream(tblName, batchSize, onBatch) : 0;
+      const origSnap = db.withConsistentSnapshot.bind(db);
+      let interrupted = false;
+      db.withConsistentSnapshot = async (fn) => {
+        return await origSnap(async (snapDb) => {
+          const origStream = snapDb.streamTableRows.bind(snapDb);
+          snapDb.streamTableRows = async (tblName, batchSize, onBatch) => {
+            if (!interrupted && tblName === parentTbl) {
+              interrupted = true;
+              // Destroy/close the real underlying driver connection mid-stream!
+              await snapDb.close();
+            }
+            return await origStream(tblName, batchSize, onBatch);
+          };
+          return await fn(snapDb);
+        });
       };
       let failed = false;
+      let errMsg = '';
       try {
         await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
       } catch (e) {
-        failed = /ECONNRESET/i.test(String(e));
+        failed = true;
+        errMsg = e instanceof Error ? e.message : String(e);
       } finally {
-        if (origStream) db.streamTableRows = origStream;
+        db.withConsistentSnapshot = origSnap;
       }
-      assert.equal(failed, true, 'Expected mid-stream DB drop to abort backup');
+      assert.equal(interrupted, true, 'Expected real snapshot connection to be interrupted');
+      assert.equal(failed, true, 'Expected closed snapshot connection to abort backup loudly');
       assert.equal((await ctx.backupService.listBackups(100)).length, before, 'No corrupt backup entry may be registered');
       const recovered = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
       assert.equal((await ctx.backupService.verifyBackupById(recovered.backup_id)).ok, true);
-      return `Mid-stream drop aborted safely; recovery backup ${recovered.backup_id} verified`;
+      return `Real driver error (${errMsg.slice(0, 48)}) aborted safely; recovered ${recovered.backup_id}`;
     });
 
     // STR-14: Invalid/incompatible schema archive

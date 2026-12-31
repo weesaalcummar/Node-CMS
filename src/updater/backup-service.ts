@@ -501,120 +501,119 @@ export class BackupService {
       emitProgress('Preparing backup', 'running', null, 0, null, true);
       if (params.onStage) await params.onStage('preparing', { backupId, category });
 
-      const allTables = includeDb ? await db.listTables() : [];
-      const allViews = includeDb ? await db.listViews() : [];
       const indexes: Record<string, string[]> = {};
       const rowCounts: Record<string, number> = {};
       const tableChecksums: Record<string, string> = {};
+      let allTables: string[] = [];
+      let allViews: Array<{ name: string; sql: string }> = [];
       let totalRows = 0;
-
-      // Best-effort total row estimate for accurate percentage (never fabricated)
       let estimatedTotalRows: number | null = null;
-      if (includeDb && allTables.length > 0) {
-        let sum = 0;
-        let okCount = true;
-        for (const tbl of allTables) {
-          try {
-            const safe = validateSafeIdentifier(tbl);
-            const qt = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
-            const cRes = await db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${qt}`);
-            sum += Number(cRes.rows[0]?.cnt || 0);
-          } catch {
-            okCount = false;
-            break;
-          }
+      let dumpChecksum = '';
+
+      if (includeDb) {
+        if (typeof db.withConsistentSnapshot !== 'function') {
+          throw new Error('Database adapter does not implement dedicated-connection withConsistentSnapshot().');
         }
-        if (okCount) estimatedTotalRows = sum;
-      }
+        // ALL table discovery, row counting, schema DDL, index/view listing, and streaming reads
+        // execute strictly inside a single dedicated consistent snapshot connection.
+        // Snapshot creation failures propagate loudly (never silently ignored).
+        await db.withConsistentSnapshot(async (snapDb) => {
+          allTables = await snapDb.listTables();
+          allViews = await snapDb.listViews();
 
-      emitProgress('Reading database', 'running', null, 0, estimatedTotalRows, true);
-      if (params.onStage) await params.onStage('streaming_db', { tableCount: allTables.length });
-
-      // Stream database tables directly to NDJSON temp file under a consistent point-in-time snapshot
-      // On MariaDB/MySQL (InnoDB), START TRANSACTION WITH CONSISTENT SNAPSHOT gives a true MVCC snapshot
-      // across concurrent writers. On single-connection SQLite, avoid opening a transaction that would
-      // collide with concurrent in-process writers calling BEGIN on the same handle.
-      let snapshotTxOpen = false;
-      try {
-        if (includeDb && db.driver === 'mariadb') {
-          await db.executeDdl('START TRANSACTION WITH CONSISTENT SNAPSHOT');
-          snapshotTxOpen = true;
-        }
-      } catch {
-        snapshotTxOpen = false;
-      }
-
-      const ndjsonStream = fs.createWriteStream(ndjsonTmpPath, { mode: 0o600, highWaterMark: 64 * 1024 });
-      const ndjsonHash = crypto.createHash('sha256');
-      const writeNdjson = async (obj: NdjsonLine) => {
-        const line = JSON.stringify(obj) + '\n';
-        ndjsonHash.update(line);
-        await writeLineBackpressure(ndjsonStream, line);
-      };
-
-      const streamFinished = new Promise<void>((resolve, reject) => {
-        ndjsonStream.once('finish', () => resolve());
-        ndjsonStream.once('error', reject);
-      });
-
-      try {
-        for (const tbl of allTables) {
-          const safe = validateSafeIdentifier(tbl);
-          const ddl = await db.exportSchemaDdl(safe);
-          const tblIndexes = await db.listIndexes(safe);
-          const idxNames = tblIndexes.map((idx) => idx.name);
-          indexes[safe] = idxNames;
-
-          await writeNdjson({ type: 'table_start', name: safe, ddl, indexes: idxNames });
-
-          const tblHash = crypto.createHash('sha256');
-          let tblRows = 0;
-          let cols: string[] | null = null;
-
-          await this.streamTableBatches(db, safe, DEFAULT_BACKUP_BATCH_SIZE, async (batch) => {
-            if (batch.length === 0) return;
-            if (!cols) {
-              cols = Object.keys(batch[0]!).map((c) => validateSafeIdentifier(c));
-            }
-            const encodedRows: unknown[][] = new Array(batch.length);
-            for (let i = 0; i < batch.length; i++) {
-              const r = batch[i]!;
-              const vals = new Array(cols.length);
-              for (let c = 0; c < cols.length; c++) {
-                vals[c] = encodeDbValue(r[cols[c]!]);
+          if (allTables.length > 0) {
+            let sum = 0;
+            let okCount = true;
+            for (const tbl of allTables) {
+              try {
+                const safe = validateSafeIdentifier(tbl);
+                const qt = snapDb.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
+                const cRes = await snapDb.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${qt}`);
+                sum += Number(cRes.rows[0]?.cnt || 0);
+              } catch {
+                okCount = false;
+                break;
               }
-              encodedRows[i] = vals;
             }
-            const lineObj: NdjsonLine = { type: 'rows', table: safe, cols, rows: encodedRows };
-            const line = JSON.stringify(lineObj) + '\n';
-            tblHash.update(line);
+            if (okCount) estimatedTotalRows = sum;
+          }
+
+          emitProgress('Reading database', 'running', null, 0, estimatedTotalRows, true);
+          if (params.onStage) await params.onStage('streaming_db', { tableCount: allTables.length });
+
+          const ndjsonStream = fs.createWriteStream(ndjsonTmpPath, { mode: 0o600, highWaterMark: 64 * 1024 });
+          const ndjsonHash = crypto.createHash('sha256');
+          const writeNdjson = async (obj: NdjsonLine) => {
+            const line = JSON.stringify(obj) + '\n';
             ndjsonHash.update(line);
             await writeLineBackpressure(ndjsonStream, line);
-            tblRows += batch.length;
-            totalRows += batch.length;
-            emitProgress('Processing tables', 'running', safe, totalRows, estimatedTotalRows);
+          };
+          const streamFinished = new Promise<void>((resolve, reject) => {
+            ndjsonStream.once('finish', () => resolve());
+            ndjsonStream.once('error', reject);
           });
 
-          const tblSha = tblHash.digest('hex');
-          rowCounts[safe] = tblRows;
-          tableChecksums[safe] = tblSha;
-          await writeNdjson({ type: 'table_end', name: safe, rowCount: tblRows, sha256: tblSha });
-        }
+          try {
+            for (const tbl of allTables) {
+              const safe = validateSafeIdentifier(tbl);
+              const ddl = await snapDb.exportSchemaDdl(safe);
+              const tblIndexes = await snapDb.listIndexes(safe);
+              const idxNames = tblIndexes.map((idx) => idx.name);
+              indexes[safe] = idxNames;
 
-        for (const v of allViews) {
-          await writeNdjson({ type: 'view', name: validateSafeIdentifier(v.name), sql: v.sql });
-        }
-        await writeNdjson({ type: 'end', totalRows, totalTables: allTables.length });
-      } finally {
-        ndjsonStream.end();
-        if (snapshotTxOpen) {
-          try { await db.commit(); } catch { try { await db.rollback(); } catch {} }
-        }
+              await writeNdjson({ type: 'table_start', name: safe, ddl, indexes: idxNames });
+
+              const tblHash = crypto.createHash('sha256');
+              let tblRows = 0;
+              let cols: string[] | null = null;
+
+              await this.streamTableBatches(snapDb, safe, DEFAULT_BACKUP_BATCH_SIZE, async (batch) => {
+                if (batch.length === 0) return;
+                if (!cols) {
+                  cols = Object.keys(batch[0]!).map((c) => validateSafeIdentifier(c));
+                }
+                const encodedRows: unknown[][] = new Array(batch.length);
+                for (let i = 0; i < batch.length; i++) {
+                  const r = batch[i]!;
+                  const vals = new Array(cols.length);
+                  for (let c = 0; c < cols.length; c++) {
+                    vals[c] = encodeDbValue(r[cols[c]!]);
+                  }
+                  encodedRows[i] = vals;
+                }
+                const lineObj: NdjsonLine = { type: 'rows', table: safe, cols, rows: encodedRows };
+                const line = JSON.stringify(lineObj) + '\n';
+                tblHash.update(line);
+                ndjsonHash.update(line);
+                await writeLineBackpressure(ndjsonStream, line);
+                tblRows += batch.length;
+                totalRows += batch.length;
+                emitProgress('Processing tables', 'running', safe, totalRows, estimatedTotalRows);
+              });
+
+              const tblSha = tblHash.digest('hex');
+              rowCounts[safe] = tblRows;
+              tableChecksums[safe] = tblSha;
+              await writeNdjson({ type: 'table_end', name: safe, rowCount: tblRows, sha256: tblSha });
+            }
+
+            for (const v of allViews) {
+              await writeNdjson({ type: 'view', name: validateSafeIdentifier(v.name), sql: v.sql });
+            }
+            await writeNdjson({ type: 'end', totalRows, totalTables: allTables.length });
+          } finally {
+            ndjsonStream.end();
+          }
+          await streamFinished;
+          dumpChecksum = ndjsonHash.digest('hex');
+        });
+      } else {
+        const emptyEnd = JSON.stringify({ type: 'end', totalRows: 0, totalTables: 0 }) + '\n';
+        fs.writeFileSync(ndjsonTmpPath, emptyEnd, { mode: 0o600 });
+        dumpChecksum = sha256Buffer(Buffer.from(emptyEnd, 'utf8'));
       }
-      await streamFinished;
 
       let dumpPathForZip = ndjsonTmpPath;
-      let dumpChecksum = ndjsonHash.digest('hex');
 
       if (encrypt) {
         emitProgress('Encrypting', 'running', null, totalRows, estimatedTotalRows, true);
