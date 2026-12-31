@@ -301,6 +301,13 @@ async function loadSingleCompiledPlugin(
     const allowedAppPrefix = `/app/${manifest.pluginId}`;
     const allowedApiPrefix = `/api/v1/plugins/${manifest.pluginId}`;
     const menus: PluginRegisteredMenu[] = [];
+    const pendingRoutes: Array<{
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+      url: string;
+      routeKey: string;
+      handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown;
+    }> = [];
+    const pendingRouteKeys = new Set<string>();
     const safeTablePrefix = manifest.pluginId.replace(/[^a-z0-9]/g, '_').slice(0, 20);
 
     const sdk: PluginSdkContext = {
@@ -360,30 +367,11 @@ async function loadSingleCompiledPlugin(
           );
         }
         const routeKey = `${method}:${normalized}`;
-        if (registeredRouteKeys.has(routeKey)) {
+        if (registeredRouteKeys.has(routeKey) || pendingRouteKeys.has(routeKey)) {
           throw new Error(`Duplicate plugin route registration: ${routeKey}`);
         }
-        registeredRouteKeys.add(routeKey);
-
-        // Enforce server-side active status + per-tenant assignment on every plugin request
-        app.route({
-          method,
-          url: normalized,
-          handler: async (req, reply) => {
-            const currentPtr = pkgService.getPluginPointer(manifest.pluginId);
-            if (!currentPtr || currentPtr.status !== 'active') {
-              return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is currently inactive or disabled.` });
-            }
-            if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
-              const { activeTenant } = await resolveActiveTenant(req, ctx);
-              const enabled = await isPluginEnabledForTenant(ctx.dbManager.get(), activeTenant.tenant_id, manifest.pluginId);
-              if (!enabled) {
-                return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is not enabled for this tenant.` });
-              }
-            }
-            return await handler(req, reply);
-          },
-        });
+        pendingRouteKeys.add(routeKey);
+        pendingRoutes.push({ method, url: normalized, routeKey, handler });
       },
       registerMenu: (menu) => {
         menus.push({
@@ -421,6 +409,30 @@ async function loadSingleCompiledPlugin(
     const healthFn = mod.healthCheck || mod.default?.healthCheck;
     if (typeof healthFn === 'function') {
       await withTimeout(Promise.resolve(healthFn(sdk)), initTimeoutMs, `Plugin ${manifest.pluginId} healthCheck()`);
+    }
+
+    // Commit buffered routes ONLY after BOTH register() AND healthCheck() succeeded
+    // so a failing upgrade never leaves half-registered routes blocking auto-rollback!
+    for (const pr of pendingRoutes) {
+      registeredRouteKeys.add(pr.routeKey);
+      app.route({
+        method: pr.method,
+        url: pr.url,
+        handler: async (req, reply) => {
+          const currentPtr = pkgService.getPluginPointer(manifest.pluginId);
+          if (!currentPtr || currentPtr.status !== 'active') {
+            return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is currently inactive or disabled.` });
+          }
+          if (req.cmsSession && req.cmsSession.role !== 'super_admin') {
+            const { activeTenant } = await resolveActiveTenant(req, ctx);
+            const enabled = await isPluginEnabledForTenant(ctx.dbManager.get(), activeTenant.tenant_id, manifest.pluginId);
+            if (!enabled) {
+              return reply.code(403).send({ error: `Plugin "${manifest.pluginId}" is not enabled for this tenant.` });
+            }
+          }
+          return await pr.handler(req, reply);
+        },
+      });
     }
 
     // Verification succeeded — clear pendingVerification flag & mark upgrade journal completed

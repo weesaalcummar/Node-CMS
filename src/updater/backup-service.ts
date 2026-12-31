@@ -832,25 +832,52 @@ export class BackupService {
       }
 
       if (options?.restoreConfig !== false) {
-        await checkpoint('config_restore');
         const rawCfgBuf = files.get('config-snapshot.json');
         if (rawCfgBuf) {
           const cfgBuf = manifest.encrypted ? this.decryptBytes(rawCfgBuf) : rawCfgBuf;
           atomicWriteFile(this.paths.configFile, cfgBuf, 0o600);
         }
+        await checkpoint('config_restore', { configWritten: Boolean(rawCfgBuf) });
       }
 
-      await checkpoint('media_restore');
+      const mediaEntries = Array.from(files.keys()).filter((k) => k.startsWith('media/') && k.length > 6);
+      const mediaRootDir = path.join(this.paths.storageDir, 'media');
+      if (mediaEntries.length > 0 && fs.existsSync(mediaRootDir)) {
+        const expectedMediaRel = new Set(mediaEntries.map((e) => e.slice(6).replace(/\\/g, '/')));
+        const pruneOrphanMedia = (dir: string) => {
+          for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, ent.name);
+            if (ent.isDirectory()) {
+              pruneOrphanMedia(full);
+            } else {
+              const rel = path.relative(mediaRootDir, full).replace(/\\/g, '/');
+              if (!expectedMediaRel.has(rel)) {
+                try { fs.unlinkSync(full); } catch {}
+              }
+            }
+          }
+        };
+        pruneOrphanMedia(mediaRootDir);
+      }
+
+      let mediaWritten = 0;
       for (const [entryName, entryBuf] of files.entries()) {
         if (entryName.startsWith('media/') && entryName.length > 6) {
           const dest = resolveConfinedPath(path.join(this.paths.storageDir, 'media'), entryName.slice(6));
           fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
           atomicWriteFile(dest, entryBuf, 0o640);
+          mediaWritten++;
+          if (mediaWritten === 1) {
+            await checkpoint('media_restore', { file: entryName, mediaWritten });
+          }
         } else if (entryName.startsWith('plugins/') && entryName.length > 8) {
           const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), entryName.slice(8));
           fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
           atomicWriteFile(dest, entryBuf, 0o640);
         }
+      }
+      if (mediaWritten === 0) {
+        await checkpoint('media_restore', { mediaWritten: 0 });
       }
 
       await checkpoint('final_verify');
