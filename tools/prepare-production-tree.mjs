@@ -193,6 +193,7 @@ const prodPkg = {
     bhcms: 'node dist/src/cli/bhcms.js',
   },
   dependencies: pkg.dependencies || {},
+  ...(pkg.overrides ? { overrides: pkg.overrides } : {}),
 };
 fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(prodPkg, null, 2) + '\n');
 fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(outDir, 'package-lock.json'));

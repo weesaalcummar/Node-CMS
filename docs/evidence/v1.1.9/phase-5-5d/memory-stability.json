@@ -1,0 +1,147 @@
+{
+  "generatedAt": "2026-12-31T10:34:31.124Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "durationSec": 20,
+  "coldStartupMs": 251.97,
+  "totalOkRequests": 221281,
+  "totalFailedRequests": 0,
+  "samples": [
+    {
+      "elapsedSec": 0,
+      "rssMB": 153.83,
+      "okReqs": 1,
+      "failReqs": 0
+    },
+    {
+      "elapsedSec": 4,
+      "rssMB": 365.28,
+      "okReqs": 43447,
+      "failReqs": 0
+    },
+    {
+      "elapsedSec": 8,
+      "rssMB": 364.06,
+      "okReqs": 88047,
+      "failReqs": 0
+    },
+    {
+      "elapsedSec": 12,
+      "rssMB": 364.08,
+      "okReqs": 132973,
+      "failReqs": 0
+    },
+    {
+      "elapsedSec": 16,
+      "rssMB": 364.08,
+      "okReqs": 176569,
+      "failReqs": 0
+    }
+  ],
+  "restartCyclesCompleted": 20,
+  "avgRestartMs": 248,
+  "maxRestartMs": 249.23,
+  "restarts": [
+    {
+      "cycle": 1,
+      "startupMs": 247.94,
+      "rssMB": 144
+    },
+    {
+      "cycle": 2,
+      "startupMs": 247.04,
+      "rssMB": 148.95
+    },
+    {
+      "cycle": 3,
+      "startupMs": 249.03,
+      "rssMB": 148.97
+    },
+    {
+      "cycle": 4,
+      "startupMs": 247.75,
+      "rssMB": 148.73
+    },
+    {
+      "cycle": 5,
+      "startupMs": 248.26,
+      "rssMB": 149.13
+    },
+    {
+      "cycle": 6,
+      "startupMs": 248.38,
+      "rssMB": 148.88
+    },
+    {
+      "cycle": 7,
+      "startupMs": 247.32,
+      "rssMB": 148.39
+    },
+    {
+      "cycle": 8,
+      "startupMs": 247.53,
+      "rssMB": 148.8
+    },
+    {
+      "cycle": 9,
+      "startupMs": 248.7,
+      "rssMB": 149
+    },
+    {
+      "cycle": 10,
+      "startupMs": 246.96,
+      "rssMB": 149.03
+    },
+    {
+      "cycle": 11,
+      "startupMs": 248.88,
+      "rssMB": 149.23
+    },
+    {
+      "cycle": 12,
+      "startupMs": 248.37,
+      "rssMB": 144.25
+    },
+    {
+      "cycle": 13,
+      "startupMs": 246.69,
+      "rssMB": 144.7
+    },
+    {
+      "cycle": 14,
+      "startupMs": 248.64,
+      "rssMB": 149.22
+    },
+    {
+      "cycle": 15,
+      "startupMs": 249.23,
+      "rssMB": 148.66
+    },
+    {
+      "cycle": 16,
+      "startupMs": 246.5,
+      "rssMB": 148.94
+    },
+    {
+      "cycle": 17,
+      "startupMs": 248.22,
+      "rssMB": 149.33
+    },
+    {
+      "cycle": 18,
+      "startupMs": 247.22,
+      "rssMB": 148.92
+    },
+    {
+      "cycle": 19,
+      "startupMs": 248.47,
+      "rssMB": 148.84
+    },
+    {
+      "cycle": 20,
+      "startupMs": 248.96,
+      "rssMB": 149.02
+    }
+  ]
+}

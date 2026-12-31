@@ -1,0 +1,20 @@
+{
+  "phase": "5.5D",
+  "baseCommit": "609b1c3",
+  "cmsVersion": "1.1.8",
+  "generatedAt": "2026-12-31T10:37:30Z",
+  "dependencyAudit": {
+    "before": { "critical": 0, "high": 0, "moderate": 5, "low": 0, "total": 5 },
+    "after": { "critical": 0, "high": 0, "moderate": 0, "low": 0, "total": 0 },
+    "remediation": {
+      "nunjucks": "^3.2.4 -> ^3.2.5",
+      "overrides": { "glob": "15.0.20", "minimatch": "11.0.31" }
+    }
+  },
+  "unitTests": { "passed": 86, "failedDueToMissingReleaseZip": 3, "skippedLiveDb": 10, "securityRegressionNew": "2/2 passed" },
+  "httpBenchmarkFile": "http-benchmark-results.json",
+  "pluginScalabilityFile": "plugin-runtime-scalability.json",
+  "memoryStabilityFile": "memory-stability.json",
+  "dbQueryPlansFile": "db-query-plans-sqlite.json",
+  "sbomFile": "DEPENDENCY-SBOM.json"
+}
