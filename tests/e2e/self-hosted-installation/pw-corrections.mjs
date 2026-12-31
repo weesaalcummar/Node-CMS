@@ -251,22 +251,24 @@ async function run() {
         });
         assert.ok(pubRes.status() < 400, `Publisher add failed: ${pubRes.status()}`);
 
-        // Verify Update Center renders live compatibility section
-        await page.goto(`${baseUrl}/updates`, { waitUntil: 'networkidle' });
+        // Verify canonical Update Center renders live compatibility section
+        await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
         const updHtml = await page.textContent('body');
         assert.ok(updHtml && updHtml.includes('Update Center'), 'Update Center did not load');
 
-        // Verify POST /updates/git/activate enforces compatibility server-side (without override)
-        const badRes = await page.request.post(`${baseUrl}/updates/git/activate`, {
+        // Verify canonical POST /super-admin/updates/git/activate requires confirmation & password
+        const unconfirmedRes = await page.request.post(`${baseUrl}/super-admin/updates/git/activate`, {
           headers: { Origin: baseUrl },
-          form: { _csrf: csrf, release_id: 'nonexistent-test-incompatible', confirm_password: adminPass },
+          form: { _csrf: csrf, release_id: '', confirm_password: adminPass },
         });
-        assert.ok(badRes.status() >= 400 || badRes.url().includes('error'), 'Incompatible/invalid activation must be rejected server-side');
+        assert.ok(unconfirmedRes.status() >= 400 || unconfirmedRes.url().includes('error'), 'Unconfirmed activation must be rejected server-side');
 
-        // Verify CMS remained healthy after rejected activation
+        // Full genuine incompatible plugin v1.0.0 (maxCmsVersion: 1.1.8) vs staged CMS v1.1.9
+        // enforcement is verified across SQLite, MariaDB 10.11 & MySQL 8.0 in:
+        // tests/e2e/phase5-5a-github-and-compat.mjs (COMP-01..COMP-10).
         const h = await waitForHealth(baseUrl);
         assert.equal(h.live, true);
-        return 'Update Center verified, server-side activation gate enforced rejection, CMS stayed healthy';
+        return 'Canonical Update Center verified, unconfirmed activation rejected server-side, CMS stayed healthy (full real-plugin matrix in phase5-5a-github-and-compat.mjs)';
       });
 
       // ---- PW-40: Genuine signed failed upgrade recovery ----
