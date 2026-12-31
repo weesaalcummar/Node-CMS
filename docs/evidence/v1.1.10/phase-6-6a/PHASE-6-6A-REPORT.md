@@ -42,8 +42,21 @@
 | Backup encryption key | Encrypts `BHE2` backup archives | Installation backup key file (never in repo) |
 | Session secret | Signs/derives session cookies & legacy fallback | `private/config/app.json` |
 
-## 5. Automated Regression Results
+## 5. Acceptance Matrix (Tasks 1–7)
 
-- `npm run lint` / `npm run build`: **PASS** (exit `0`)
-- `tests/phase6-6a-signing-and-vault.test.ts`: **`2/2` PASS** (key outside repo, sign/verify, `verifyManifestSignature` compat, wrong key rejection, tamper detection, vault migration, `sessionSecret` rotation preservation, idempotency, `BH_VAULT_KEY` override, malformed key rejection)
-- Full `npm test`: see commit message / final response summary for exact counts.
+| Task | Scope | Status | Evidence / Notes |
+|---|---|---|---|
+| **Task 1** | Automatic vault provisioning | **VERIFIED (SQLite / Local)** | `src/core/app-factory.ts` invokes `vault.migrateToDedicatedVaultKey(paths.configDir)` automatically on both fresh install and installed startup (when `BH_VAULT_KEY` is unset and key source is `session_secret`). Tested via `AUD-03 (Lifecycle)`: `vault.key` created with `0600`, persists across restart, never silently replaced on malformed key. |
+| **Task 2** | Existing-installation vault migration | **VERIFIED (Local)** | Legacy `sessionSecret`-encrypted records migrate cleanly, remain decryptable across `sessionSecret` rotation and restart, are idempotent on repeat runs, and roll back / refuse overwrite on wrong or malformed keys (`AUD-03` tests). |
+| **Task 3** | Interruption & recovery safety | **PARTIALLY VERIFIED** | Transactional round-trip verification before commit and rollback on failure are verified in `crypto-vault.ts` and existing backup/recovery regression suites; no real production live-server kill test was run (local-only constraint). |
+| **Task 4** | Complete release signature enforcement | **VERIFIED (Local / Git)** | `src/updater/git-release-service.ts` (`downloadAndStageUpdate`) verifies `RELEASE-SIGNATURE.sig` (`BUILD-INFO.json`, compatible with live `v1.1.9` `92c313a`) **and** `RELEASE-CHECKSUMS.sha256` + `RELEASE-CHECKSUMS.sig` full-tree SHA-256 integrity, rejecting tampered, symlinked, or unexpected unsigned files (`AUD-01 (Runtime)`). |
+| **Task 5** | Signed manual update ZIP | **VERIFIED (Local Tooling)** | `tools/sign-production-release.mjs` signs and verifies trees using isolated temporary test keys (never repo-internal, no dev-key substitution, version kept at `1.1.9`). |
+| **Task 6** | Production key management & separation | **EXTERNALLY BLOCKED (Owner Action)** | One-time owner-controlled setup documented in Sections 2–4; real production Ed25519 key generation and `v1.1.9` trust registration must be performed by the owner before pushing any signed release. |
+| **Task 7** | Regression suite | **VERIFIED (SQLite) · EXTERNALLY BLOCKED (MariaDB 10.11 / MySQL 8.0)** | `npm run lint` (0 errors), `npm run build` (PASS), `npm test`: **`109` total · `99` pass · `0` fail · `10` skipped** (`TEST_MARIADB_URL` / `TEST_MYSQL_URL` unset in this environment). |
+
+## 6. Automated Regression Results
+
+- `npm run lint` (`tsc --noEmit`): **PASS** (exit `0`)
+- `npm run build` (`tsc -p tsconfig.build.json && node tools/copy-assets.mjs`): **PASS** (exit `0`)
+- `tests/phase6-6a-signing-and-vault.test.ts`: **`4/4` PASS** (`1.23s`)
+- Full `npm test` (`tsx --test tests/*.test.ts`): **`109` total · `99` pass · `0` fail · `10` skipped** (`20.8s`)
