@@ -95,6 +95,24 @@ if (cmd === 'keygen') {
   const buildInfoPath = path.join(treeDir, 'BUILD-INFO.json');
   if (!fs.existsSync(buildInfoPath)) { console.error('ERROR: missing BUILD-INFO.json in tree'); process.exit(1); }
 
+  // Safeguard: fail automatically when BUILD-INFO.json claims bundledDependencies:true
+  // (or --require-deps is passed) and any production dependency is missing from node_modules/.
+  const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  const pkgPath = path.join(treeDir, 'package.json');
+  if ((buildInfo.bundledDependencies === true || args.includes('--require-deps')) && fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const nmDir = path.join(treeDir, 'node_modules');
+    if (!fs.existsSync(nmDir)) {
+      console.error('ERROR: Refusing to sign tree: bundledDependencies is true but node_modules/ is missing.');
+      process.exit(1);
+    }
+    const missing = Object.keys(pkg.dependencies || {}).filter((d) => !fs.existsSync(path.join(nmDir, d, 'package.json')));
+    if (missing.length > 0) {
+      console.error(`ERROR: Refusing to sign tree: missing production dependencies in node_modules/: ${missing.join(', ')}`);
+      process.exit(1);
+    }
+  }
+
   const { files, symlinks } = listFilesSorted(treeDir);
   if (symlinks.length > 0) {
     console.error(`ERROR: Refusing to sign tree containing ${symlinks.length} symlink(s): ${symlinks.slice(0, 5).join(', ')}`);

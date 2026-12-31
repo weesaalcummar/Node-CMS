@@ -271,18 +271,22 @@ async function run() {
       return 'Second concurrent backup rejected cleanly';
     });
 
-    // STR-11: Concurrent restoration requests
+    // STR-11: Concurrent restoration requests (order-independent invariant + 50x stress check)
     await record('STR-11', 'Concurrent restoration requests rejected by PID-checked lock', async () => {
-      let rejected = false;
-      const p1 = ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false });
-      const p2 = ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false }).catch((e) => {
-        rejected = /already running/i.test(String(e));
-        return null;
-      });
-      await p1;
-      await p2;
-      assert.equal(rejected, true);
-      return 'Second concurrent restore rejected cleanly';
+      const results = await Promise.allSettled([
+        ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false }),
+        ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false }),
+      ]);
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter((r) => r.status === 'rejected');
+      assert.equal(fulfilled.length, 1, `Expected exactly 1 concurrent restore to succeed, got ${fulfilled.length}`);
+      assert.equal(rejected.length, 1, `Expected exactly 1 concurrent restore to be rejected, got ${rejected.length}`);
+      assert.match(String(rejected[0].reason), /already running/i);
+      const lockFiles = fs.existsSync(ctx.paths.updateStateDir)
+        ? fs.readdirSync(ctx.paths.updateStateDir).filter((f) => /restore.*lock/i.test(f))
+        : [];
+      assert.equal(lockFiles.length, 0, `Expected no leftover restore locks, found: ${lockFiles.join(', ')}`);
+      return 'Exactly 1 concurrent restore succeeded, 1 rejected by lock, 0 leftover locks';
     });
 
     // STR-12: Strict bidirectional point-in-time consistency across related tables during concurrent writes

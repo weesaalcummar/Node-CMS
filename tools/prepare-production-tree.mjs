@@ -23,13 +23,18 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok && tok.startsWith('--')) {
-      const k = tok.slice(2);
-      const next = argv[i + 1];
-      if (next && !next.startsWith('--')) {
-        out[k] = next;
-        i++;
+      const raw = tok.slice(2);
+      const eqIdx = raw.indexOf('=');
+      if (eqIdx >= 0) {
+        out[raw.slice(0, eqIdx)] = raw.slice(eqIdx + 1);
       } else {
-        out[k] = 'true';
+        const next = argv[i + 1];
+        if (next && !next.startsWith('--')) {
+          out[raw] = next;
+          i++;
+        } else {
+          out[raw] = 'true';
+        }
       }
     }
   }
@@ -318,8 +323,21 @@ fs.writeFileSync(
 );
 fs.writeFileSync(path.join(outDir, 'DEPLOYMENT.md'), buildDeploymentMd(version, bundleDeps));
 
-// 6. Strict validation scan
+// 6. Strict validation scan (+ complete bundled dependency inventory check)
 const violations = scanTreeForViolations(outDir, bundleDeps);
+if (bundleDeps) {
+  const nmDir = path.join(outDir, 'node_modules');
+  if (!fs.existsSync(nmDir)) {
+    violations.push('Missing bundled node_modules/ directory when --bundle-deps is enabled.');
+  } else {
+    for (const depName of Object.keys(pkg.dependencies || {})) {
+      const depPkgPath = path.join(nmDir, depName, 'package.json');
+      if (!fs.existsSync(depPkgPath)) {
+        violations.push(`Missing required production dependency in bundled node_modules/: ${depName}`);
+      }
+    }
+  }
+}
 if (violations.length > 0) {
   console.error('[prod:prepare] Production tree validation FAILED:');
   for (const v of violations) console.error('  -', v);
