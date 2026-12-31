@@ -101,7 +101,10 @@ export function computeInitials(name: string): string {
 const CONTEXT_CACHE_TTL_MS = 10_000;
 const MISSING_SETTING = Symbol('MISSING_SETTING');
 const settingsValueCache = new BoundedTtlMap<string, string | typeof MISSING_SETTING>(500, CONTEXT_CACHE_TTL_MS);
-const brandingRowCache = new BoundedTtlMap<string, BrandingDbRow | undefined>(250, CONTEXT_CACHE_TTL_MS);
+const brandingRowCache = new BoundedTtlMap<
+  string,
+  { row: BrandingDbRow | undefined; hasHeader: boolean; hasCollapse: boolean; hasFavicon: boolean }
+>(250, CONTEXT_CACHE_TTL_MS);
 const enterpriseMetaCache = new BoundedTtlMap<string, unknown>(500, CONTEXT_CACHE_TTL_MS);
 const requestViewDataCache = new WeakMap<FastifyRequest, Map<string, Promise<EnterpriseLayoutData>>>();
 const requestActiveTenantCache = new WeakMap<
@@ -282,10 +285,13 @@ interface BrandingDbRow {
   updated_at: string;
 }
 
-async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Promise<BrandingDbRow | undefined> {
+async function resolveTenantBrandingResolved(
+  ctx: AppContext,
+  tenantId: string
+): Promise<{ row: BrandingDbRow | undefined; hasHeader: boolean; hasCollapse: boolean; hasFavicon: boolean }> {
   const cacheKey = `${ctx.paths.appRoot}:${tenantId}`;
   const hit = brandingRowCache.get(cacheKey);
-  if (hit !== undefined || brandingRowCache.has(cacheKey)) {
+  if (hit !== undefined) {
     return hit;
   }
   const db = ctx.dbManager.get();
@@ -325,8 +331,14 @@ async function resolveTenantBrandingRow(ctx: AppContext, tenantId: string): Prom
       row = fallbackRes.rows[0];
     }
   }
-  brandingRowCache.set(cacheKey, row, CONTEXT_CACHE_TTL_MS);
-  return row;
+  const resolved = {
+    row,
+    hasHeader: Boolean(row && brandingSlotActive(ctx, tenantId, row.header_logo_file_id, row.header_logo_ref)),
+    hasCollapse: Boolean(row && brandingSlotActive(ctx, tenantId, row.collapse_logo_file_id, row.collapse_logo_ref)),
+    hasFavicon: Boolean(row && brandingSlotActive(ctx, tenantId, row.favicon_file_id, row.favicon_ref)),
+  };
+  brandingRowCache.set(cacheKey, resolved, CONTEXT_CACHE_TTL_MS);
+  return resolved;
 }
 
 export async function getPublicPrimaryBranding(ctx: AppContext, primaryTenantIdOverride?: string): Promise<EnterpriseBrandingState> {
@@ -348,13 +360,12 @@ export async function getPublicPrimaryBranding(ctx: AppContext, primaryTenantIdO
   if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
     return defaultState;
   }
-  const primaryId = primaryTenantIdOverride ?? (await getPrimaryTenantId(ctx.dbManager.get()));
-  const row = await resolveTenantBrandingRow(ctx, primaryId);
+  const primaryId =
+    primaryTenantIdOverride ??
+    (await cachedEnterpriseQuery(`${ctx.paths.appRoot}:primary_tenant_id`, () => getPrimaryTenantId(ctx.dbManager.get())));
+  const { row, hasHeader, hasCollapse, hasFavicon } = await resolveTenantBrandingResolved(ctx, primaryId);
   if (!row) return defaultState;
   const versionTag = encodeURIComponent(row.updated_at || '1');
-  const hasHeader = brandingSlotActive(ctx, primaryId, row.header_logo_file_id, row.header_logo_ref);
-  const hasCollapse = brandingSlotActive(ctx, primaryId, row.collapse_logo_file_id, row.collapse_logo_ref);
-  const hasFavicon = brandingSlotActive(ctx, primaryId, row.favicon_file_id, row.favicon_ref);
   const headerRef = hasHeader ? (row.header_logo_file_id || row.header_logo_ref || null) : null;
   const collapseRef = hasCollapse ? (row.collapse_logo_file_id || row.collapse_logo_ref || null) : null;
   const faviconRef = hasFavicon ? (row.favicon_file_id || row.favicon_ref || null) : null;
@@ -440,12 +451,9 @@ async function buildEnterpriseViewDataInternal(
 
   const activeTenantId = tenantInfo.activeTenant.tenant_id;
 
-  const brandingRow = await resolveTenantBrandingRow(ctx, activeTenantId);
+  const { row: brandingRow, hasHeader, hasCollapse, hasFavicon } = await resolveTenantBrandingResolved(ctx, activeTenantId);
   const versionTag = encodeURIComponent(brandingRow?.updated_at || '1');
   const encodedTenant = encodeURIComponent(activeTenantId);
-  const hasHeader = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.header_logo_file_id, brandingRow.header_logo_ref));
-  const hasCollapse = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.collapse_logo_file_id, brandingRow.collapse_logo_ref));
-  const hasFavicon = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.favicon_file_id, brandingRow.favicon_ref));
   const headerRef = hasHeader ? (brandingRow?.header_logo_file_id || brandingRow?.header_logo_ref || null) : null;
   const collapseRef = hasCollapse ? (brandingRow?.collapse_logo_file_id || brandingRow?.collapse_logo_ref || null) : null;
   const faviconRef = hasFavicon ? (brandingRow?.favicon_file_id || brandingRow?.favicon_ref || null) : null;
@@ -487,7 +495,16 @@ async function buildEnterpriseViewDataInternal(
           updated_at: string;
         }
       | undefined;
-    try {
+    if (session.adminMetaLoaded) {
+      meta = {
+        avatar_ref: session.avatarRef ?? null,
+        avatar_file_id: session.avatarFileId ?? null,
+        mfa_enabled: session.mfaEnabled ? 1 : 0,
+        oidc_provider: session.oidcProvider ?? null,
+        directory_apps_json: session.directoryAppsJson ?? null,
+        updated_at: session.adminUpdatedAt || '1',
+      };
+    } else try {
       const adminMeta = await db.query<{
         avatar_ref: string | null;
         avatar_file_id: string | null;

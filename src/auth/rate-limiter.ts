@@ -13,18 +13,33 @@ export class LoginRateLimiter {
     const cutoff = new Date(Date.now() - LOGIN_LOCKOUT_WINDOW_MS).toISOString();
     const normEmail = email.trim().toLowerCase();
 
-    const res = await db.query<{ cnt: number; oldest: string | null }>(
-      `SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
-         FROM ${db.table('login_attempts')}
-        WHERE (email = ? OR ip_address = ?)
-          AND succeeded = 0
-          AND attempted_at >= ?`,
-      [normEmail, ipAddress, cutoff]
-    );
+    // Split OR predicate into two parallel indexed lookups (avoids index_merge sort_union
+    // and prevents unrelated email/IP failures from falsely combining into a lockout).
+    const [emailRes, ipRes] = await Promise.all([
+      db.query<{ cnt: number; oldest: string | null }>(
+        `SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
+           FROM ${db.table('login_attempts')}
+          WHERE email = ?
+            AND succeeded = 0
+            AND attempted_at >= ?`,
+        [normEmail, cutoff]
+      ),
+      db.query<{ cnt: number; oldest: string | null }>(
+        `SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
+           FROM ${db.table('login_attempts')}
+          WHERE ip_address = ?
+            AND succeeded = 0
+            AND attempted_at >= ?`,
+        [ipAddress, cutoff]
+      ),
+    ]);
 
-    const count = Number(res.rows[0]?.cnt ?? 0);
+    const emailCnt = Number(emailRes.rows[0]?.cnt ?? 0);
+    const ipCnt = Number(ipRes.rows[0]?.cnt ?? 0);
+    const count = Math.max(emailCnt, ipCnt);
     if (count >= LOGIN_MAX_ATTEMPTS) {
-      const oldest = res.rows[0]?.oldest ? new Date(res.rows[0].oldest).getTime() : Date.now();
+      const oldestRaw = emailCnt >= ipCnt ? emailRes.rows[0]?.oldest : ipRes.rows[0]?.oldest;
+      const oldest = oldestRaw ? new Date(oldestRaw).getTime() : Date.now();
       const retryAfterMs = Math.max(1000, oldest + LOGIN_LOCKOUT_WINDOW_MS - Date.now());
       return {
         allowed: false,
@@ -43,18 +58,28 @@ export class LoginRateLimiter {
   public async record(email: string, ipAddress: string, succeeded: boolean): Promise<void> {
     const db = this.getDb();
     const normEmail = email.trim().toLowerCase();
+    const safeIp = ipAddress.slice(0, 64);
+
+    if (succeeded) {
+      // Disjoint succeeded predicates (insert succeeded=1, delete succeeded=0) run concurrently
+      await Promise.all([
+        db.query(
+          `INSERT INTO ${db.table('login_attempts')} (email, ip_address, succeeded, attempted_at)
+           VALUES (?, ?, 1, ?)`,
+          [normEmail, safeIp, new Date().toISOString()]
+        ),
+        db.query(
+          `DELETE FROM ${db.table('login_attempts')} WHERE email = ? AND ip_address = ? AND succeeded = 0`,
+          [normEmail, safeIp]
+        ),
+      ]);
+      return;
+    }
+
     await db.query(
       `INSERT INTO ${db.table('login_attempts')} (email, ip_address, succeeded, attempted_at)
-       VALUES (?, ?, ?, ?)`,
-      [normEmail, ipAddress.slice(0, 64), succeeded ? 1 : 0, new Date().toISOString()]
+       VALUES (?, ?, 0, ?)`,
+      [normEmail, safeIp, new Date().toISOString()]
     );
-
-    // Clear recent failed attempts on successful login for this email+ip pair
-    if (succeeded) {
-      await db.query(
-        `DELETE FROM ${db.table('login_attempts')} WHERE email = ? AND ip_address = ? AND succeeded = 0`,
-        [normEmail, ipAddress.slice(0, 64)]
-      );
-    }
   }
 }

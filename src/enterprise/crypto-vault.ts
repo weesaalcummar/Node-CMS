@@ -21,6 +21,8 @@ export interface SecretSummary {
 export class SecretsVaultService {
   private readonly getDb: () => DatabaseAdapter;
   private readonly getMasterSecret: () => string;
+  private cachedKeyFingerprint: string | null = null;
+  private cachedDerivedKey: Buffer | null = null;
 
   constructor(getDb: () => DatabaseAdapter, getMasterSecret: () => string) {
     this.getDb = getDb;
@@ -30,7 +32,14 @@ export class SecretsVaultService {
   private deriveKey(): Buffer {
     const envKey = process.env.BH_VAULT_KEY?.trim();
     const material = envKey && envKey.length >= 16 ? envKey : this.getMasterSecret();
-    return crypto.scryptSync(material, 'baskethunt-cms-vault-v1', 32);
+    const fingerprint = crypto.createHash('sha256').update(material, 'utf8').digest('hex');
+    if (this.cachedDerivedKey && this.cachedKeyFingerprint === fingerprint) {
+      return this.cachedDerivedKey;
+    }
+    const derived = crypto.scryptSync(material, 'baskethunt-cms-vault-v1', 32);
+    this.cachedKeyFingerprint = fingerprint;
+    this.cachedDerivedKey = derived;
+    return derived;
   }
 
   public encrypt(plaintext: string): { ciphertext: string; iv: string; authTag: string } {

@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../core/app-context.js';
 import { CMS_VERSION, PRODUCT_NAME } from '../core/constants.js';
-import { hashPassword, validatePasswordStrength, verifyPassword } from './password.js';
+import { hashPassword, validatePasswordStrength, verifyDummyPassword, verifyPassword } from './password.js';
 import {
   clearSessionCookie,
   ensurePreAuthCsrfCookie,
@@ -29,6 +29,7 @@ import {
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from '../enterprise/bootstrap.js';
 import {
   createAuthorizationRequest,
+  getOidcBannerState,
   getOidcState,
   handleOidcCallback,
 } from '../enterprise/oidc-service.js';
@@ -69,12 +70,7 @@ async function safeLoginBranding(ctx: AppContext) {
 
 async function safeOidcBanner(ctx: AppContext) {
   try {
-    const s = await getOidcState(ctx);
-    return {
-      enabled: s.enabled,
-      providerLabel: s.providerLabel,
-      preset: s.preset,
-    };
+    return await getOidcBannerState(ctx);
   } catch {
     return { enabled: false, providerLabel: 'Central OIDC', preset: 'baskethunt' };
   }
@@ -259,17 +255,24 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     );
 
     const admin = adminRes.rows[0];
-    const passwordValid = admin ? await verifyPassword(password, admin.password_hash) : false;
+    // Run identical-cost dummy scrypt verification when email does not exist to prevent
+    // timing-based account enumeration while keeping work factor (N=16384, r=8, p=1) unchanged.
+    const passwordValid = admin
+      ? await verifyPassword(password, admin.password_hash)
+      : await verifyDummyPassword(password);
 
     if (!admin || admin.status !== 'active' || !passwordValid) {
-      await ctx.rateLimiter.record(email, ip, false);
-      await ctx.audit.log({
-        eventType: 'auth.login_failed',
-        actorEmail: email,
-        ipAddress: ip,
-        summary: 'Failed administrator sign-in attempt',
-      });
-      const [activeBranding, oidcConfig] = await Promise.all([safeLoginBranding(ctx), safeOidcBanner(ctx)]);
+      const [activeBranding, oidcConfig] = await Promise.all([
+        safeLoginBranding(ctx),
+        safeOidcBanner(ctx),
+        ctx.rateLimiter.record(email, ip, false),
+        ctx.audit.log({
+          eventType: 'auth.login_failed',
+          actorEmail: email,
+          ipAddress: ip,
+          summary: 'Failed administrator sign-in attempt',
+        }),
+      ]);
       return reply.code(401).view('auth/login.njk', {
         title: `Sign In · ${PRODUCT_NAME}`,
         productName: PRODUCT_NAME,
@@ -316,24 +319,25 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       return reply.redirect('/login/mfa');
     }
 
-    const newSession = await ctx.sessions.create({
-      adminId: Number(admin.id),
-      ipAddress: ip,
-      userAgent: String(req.headers['user-agent'] || 'unknown'),
-      activeTenantId: ipGate.preferredTenantId,
-    });
-
-    await db.query(
-      `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
-      [new Date().toISOString(), admin.id]
-    );
-    await ctx.audit.log({
-      eventType: 'auth.login_success',
-      tenantId: ipGate.preferredTenantId || null,
-      actorEmail: admin.email,
-      ipAddress: ip,
-      summary: `${admin.role === 'super_admin' ? 'Super Admin' : 'User'} signed in via Local Directory`,
-    });
+    const [newSession] = await Promise.all([
+      ctx.sessions.create({
+        adminId: Number(admin.id),
+        ipAddress: ip,
+        userAgent: String(req.headers['user-agent'] || 'unknown'),
+        activeTenantId: ipGate.preferredTenantId,
+      }),
+      db.query(
+        `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
+        [new Date().toISOString(), admin.id]
+      ),
+      ctx.audit.log({
+        eventType: 'auth.login_success',
+        tenantId: ipGate.preferredTenantId || null,
+        actorEmail: admin.email,
+        ipAddress: ip,
+        summary: `${admin.role === 'super_admin' ? 'Super Admin' : 'User'} signed in via Local Directory`,
+      }),
+    ]);
 
     if (ipGate.preferredTenantId) {
       setTenantCookie(req, reply, ipGate.preferredTenantId);
@@ -450,24 +454,26 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     });
     if (!ipGate.allowed) return;
 
-    const newSession = await ctx.sessions.create({
-      adminId: Number(admin.id),
-      ipAddress: ip,
-      userAgent: String(req.headers['user-agent'] || 'unknown'),
-      oidcIdToken: tx.oidcIdToken,
-      activeTenantId: ipGate.preferredTenantId,
-    });
-    await db.query(
-      `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
-      [new Date().toISOString(), admin.id]
-    );
-    await ctx.audit.log({
-      eventType: 'auth.mfa_verified',
-      tenantId: ipGate.preferredTenantId || null,
-      actorEmail: admin.email,
-      ipAddress: ip,
-      summary: usedRecovery ? 'Completed sign-in using single-use MFA recovery code' : 'Completed sign-in with TOTP MFA verification',
-    });
+    const [newSession] = await Promise.all([
+      ctx.sessions.create({
+        adminId: Number(admin.id),
+        ipAddress: ip,
+        userAgent: String(req.headers['user-agent'] || 'unknown'),
+        oidcIdToken: tx.oidcIdToken,
+        activeTenantId: ipGate.preferredTenantId,
+      }),
+      db.query(
+        `UPDATE ${db.table('administrators')} SET last_login_at = ? WHERE id = ?`,
+        [new Date().toISOString(), admin.id]
+      ),
+      ctx.audit.log({
+        eventType: 'auth.mfa_verified',
+        tenantId: ipGate.preferredTenantId || null,
+        actorEmail: admin.email,
+        ipAddress: ip,
+        summary: usedRecovery ? 'Completed sign-in using single-use MFA recovery code' : 'Completed sign-in with TOTP MFA verification',
+      }),
+    ]);
     if (ipGate.preferredTenantId) {
       setTenantCookie(req, reply, ipGate.preferredTenantId);
     }
@@ -677,13 +683,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     requireValidCsrf(req, req.cmsSession?.csrfToken);
 
     if (req.cmsSession) {
-      await ctx.sessions.revokeByHash(req.cmsSession.idHash);
-      await ctx.audit.log({
-        eventType: 'auth.logout',
-        actorEmail: req.cmsSession.email,
-        ipAddress: getClientIp(req),
-        summary: 'Administrator signed out of current session',
-      });
+      await Promise.all([
+        ctx.sessions.revokeByHash(req.cmsSession.idHash),
+        ctx.audit.log({
+          eventType: 'auth.logout',
+          actorEmail: req.cmsSession.email,
+          ipAddress: getClientIp(req),
+          summary: 'Administrator signed out of current session',
+        }),
+      ]);
     }
     clearSessionCookie(req, reply);
     return reply.redirect('/login?message=logged_out');

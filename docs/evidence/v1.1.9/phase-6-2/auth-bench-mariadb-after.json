@@ -1,0 +1,860 @@
+{
+  "generatedAt": "2026-12-31T18:21:12.886Z",
+  "phase": "6.2",
+  "label": "after",
+  "dbEngine": "mariadb",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpus": 10,
+  "totalMemMB": 16384,
+  "profiler": {
+    "uvThreadpoolSize": "4 (default)",
+    "scryptParams": {
+      "N": 16384,
+      "r": 8,
+      "p": 1,
+      "keylen": 64
+    },
+    "scryptSingleMs": {
+      "count": 10,
+      "avg": 17.76,
+      "p50": 17.66,
+      "p95": 18.34,
+      "p99": 18.34,
+      "max": 18.34
+    },
+    "scryptConcurrent": {
+      "c4": {
+        "wallMs": 21.3,
+        "individual": {
+          "count": 4,
+          "avg": 20.7,
+          "p50": 20.86,
+          "p95": 21.23,
+          "p99": 21.23,
+          "max": 21.23
+        }
+      },
+      "c8": {
+        "wallMs": 39.19,
+        "individual": {
+          "count": 8,
+          "avg": 29.23,
+          "p50": 19.62,
+          "p95": 39.14,
+          "p99": 39.14,
+          "max": 39.14
+        }
+      },
+      "c12": {
+        "wallMs": 59.36,
+        "individual": {
+          "count": 12,
+          "avg": 39.27,
+          "p50": 39.2,
+          "p95": 59.3,
+          "p99": 59.3,
+          "max": 59.3
+        }
+      }
+    },
+    "traces": {
+      "getLoginCold": {
+        "name": "GET /login (cold)",
+        "status": 200,
+        "location": null,
+        "totalMs": 14.86,
+        "dbTotalMs": 4.37,
+        "queryCount": 4,
+        "queries": [
+          {
+            "sql": "SELECT tenant_id FROM bh_tenants WHERE is_primary = 1 ORDER BY id ASC LIMIT 1",
+            "ms": 0.989
+          },
+          {
+            "sql": "SELECT setting_value FROM bh_settings WHERE setting_key = ? LIMIT 1",
+            "ms": 1.233
+          },
+          {
+            "sql": "SELECT active_provider, central_status, central_provider, central_config_json FROM bh_detachable_modules WHERE",
+            "ms": 1.494
+          },
+          {
+            "sql": "SELECT theme_slug, primary_color, accent_color, logo_file_id, header_logo_ref, collapse_logo_ref, favicon_ref,",
+            "ms": 0.652
+          }
+        ]
+      },
+      "getLoginWarm": {
+        "name": "GET /login (warm)",
+        "status": 200,
+        "location": null,
+        "totalMs": 0.49,
+        "dbTotalMs": 0,
+        "queryCount": 0,
+        "queries": []
+      },
+      "postLoginSuperAdmin": {
+        "name": "POST /login (super_admin)",
+        "status": 302,
+        "location": "/super-admin",
+        "totalMs": 26.56,
+        "dbTotalMs": 10.07,
+        "queryCount": 8,
+        "queries": [
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE email = ? AND succeeded = 0 A",
+            "ms": 3.19
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE ip_address = ? AND succeeded ",
+            "ms": 3.201
+          },
+          {
+            "sql": "SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled FROM bh_admi",
+            "ms": 0.418
+          },
+          {
+            "sql": "DELETE FROM bh_login_attempts WHERE email = ? AND ip_address = ? AND succeeded = 0",
+            "ms": 0.585
+          },
+          {
+            "sql": "INSERT INTO bh_login_attempts (email, ip_address, succeeded, attempted_at) VALUES (?, ?, 1, ?)",
+            "ms": 0.763
+          },
+          {
+            "sql": "INSERT INTO bh_sessions (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, ",
+            "ms": 0.586
+          },
+          {
+            "sql": "INSERT INTO bh_audit_logs (event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at)",
+            "ms": 0.643
+          },
+          {
+            "sql": "UPDATE bh_administrators SET last_login_at = ? WHERE id = ?",
+            "ms": 0.688
+          }
+        ]
+      },
+      "getSuperAdminFirst": {
+        "name": "GET /super-admin (first)",
+        "status": 200,
+        "location": null,
+        "totalMs": 14.93,
+        "dbTotalMs": 11.1,
+        "queryCount": 10,
+        "queries": [
+          {
+            "sql": "SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at, s.oidc_id_token, s.ac",
+            "ms": 0.708
+          },
+          {
+            "sql": "SELECT VERSION() AS ver",
+            "ms": 0.624
+          },
+          {
+            "sql": "PING (SELECT VERSION())",
+            "ms": 0.63
+          },
+          {
+            "sql": "SELECT id, event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at FROM bh_audit_lo",
+            "ms": 1.053
+          },
+          {
+            "sql": "SELECT setting_value FROM bh_settings WHERE setting_key = ? LIMIT 1",
+            "ms": 0.951
+          },
+          {
+            "sql": "SELECT app_id, slug, name, description, launch_url, theme_slug, status FROM bh_applications WHERE app_id = ? L",
+            "ms": 1.454
+          },
+          {
+            "sql": "SELECT tenant_id, name, slug, status, is_primary, central_ref, contact_email, created_at FROM bh_tenants WHERE",
+            "ms": 1.94
+          },
+          {
+            "sql": "SELECT plugin_id, name, version, description FROM bh_plugins WHERE status = 'active' AND compliance_status = '",
+            "ms": 0.562
+          },
+          {
+            "sql": "SELECT module_key, name FROM bh_detachable_modules ORDER BY module_number",
+            "ms": 0.379
+          },
+          {
+            "sql": "SELECT (SELECT COUNT(*) FROM bh_plugins WHERE status = 'active') AS active_plugins, (SELECT COUNT(*) FROM bh_d",
+            "ms": 2.801
+          }
+        ]
+      },
+      "getSuperAdminWarm": {
+        "name": "GET /super-admin (warm)",
+        "status": 200,
+        "location": null,
+        "totalMs": 2.13,
+        "dbTotalMs": 2.54,
+        "queryCount": 6,
+        "queries": [
+          {
+            "sql": "SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at, s.oidc_id_token, s.ac",
+            "ms": 0.625
+          },
+          {
+            "sql": "SELECT VERSION() AS ver",
+            "ms": 0.303
+          },
+          {
+            "sql": "PING (SELECT VERSION())",
+            "ms": 0.307
+          },
+          {
+            "sql": "SELECT id, event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at FROM bh_audit_lo",
+            "ms": 0.392
+          },
+          {
+            "sql": "SELECT tenant_id, name, slug, status, is_primary, central_ref, contact_email, created_at FROM bh_tenants WHERE",
+            "ms": 0.439
+          },
+          {
+            "sql": "SELECT (SELECT COUNT(*) FROM bh_plugins WHERE status = 'active') AS active_plugins, (SELECT COUNT(*) FROM bh_d",
+            "ms": 0.475
+          }
+        ]
+      },
+      "postLoginTenantAdmin": {
+        "name": "POST /login (tenant_admin)",
+        "status": 302,
+        "location": "/admin/users",
+        "totalMs": 22.78,
+        "dbTotalMs": 6.02,
+        "queryCount": 11,
+        "queries": [
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE email = ? AND succeeded = 0 A",
+            "ms": 0.389
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE ip_address = ? AND succeeded ",
+            "ms": 0.406
+          },
+          {
+            "sql": "SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled FROM bh_admi",
+            "ms": 0.356
+          },
+          {
+            "sql": "DELETE FROM bh_login_attempts WHERE email = ? AND ip_address = ? AND succeeded = 0",
+            "ms": 0.521
+          },
+          {
+            "sql": "INSERT INTO bh_login_attempts (email, ip_address, succeeded, attempted_at) VALUES (?, ?, 1, ?)",
+            "ms": 0.688
+          },
+          {
+            "sql": "SELECT t.tenant_id, t.name, t.slug, t.status, t.is_primary, t.central_ref, t.contact_email, t.created_at FROM ",
+            "ms": 0.56
+          },
+          {
+            "sql": "SELECT policy_id, tenant_id, app_id, scope, rule_type, action, cidr_rule, label, enabled, created_by, created_",
+            "ms": 0.651
+          },
+          {
+            "sql": "SELECT * FROM bh_vpn_connections WHERE tenant_id = ? AND status = 'active' ORDER BY id ASC",
+            "ms": 0.769
+          },
+          {
+            "sql": "INSERT INTO bh_sessions (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, ",
+            "ms": 0.337
+          },
+          {
+            "sql": "INSERT INTO bh_audit_logs (event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at)",
+            "ms": 0.663
+          },
+          {
+            "sql": "UPDATE bh_administrators SET last_login_at = ? WHERE id = ?",
+            "ms": 0.68
+          }
+        ]
+      },
+      "getTenantAdminFirst": {
+        "name": "GET /admin/users (first)",
+        "status": 200,
+        "location": null,
+        "totalMs": 8.05,
+        "dbTotalMs": 1.75,
+        "queryCount": 4,
+        "queries": [
+          {
+            "sql": "SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at, s.oidc_id_token, s.ac",
+            "ms": 0.529
+          },
+          {
+            "sql": "SELECT t.tenant_id, t.name, t.slug, t.status, t.is_primary, t.central_ref, t.contact_email, t.created_at FROM ",
+            "ms": 0.326
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt FROM bh_tenant_memberships tm JOIN bh_administrators a ON a.id = tm.admin_id WHERE tm.t",
+            "ms": 0.36
+          },
+          {
+            "sql": "SELECT a.id, a.full_name, a.email, a.status, tm.role_slug FROM bh_tenant_memberships tm JOIN bh_administrators",
+            "ms": 0.536
+          }
+        ]
+      },
+      "getTenantAdminWarm": {
+        "name": "GET /admin/users (warm)",
+        "status": 200,
+        "location": null,
+        "totalMs": 1.9,
+        "dbTotalMs": 1.84,
+        "queryCount": 4,
+        "queries": [
+          {
+            "sql": "SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at, s.oidc_id_token, s.ac",
+            "ms": 0.534
+          },
+          {
+            "sql": "SELECT t.tenant_id, t.name, t.slug, t.status, t.is_primary, t.central_ref, t.contact_email, t.created_at FROM ",
+            "ms": 0.505
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt FROM bh_tenant_memberships tm JOIN bh_administrators a ON a.id = tm.admin_id WHERE tm.t",
+            "ms": 0.385
+          },
+          {
+            "sql": "SELECT a.id, a.full_name, a.email, a.status, tm.role_slug FROM bh_tenant_memberships tm JOIN bh_administrators",
+            "ms": 0.415
+          }
+        ]
+      },
+      "postLoginWrongPassword": {
+        "name": "POST /login (wrong_password)",
+        "status": 401,
+        "location": null,
+        "totalMs": 20.29,
+        "dbTotalMs": 2.01,
+        "queryCount": 5,
+        "queries": [
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE ip_address = ? AND succeeded ",
+            "ms": 0.423
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE email = ? AND succeeded = 0 A",
+            "ms": 0.443
+          },
+          {
+            "sql": "SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled FROM bh_admi",
+            "ms": 0.167
+          },
+          {
+            "sql": "INSERT INTO bh_audit_logs (event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at)",
+            "ms": 0.436
+          },
+          {
+            "sql": "INSERT INTO bh_login_attempts (email, ip_address, succeeded, attempted_at) VALUES (?, ?, 0, ?)",
+            "ms": 0.545
+          }
+        ]
+      },
+      "postLoginUnknownUser": {
+        "name": "POST /login (unknown_user)",
+        "status": 401,
+        "location": null,
+        "totalMs": 20.06,
+        "dbTotalMs": 2.29,
+        "queryCount": 5,
+        "queries": [
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE email = ? AND succeeded = 0 A",
+            "ms": 0.28
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE ip_address = ? AND succeeded ",
+            "ms": 0.289
+          },
+          {
+            "sql": "SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled FROM bh_admi",
+            "ms": 0.338
+          },
+          {
+            "sql": "INSERT INTO bh_login_attempts (email, ip_address, succeeded, attempted_at) VALUES (?, ?, 0, ?)",
+            "ms": 0.659
+          },
+          {
+            "sql": "INSERT INTO bh_audit_logs (event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at)",
+            "ms": 0.726
+          }
+        ]
+      },
+      "postLoginMfaStep1": {
+        "name": "POST /login (mfa_step1)",
+        "status": 302,
+        "location": "/login/mfa",
+        "totalMs": 38.31,
+        "dbTotalMs": 1.84,
+        "queryCount": 5,
+        "queries": [
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE email = ? AND succeeded = 0 A",
+            "ms": 0.268
+          },
+          {
+            "sql": "SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM bh_login_attempts WHERE ip_address = ? AND succeeded ",
+            "ms": 0.277
+          },
+          {
+            "sql": "SELECT id, full_name, email, password_hash, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled FROM bh_admi",
+            "ms": 0.179
+          },
+          {
+            "sql": "DELETE FROM bh_login_attempts WHERE email = ? AND ip_address = ? AND succeeded = 0",
+            "ms": 0.504
+          },
+          {
+            "sql": "INSERT INTO bh_login_attempts (email, ip_address, succeeded, attempted_at) VALUES (?, ?, 1, ?)",
+            "ms": 0.613
+          }
+        ]
+      },
+      "postLoginMfaStep2": {
+        "name": "POST /login/mfa (mfa_step2)",
+        "status": 302,
+        "location": "/super-admin",
+        "totalMs": 2.27,
+        "dbTotalMs": 2.5,
+        "queryCount": 5,
+        "queries": [
+          {
+            "sql": "SELECT id, email, role, status, mfa_secret_id, mfa_recovery_hashes_json FROM bh_administrators WHERE id = ? LI",
+            "ms": 0.622
+          },
+          {
+            "sql": "SELECT ciphertext, iv, auth_tag, status FROM bh_secrets_vault WHERE secret_id = ? LIMIT 1",
+            "ms": 0.407
+          },
+          {
+            "sql": "UPDATE bh_administrators SET last_login_at = ? WHERE id = ?",
+            "ms": 0.43
+          },
+          {
+            "sql": "INSERT INTO bh_sessions (id, admin_id, csrf_token, ip_address, user_agent, reauth_verified_at, oidc_id_token, ",
+            "ms": 0.52
+          },
+          {
+            "sql": "INSERT INTO bh_audit_logs (event_type, tenant_id, actor_email, ip_address, summary, metadata_json, created_at)",
+            "ms": 0.516
+          }
+        ]
+      }
+    }
+  },
+  "external": {
+    "startupMs": 249.34,
+    "scenarios": {
+      "super_admin_valid": {
+        "iterations": 20,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 20,
+          "avg": 20.7,
+          "p50": 20.72,
+          "p95": 21.77,
+          "p99": 22.99,
+          "max": 22.99
+        },
+        "dashboardMs": {
+          "count": 20,
+          "avg": 1.63,
+          "p50": 1.54,
+          "p95": 2.26,
+          "p99": 2.3,
+          "max": 2.3
+        },
+        "totalLoginToDashMs": {
+          "count": 20,
+          "avg": 22.39,
+          "p50": 22.33,
+          "p95": 24.15,
+          "p99": 24.86,
+          "max": 24.86
+        }
+      },
+      "tenant_admin_valid": {
+        "iterations": 20,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 20,
+          "avg": 20.26,
+          "p50": 20.21,
+          "p95": 20.97,
+          "p99": 21.32,
+          "max": 21.32
+        },
+        "dashboardMs": {
+          "count": 20,
+          "avg": 1.49,
+          "p50": 1.12,
+          "p95": 1.54,
+          "p99": 7.54,
+          "max": 7.54
+        },
+        "totalLoginToDashMs": {
+          "count": 20,
+          "avg": 21.8,
+          "p50": 21.4,
+          "p95": 22.55,
+          "p99": 28.9,
+          "max": 28.9
+        }
+      },
+      "standard_user_valid": {
+        "iterations": 20,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 20,
+          "avg": 19.88,
+          "p50": 19.92,
+          "p95": 20.45,
+          "p99": 20.7,
+          "max": 20.7
+        },
+        "dashboardMs": {
+          "count": 20,
+          "avg": 1.04,
+          "p50": 1.06,
+          "p95": 1.17,
+          "p99": 1.21,
+          "max": 1.21
+        },
+        "totalLoginToDashMs": {
+          "count": 20,
+          "avg": 20.96,
+          "p50": 20.92,
+          "p95": 21.56,
+          "p99": 21.91,
+          "max": 21.91
+        }
+      },
+      "logout_and_relogin": {
+        "iterations": 10,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 10,
+          "avg": 19.93,
+          "p50": 19.9,
+          "p95": 20.51,
+          "p99": 20.51,
+          "max": 20.51
+        },
+        "dashboardMs": {
+          "count": 10,
+          "avg": 1.38,
+          "p50": 1.36,
+          "p95": 1.47,
+          "p99": 1.47,
+          "max": 1.47
+        },
+        "totalLoginToDashMs": {
+          "count": 10,
+          "avg": 22.3,
+          "p50": 22.14,
+          "p95": 23.4,
+          "p99": 23.4,
+          "max": 23.4
+        }
+      },
+      "mfa_enabled_machine_only": {
+        "iterations": 10,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 10,
+          "avg": 22.33,
+          "p50": 20.33,
+          "p95": 40.19,
+          "p99": 40.19,
+          "max": 40.19
+        },
+        "dashboardMs": {
+          "count": 10,
+          "avg": 1.25,
+          "p50": 1.22,
+          "p95": 1.33,
+          "p99": 1.33,
+          "max": 1.33
+        },
+        "totalLoginToDashMs": {
+          "count": 10,
+          "avg": 24.06,
+          "p50": 21.93,
+          "p95": 42.62,
+          "p99": 42.62,
+          "max": 42.62
+        }
+      },
+      "session_expiry": {
+        "iterations": 10,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 10,
+          "avg": 0.29,
+          "p50": 0.27,
+          "p95": 0.47,
+          "p99": 0.47,
+          "max": 0.47
+        },
+        "dashboardMs": {
+          "count": 0,
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        },
+        "totalLoginToDashMs": {
+          "count": 10,
+          "avg": 0.29,
+          "p50": 0.27,
+          "p95": 0.47,
+          "p99": 0.47,
+          "max": 0.47
+        }
+      },
+      "invalid_wrong_password": {
+        "iterations": 3,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 3,
+          "avg": 19.87,
+          "p50": 19.89,
+          "p95": 19.91,
+          "p99": 19.91,
+          "max": 19.91
+        },
+        "dashboardMs": {
+          "count": 3,
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        },
+        "totalLoginToDashMs": {
+          "count": 3,
+          "avg": 19.89,
+          "p50": 19.91,
+          "p95": 19.93,
+          "p99": 19.93,
+          "max": 19.93
+        }
+      },
+      "invalid_unknown_user": {
+        "iterations": 10,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 10,
+          "avg": 19.29,
+          "p50": 19.26,
+          "p95": 19.66,
+          "p99": 19.66,
+          "max": 19.66
+        },
+        "dashboardMs": {
+          "count": 10,
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        },
+        "totalLoginToDashMs": {
+          "count": 10,
+          "avg": 19.32,
+          "p50": 19.28,
+          "p95": 19.7,
+          "p99": 19.7,
+          "max": 19.7
+        }
+      },
+      "restricted_suspended_user": {
+        "iterations": 3,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 3,
+          "avg": 19.55,
+          "p50": 19.56,
+          "p95": 19.79,
+          "p99": 19.79,
+          "max": 19.79
+        },
+        "dashboardMs": {
+          "count": 3,
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        },
+        "totalLoginToDashMs": {
+          "count": 3,
+          "avg": 19.58,
+          "p50": 19.6,
+          "p95": 19.82,
+          "p99": 19.82,
+          "max": 19.82
+        }
+      }
+    },
+    "concurrent": {
+      "c1": {
+        "concurrency": 1,
+        "wallMs": 21.37,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 1,
+          "avg": 19.8,
+          "p50": 19.8,
+          "p95": 19.8,
+          "p99": 19.8,
+          "max": 19.8
+        },
+        "totalLoginToDashMs": {
+          "count": 1,
+          "avg": 21.32,
+          "p50": 21.32,
+          "p95": 21.32,
+          "p99": 21.32,
+          "max": 21.32
+        },
+        "serverMetrics": {
+          "rssMB": 231.25,
+          "cpuPct": 95.8,
+          "cpuTime": "0:02.59"
+        }
+      },
+      "c4": {
+        "concurrency": 4,
+        "wallMs": 27.02,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 4,
+          "avg": 23.75,
+          "p50": 24.17,
+          "p95": 25,
+          "p99": 25,
+          "max": 25
+        },
+        "totalLoginToDashMs": {
+          "count": 4,
+          "avg": 25.64,
+          "p50": 25.94,
+          "p95": 26.86,
+          "p99": 26.86,
+          "max": 26.86
+        },
+        "serverMetrics": {
+          "rssMB": 279.95,
+          "cpuPct": 95.8,
+          "cpuTime": "0:02.67"
+        }
+      },
+      "c8": {
+        "concurrency": 8,
+        "wallMs": 47.43,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 8,
+          "avg": 34.07,
+          "p50": 27.15,
+          "p95": 46.6,
+          "p99": 46.6,
+          "max": 46.6
+        },
+        "totalLoginToDashMs": {
+          "count": 8,
+          "avg": 36.59,
+          "p50": 29.55,
+          "p95": 47.35,
+          "p99": 47.35,
+          "max": 47.35
+        },
+        "serverMetrics": {
+          "rssMB": 281.39,
+          "cpuPct": 153.6,
+          "cpuTime": "0:02.86"
+        }
+      },
+      "c12": {
+        "concurrency": 12,
+        "wallMs": 71.1,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 12,
+          "avg": 45.43,
+          "p50": 42.94,
+          "p95": 69.26,
+          "p99": 69.26,
+          "max": 69.26
+        },
+        "totalLoginToDashMs": {
+          "count": 12,
+          "avg": 47.69,
+          "p50": 48.7,
+          "p95": 70.93,
+          "p99": 70.93,
+          "max": 70.93
+        },
+        "serverMetrics": {
+          "rssMB": 283.25,
+          "cpuPct": 153.6,
+          "cpuTime": "0:03.13"
+        }
+      },
+      "c20": {
+        "concurrency": 20,
+        "wallMs": 105.19,
+        "errors": 0,
+        "errorRate": 0,
+        "authServerMs": {
+          "count": 20,
+          "avg": 63.27,
+          "p50": 63.07,
+          "p95": 102.74,
+          "p99": 102.95,
+          "max": 102.95
+        },
+        "totalLoginToDashMs": {
+          "count": 20,
+          "avg": 66.47,
+          "p50": 66.32,
+          "p95": 104.72,
+          "p99": 104.79,
+          "max": 104.79
+        },
+        "serverMetrics": {
+          "rssMB": 277.59,
+          "cpuPct": 241.3,
+          "cpuTime": "0:03.58"
+        }
+      }
+    },
+    "endMetrics": {
+      "rssMB": 277.59,
+      "cpuPct": 241.3,
+      "cpuTime": "0:03.58"
+    }
+  }
+}
