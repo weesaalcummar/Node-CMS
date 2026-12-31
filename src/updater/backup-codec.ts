@@ -18,6 +18,11 @@ export function decodeDbValue(val: unknown): unknown {
     if (obj.__bhType === 'bigint' && typeof obj.v === 'string') return BigInt(obj.v);
     if (obj.__bhType === 'date' && typeof obj.v === 'string') return obj.v;
     if (obj.__bhType === 'bytes' && typeof obj.v === 'string') return Buffer.from(obj.v, 'base64');
+    if (obj.type === 'Buffer' && Array.isArray(obj.data)) return Buffer.from(obj.data as number[]);
+    // Node.js sqlite Uint8Array JSON serialization fallback ({"0":0,"1":1,...})
+    if (Object.keys(obj).length > 0 && Object.keys(obj).every((k) => /^\d+$/.test(k))) {
+      return Buffer.from(Object.values(obj) as number[]);
+    }
   }
   return val;
 }

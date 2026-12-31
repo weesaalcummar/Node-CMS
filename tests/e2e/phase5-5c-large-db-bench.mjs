@@ -194,11 +194,16 @@ async function runSingleSize(rowCount) {
     if (DB_ENGINE === 'sqlite' && fs.existsSync(ctx.paths.sqliteDbFile)) {
       dbSizeBytes = fs.statSync(ctx.paths.sqliteDbFile).size;
     } else if (adminConn && isolatedDbName) {
-      const [sz] = await adminConn.query('SELECT SUM(data_length + index_length) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?', [isolatedDbName]);
+      await adminConn.query(`ANALYZE TABLE \`${isolatedDbName}\`.\`${tbl}\``);
+      const [sz] = await adminConn.query(
+        'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+        [isolatedDbName]
+      );
       dbSizeBytes = Number(sz?.[0]?.bytes || 0);
     }
 
-    // Reset peaks before backup/restore measurement
+    // Hint GC before measuring backup/restore Peak RSS
+    if (typeof global.gc === 'function') global.gc();
     peakRss = 0; peakHeap = 0; peakTmpBytes = 0; sampleMem();
     const cpu0 = process.cpuUsage();
     const tB0 = performance.now();

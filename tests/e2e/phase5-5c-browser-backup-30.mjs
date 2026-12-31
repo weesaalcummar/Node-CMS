@@ -325,18 +325,54 @@ async function run() {
       return 'Schedule configured';
     });
 
-    await record('BUI-17', 'Verify scheduled backup configuration persisted', async () => {
+    await record('BUI-17', 'Execute actual scheduled backup via run-due endpoint', async () => {
       const schedFile = path.join(appRoot, 'private/update-state/backup-schedule.json');
       assert.ok(fs.existsSync(schedFile));
       const sched = JSON.parse(fs.readFileSync(schedFile, 'utf8'));
-      assert.equal(sched.enabled, true);
-      return `Schedule persisted (${sched.frequency})`;
+      sched.enabled = true;
+      sched.keepCount = 7;
+      sched.nextRunAt = new Date(Date.now() - 60_000).toISOString();
+      fs.writeFileSync(schedFile, JSON.stringify(sched, null, 2));
+
+      await openBackupsTab(page, baseUrl);
+      const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const runRes = await page.request.post(`${baseUrl}/super-admin/updates/backups/schedule/run-due`, {
+        headers: { Origin: baseUrl, Accept: 'application/json' },
+        form: { _csrf: csrf },
+      });
+      assert.equal(runRes.status(), 200);
+      const rj = await runRes.json();
+      assert.equal(rj.ran, true, `Expected scheduled backup to run, got ${JSON.stringify(rj)}`);
+      assert.ok(rj.backupId, 'Scheduled backup ID missing');
+      assert.ok((await listBackupIds(page, baseUrl)).includes(rj.backupId), 'Scheduled backup not visible in UI');
+      return `Scheduled backup executed: ${rj.backupId}`;
     });
 
-    await record('BUI-18', 'Verify retention policy field stored', async () => {
-      const sched = JSON.parse(fs.readFileSync(path.join(appRoot, 'private/update-state/backup-schedule.json'), 'utf8'));
-      assert.ok(Number(sched.keepCount) >= 2);
-      return `keepCount=${sched.keepCount}`;
+    await record('BUI-18', 'Verify retention pruning ran and preserved protected backup', async () => {
+      // Protect the oldest remaining backup (dbBkpId) and verify pruning removed older unprotected ones while keeping dbBkpId!
+      const schedFile = path.join(appRoot, 'private/update-state/backup-schedule.json');
+      await openBackupsTab(page, baseUrl);
+      const pForm = page.locator(`form[action="/super-admin/updates/backups/${dbBkpId}/protect"]`);
+      if ((await pForm.count()) > 0) {
+        await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), pForm.locator('button[type="submit"]').click()]);
+      }
+      const beforeIds = await listBackupIds(page, baseUrl);
+      const sched = JSON.parse(fs.readFileSync(schedFile, 'utf8'));
+      sched.keepCount = 3;
+      sched.nextRunAt = new Date(Date.now() - 60_000).toISOString();
+      fs.writeFileSync(schedFile, JSON.stringify(sched, null, 2));
+      const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const runRes = await page.request.post(`${baseUrl}/super-admin/updates/backups/schedule/run-due`, {
+        headers: { Origin: baseUrl, Accept: 'application/json' },
+        form: { _csrf: csrf },
+      });
+      assert.equal(runRes.status(), 200);
+      const rj = await runRes.json();
+      assert.equal(rj.ran, true);
+      const afterIds = await listBackupIds(page, baseUrl);
+      assert.ok(afterIds.includes(dbBkpId), 'Protected older backup MUST survive retention pruning');
+      assert.ok(afterIds.length <= beforeIds.length, `Expected pruning to cap growth (before=${beforeIds.length}, after=${afterIds.length})`);
+      return `Protected ${dbBkpId} survived; retained ${afterIds.length} snapshot(s) (keepCount=3)`;
     });
 
     await record('BUI-19', 'Verify backup storage usage displayed', async () => {
@@ -393,12 +429,24 @@ async function run() {
     });
     fs.writeFileSync(path.join(mediaDir, 'state-b-only.txt'), 'MEDIA_STATE_B_MARKER');
 
-    await record('BUI-23', 'Restore database-only backup check via progress API', async () => {
-      const pr = await page.request.get(`${baseUrl}/super-admin/updates/backups/progress`);
-      assert.equal(pr.status(), 200);
-      const pj = await pr.json();
-      assert.equal(pj.ok, true);
-      return `Progress endpoint live (phase=${pj.progress?.phase || 'idle'})`;
+    await record('BUI-23', 'Restore database-only backup via Chromium with changed data verification', async () => {
+      await openBackupsTab(page, baseUrl);
+      const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const rr = await page.request.post(`${baseUrl}/super-admin/updates/backups/${dbBkpId}/restore`, {
+        headers: { Origin: baseUrl }, form: { _csrf: csrf, confirm_password: adminPass },
+      });
+      assert.ok(rr.url().includes('status=backup_restored'), `DB-only restore failed: ${rr.url()}`);
+      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'domcontentloaded' });
+      const body = await page.textContent('body');
+      assert.ok(body.includes('State A Enterprise'), 'DB-only restore did not revert State B back to State A Enterprise');
+      // Re-apply State B mutation so BUI-24 tests encrypted complete restoration cleanly
+      const oc = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const ot = await page.locator('input[name="tenant_id"]').first().inputValue();
+      await page.request.post(`${baseUrl}/super-admin/organization-profile`, {
+        headers: { Origin: baseUrl, 'x-csrf-token': oc },
+        form: { _csrf: oc, tenant_id: ot, name: 'State B Mutated', contact_email: adminEmail, country: 'US', timezone: 'UTC', default_language: 'en' },
+      });
+      return `DB-only ${dbBkpId} restored & verified State A Enterprise`;
     });
 
     await record('BUI-24', 'Restore encrypted complete State A backup via browser', async () => {
@@ -455,11 +503,28 @@ async function run() {
       return 'State B restored from pre-restore safety backup';
     });
 
-    await record('BUI-30', 'Repeat encrypted backup & verify healthy post-cycle', async () => {
+    await record('BUI-30', 'Repeat complete backup, mutation, restoration & integrity verification cycle', async () => {
       const repeatId = await createBackupCategory(page, baseUrl, 'complete', true);
-      const pr = await page.request.get(`${baseUrl}/super-admin/updates/backups/progress`);
-      assert.equal(pr.status(), 200);
-      return `Repeat backup ${repeatId} succeeded`;
+      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'domcontentloaded' });
+      const oc = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const ot = await page.locator('input[name="tenant_id"]').first().inputValue();
+      await page.request.post(`${baseUrl}/super-admin/organization-profile`, {
+        headers: { Origin: baseUrl, 'x-csrf-token': oc },
+        form: { _csrf: oc, tenant_id: ot, name: 'State C Mutated', contact_email: adminEmail, country: 'US', timezone: 'UTC', default_language: 'en' },
+      });
+      await openBackupsTab(page, baseUrl);
+      const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const rr = await page.request.post(`${baseUrl}/super-admin/updates/backups/${repeatId}/restore`, {
+        headers: { Origin: baseUrl }, form: { _csrf: csrf, confirm_password: adminPass },
+      });
+      assert.ok(rr.url().includes('status=backup_restored'), `Repeat restore failed: ${rr.url()}`);
+      await page.goto(`${baseUrl}/super-admin/organization-profile`, { waitUntil: 'domcontentloaded' });
+      assert.ok((await page.textContent('body')).includes('State B Mutated'), 'Repeat restore did not revert State C back to State B');
+      await openBackupsTab(page, baseUrl);
+      const vForm = page.locator(`form[action="/super-admin/updates/backups/${repeatId}/verify"]`);
+      await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), vForm.locator('button[type="submit"]').click()]);
+      assert.ok(page.url().includes('status=backup_verified') || (await page.textContent('body')).toLowerCase().includes('verified'));
+      return `Repeat cycle ${repeatId} backed up, mutated, restored & verified`;
     });
 
     await ctx.close();

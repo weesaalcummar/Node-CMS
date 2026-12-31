@@ -162,8 +162,8 @@ type NdjsonLine =
   | { type: 'view'; name: string; sql: string }
   | { type: 'end'; totalRows: number; totalTables: number };
 
-const DEFAULT_BACKUP_BATCH_SIZE = Math.max(100, Math.min(Number(process.env.BH_BACKUP_BATCH_SIZE || 1000) || 1000, 10000));
-const DEFAULT_RESTORE_BATCH_SIZE = Math.max(50, Math.min(Number(process.env.BH_RESTORE_BATCH_SIZE || 500) || 500, 2000));
+const DEFAULT_BACKUP_BATCH_SIZE = Math.max(100, Math.min(Number(process.env.BH_BACKUP_BATCH_SIZE || 500) || 500, 10000));
+const DEFAULT_RESTORE_BATCH_SIZE = Math.max(50, Math.min(Number(process.env.BH_RESTORE_BATCH_SIZE || 250) || 250, 2000));
 const MIN_FREE_DISK_BYTES = 32 * 1024 * 1024;
 
 function writeLineBackpressure(stream: fs.WriteStream, line: string): Promise<void> {
@@ -530,8 +530,21 @@ export class BackupService {
       emitProgress('Reading database', 'running', null, 0, estimatedTotalRows, true);
       if (params.onStage) await params.onStage('streaming_db', { tableCount: allTables.length });
 
-      // Stream database tables directly to NDJSON temp file with bounded memory & incremental SHA-256
-      const ndjsonStream = fs.createWriteStream(ndjsonTmpPath, { mode: 0o600, highWaterMark: 128 * 1024 });
+      // Stream database tables directly to NDJSON temp file under a consistent point-in-time snapshot
+      // On MariaDB/MySQL (InnoDB), START TRANSACTION WITH CONSISTENT SNAPSHOT gives a true MVCC snapshot
+      // across concurrent writers. On single-connection SQLite, avoid opening a transaction that would
+      // collide with concurrent in-process writers calling BEGIN on the same handle.
+      let snapshotTxOpen = false;
+      try {
+        if (includeDb && db.driver === 'mariadb') {
+          await db.executeDdl('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+          snapshotTxOpen = true;
+        }
+      } catch {
+        snapshotTxOpen = false;
+      }
+
+      const ndjsonStream = fs.createWriteStream(ndjsonTmpPath, { mode: 0o600, highWaterMark: 64 * 1024 });
       const ndjsonHash = crypto.createHash('sha256');
       const writeNdjson = async (obj: NdjsonLine) => {
         const line = JSON.stringify(obj) + '\n';
@@ -594,6 +607,9 @@ export class BackupService {
         await writeNdjson({ type: 'end', totalRows, totalTables: allTables.length });
       } finally {
         ndjsonStream.end();
+        if (snapshotTxOpen) {
+          try { await db.commit(); } catch { try { await db.rollback(); } catch {} }
+        }
       }
       await streamFinished;
 
@@ -1284,6 +1300,10 @@ export class BackupService {
           await db.executeDdl(
             db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
           );
+          if (safe.endsWith('administrators')) {
+            schemaMutated = true;
+            await checkpoint('schema_restore', { table: safe, mutatedDdl: `DROP TABLE ${safe}`, adminTableDropped: true, tableCount: expectedTables.length });
+          }
           for (const tblStmt of tableStatements) {
             await db.executeDdl(tblStmt);
           }

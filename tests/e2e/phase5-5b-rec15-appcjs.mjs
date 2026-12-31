@@ -178,6 +178,7 @@ async function run() {
     });
     const onStage = async (stage, detail) => {
       if (stage === targetStage) {
+        if (process.env.WAIT_ADMIN_DROP === '1' && !detail?.adminTableDropped) return;
         if (minTables > 0 && Number(detail?.completedCount || 0) < minTables) return;
         process.stdout.write('READY_FOR_SIGKILL:' + stage + '\\n');
         await new Promise((r) => setTimeout(r, 30000));
@@ -318,39 +319,21 @@ async function run() {
       return `SIGKILL pid=${killRes.pid} -> genuine journal (${rawJournal.opId}) -> HTTP recovery 200 -> State B intact`;
     });
 
-    // 2. APP-REC-CRASH-TORN: Genuine SIGKILL mid schema_restore + unavailable admin table -> automatic startup recovery
-    await record('APP-REC-CRASH-TORN', 'genuine-sigkill', 'Real SIGKILL mid schema_restore + missing administrators -> node app.cjs auto-recovery', async () => {
+    // 2. APP-REC-CRASH-TORN: Genuine SIGKILL mid schema_restore right after real DROP TABLE administrators (ZERO manual DROP!)
+    await record('APP-REC-CRASH-TORN', 'genuine-sigkill', 'Real SIGKILL when administrators genuinely dropped mid-DDL -> node app.cjs auto-recovery', async () => {
       const killRes = await runSigkillWorker(workerFile, {
         W_APP_ROOT: appRoot,
         BACKUP_A_ID: backupAId,
         SAFETY_B_ID: safetyBId,
         KILL_STAGE: 'schema_restore',
+        WAIT_ADMIN_DROP: '1',
         MIN_TABLES: '0',
         BH_ALLOW_SQLITE_TEST: 'true',
       }, 'READY_FOR_SIGKILL:schema_restore');
       assert.equal(killRes.signal, 'SIGKILL', `Expected SIGKILL, got code=${killRes.code} signal=${killRes.signal}`);
       assert.equal(fs.existsSync(journalPath), true, 'Genuine restore-journal.json must exist untouched after SIGKILL');
       const rawJournal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
-
-      // Make administrators table unavailable to simulate torn DDL crash state (journal left 100% untouched!)
-      if (DB_ENGINE === 'sqlite') {
-        const { DatabaseSync } = await import('node:sqlite');
-        const candidates = [
-          path.join(appRoot, 'storage/baskethunt.sqlite'),
-          path.join(appRoot, 'private/storage/baskethunt.sqlite'),
-          path.join(appRoot, 'private/data/baskethunt.sqlite'),
-        ];
-        const dbPath = candidates.find((p) => fs.existsSync(p));
-        assert.ok(dbPath, `SQLite DB file not found in ${candidates.join(', ')}`);
-        const sdb = new DatabaseSync(dbPath);
-        sdb.exec(`DROP TABLE IF EXISTS "${prefix}administrators"`);
-        sdb.close();
-      } else {
-        await adminConn.query(`USE \`${isolatedDbName}\``);
-        await adminConn.query('SET FOREIGN_KEY_CHECKS = 0');
-        await adminConn.query(`DROP TABLE IF EXISTS \`${prefix}administrators\``);
-        await adminConn.query('SET FOREIGN_KEY_CHECKS = 1');
-      }
+      assert.equal(rawJournal.stage, 'schema_restore', 'Genuine crash must occur during schema_restore');
 
       proc = startAppCjs(appRoot, port);
       await waitForLivez(baseUrl);
@@ -358,7 +341,7 @@ async function run() {
       assert.notEqual(afterPub.status, 503, `node app.cjs must auto-recover & exit maintenance when administrators unavailable (got ${afterPub.status})`);
       await loginFreshAndVerifyOrg(browser, baseUrl, adminEmail, adminPass, 'AppRec State B');
       await stopAppCjs(proc);
-      return `SIGKILL pid=${killRes.pid} -> genuine journal (${rawJournal.opId}) + torn admin -> auto-recovered -> State B intact`;
+      return `SIGKILL pid=${killRes.pid} mid real DROP administrators (ZERO manual drop) -> auto-recovered -> State B intact`;
     });
 
     // =========================================================================

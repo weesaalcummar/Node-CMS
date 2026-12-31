@@ -285,26 +285,51 @@ async function run() {
       return 'Second concurrent restore rejected cleanly';
     });
 
-    // STR-12: Backup during active customer writes
-    await record('STR-12', 'Backup during active writes succeeds with valid integrity', async () => {
+    // STR-12: Consistent snapshot integrity across related parent/child tables during concurrent writes
+    await record('STR-12', 'Consistent snapshot across related tables during concurrent writes', async () => {
       const writeLoop = (async () => {
         for (let i = 100; i < 140; i++) {
-          await db.query(`INSERT INTO ${q(parentTbl)} (id, sku, name, price) VALUES (?, ?, ?, ?)`, [i, `LIVE-${i}`, `Live ${i}`, '9.9900']);
+          await db.withTransaction(async (tx) => {
+            await tx.query(`INSERT INTO ${q(parentTbl)} (id, sku, name, price) VALUES (?, ?, ?, ?)`, [i, `LIVE-${i}`, `Live ${i}`, '9.9900']);
+            await tx.query(`INSERT INTO ${q(childTbl)} (id, parent_id, note, meta_json) VALUES (?, ?, ?, ?)`, [i + 1000, i, `Child ${i}`, '{"live":true}']);
+          });
         }
       })();
       const [b] = await Promise.all([ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' }), writeLoop]);
       assert.equal((await ctx.backupService.verifyBackupById(b.backup_id)).ok, true);
-      return `Verified live backup ${b.backup_id}`;
+      await ctx.backupService.restoreBackup(b.backup_id, { restoreConfig: false, preserveSessions: false });
+      const orphans = await db.query(
+        `SELECT COUNT(*) AS cnt FROM ${q(childTbl)} c LEFT JOIN ${q(parentTbl)} p ON c.parent_id = p.id WHERE p.id IS NULL`
+      );
+      assert.equal(Number(orphans.rows[0]?.cnt || 0), 0, 'Consistent snapshot violation: orphan child rows detected!');
+      return `Verified live snapshot ${b.backup_id} (0 orphan children)`;
     });
 
-    // STR-13: Database connection / query failure during backup
-    await record('STR-13', 'Simulated backup failure leaves no corrupt registry row', async () => {
+    // STR-13: Interrupt actual disposable DB connection during streaming backup and verify safe recovery
+    await record('STR-13', 'Actual DB connection interruption mid-stream fails safely & recovers', async () => {
       const before = (await ctx.backupService.listBackups(100)).length;
+      const origStream = db.streamTableRows?.bind(db);
+      let tripped = false;
+      db.streamTableRows = async (tblName, batchSize, onBatch) => {
+        if (!tripped && tblName === parentTbl) {
+          tripped = true;
+          throw new Error('ECONNRESET: Simulated mid-stream disposable DB connection drop');
+        }
+        return origStream ? origStream(tblName, batchSize, onBatch) : 0;
+      };
       let failed = false;
-      try { await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', simulateFailure: true }); } catch { failed = true; }
-      assert.equal(failed, true);
-      assert.equal((await ctx.backupService.listBackups(100)).length, before);
-      return 'No corrupt backup entry added on failure';
+      try {
+        await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
+      } catch (e) {
+        failed = /ECONNRESET/i.test(String(e));
+      } finally {
+        if (origStream) db.streamTableRows = origStream;
+      }
+      assert.equal(failed, true, 'Expected mid-stream DB drop to abort backup');
+      assert.equal((await ctx.backupService.listBackups(100)).length, before, 'No corrupt backup entry may be registered');
+      const recovered = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
+      assert.equal((await ctx.backupService.verifyBackupById(recovered.backup_id)).ok, true);
+      return `Mid-stream drop aborted safely; recovery backup ${recovered.backup_id} verified`;
     });
 
     // STR-14: Invalid/incompatible schema archive
@@ -342,17 +367,51 @@ async function run() {
       return 'Empty table schema preserved (0 rows)';
     });
 
-    // STR-17: Large individual record (2 MiB)
-    await record('STR-17', 'Large individual 2 MiB record backed up & restored losslessly', async () => {
+    // STR-17: Large individual record (2 MiB) + BIGINT, DECIMAL(18,6), binary BLOB, composite PK & keyless table
+    await record('STR-17', '2 MiB record + BIGINT, decimal, BLOB, composite PK & keyless table preserved losslessly', async () => {
       const payload = 'L'.repeat(2 * 1024 * 1024);
       const wantHash = sha256(Buffer.from(payload));
       await db.query(`INSERT INTO ${q(bigTbl)} (id, blob_text) VALUES (?, ?)`, [1, payload]);
+
+      const typesTbl = db.table('str_types');
+      const compTbl = db.table('str_comp_pk');
+      const keylessTbl = db.table('str_keyless');
+      const binBytes = Buffer.from([0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff]);
+      const bigIntStr = '9007199254740993';
+      const decStr = '9876543210.123456';
+
+      if (isMaria) {
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(typesTbl)} (id INT PRIMARY KEY, big_num VARCHAR(32) NOT NULL, dec_val DECIMAL(18,6) NOT NULL, raw_bin VARBINARY(32)) ENGINE=InnoDB`);
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(compTbl)} (tenant_id VARCHAR(32) NOT NULL, item_code VARCHAR(32) NOT NULL, qty INT NOT NULL, PRIMARY KEY (tenant_id, item_code)) ENGINE=InnoDB`);
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(keylessTbl)} (tag VARCHAR(64), note VARCHAR(128)) ENGINE=InnoDB`);
+      } else {
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(typesTbl)} (id INTEGER PRIMARY KEY, big_num TEXT NOT NULL, dec_val TEXT NOT NULL, raw_bin BLOB)`);
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(compTbl)} (tenant_id TEXT NOT NULL, item_code TEXT NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY (tenant_id, item_code))`);
+        await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(keylessTbl)} (tag TEXT, note TEXT)`);
+      }
+      await db.query(`INSERT INTO ${q(typesTbl)} (id, big_num, dec_val, raw_bin) VALUES (?, ?, ?, ?)`, [1, bigIntStr, decStr, binBytes]);
+      await db.query(`INSERT INTO ${q(compTbl)} (tenant_id, item_code, qty) VALUES (?, ?, ?), (?, ?, ?)`, ['t1', 'A-01', 11, 't2', 'B-02', 22]);
+      await db.query(`INSERT INTO ${q(keylessTbl)} (tag, note) VALUES (?, ?), (?, ?)`, ['k1', 'no-pk-1', 'k2', 'no-pk-2']);
+
       const bigBkp = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
       await db.query(`DELETE FROM ${q(bigTbl)}`);
+      await db.query(`DELETE FROM ${q(typesTbl)}`);
+      await db.query(`DELETE FROM ${q(compTbl)}`);
+      await db.query(`DELETE FROM ${q(keylessTbl)}`);
+
       await ctx.backupService.restoreBackup(bigBkp.backup_id, { restoreConfig: false, preserveSessions: false });
+
       const got = await db.query(`SELECT blob_text FROM ${q(bigTbl)} WHERE id = 1`);
       assert.equal(sha256(Buffer.from(String(got.rows[0]?.blob_text || ''))), wantHash);
-      return `2 MiB record SHA-256 verified (${wantHash.slice(0, 12)})`;
+      const tRow = (await db.query(`SELECT big_num, dec_val, raw_bin FROM ${q(typesTbl)} WHERE id = 1`)).rows[0];
+      assert.equal(String(tRow?.big_num), bigIntStr);
+      assert.equal(String(tRow?.dec_val), decStr);
+      assert.equal(Buffer.from(tRow?.raw_bin).equals(binBytes), true, 'Binary BLOB mismatch after restore');
+      const compCnt = Number((await db.query(`SELECT COUNT(*) AS c FROM ${q(compTbl)}`)).rows[0]?.c || 0);
+      const keyCnt = Number((await db.query(`SELECT COUNT(*) AS c FROM ${q(keylessTbl)}`)).rows[0]?.c || 0);
+      assert.equal(compCnt, 2);
+      assert.equal(keyCnt, 2);
+      return `2 MiB + BIGINT + DECIMAL(18,6) + BLOB + composite PK + keyless table verified`;
     });
 
     // STR-18: Legacy v1.0 (database-dump.json + BHE1 encryption) backward compatibility

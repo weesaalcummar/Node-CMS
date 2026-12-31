@@ -717,6 +717,24 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     return reply.redirect('/super-admin/updates?status=backup_updated');
   });
 
+  // Trigger due scheduled backup (executes real scheduled backup + retention pruning)
+  app.post('/updates/backups/schedule/run-due', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const res = await ctx.backupService.runScheduledBackupIfDue(ctx.configStore.getCurrentVersion());
+    if (res.ran && res.backupId) {
+      await ctx.audit.log({
+        eventType: 'backup.scheduled_executed',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Executed scheduled backup ${res.backupId} and applied retention pruning`,
+      });
+    }
+    return reply.send({ ok: true, ...res });
+  });
+
   // Verify backup archive integrity (SHA-256 + internal manifest)
   app.post('/updates/backups/:backupId/verify', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;

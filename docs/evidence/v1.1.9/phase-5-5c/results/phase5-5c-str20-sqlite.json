@@ -9,56 +9,56 @@
       "id": "STR-01",
       "title": "Interrupted streaming export leaves no ready archive",
       "status": "pass",
-      "durationMs": 172,
-      "detail": "SIGKILL pid=39545, zero partial backups registered"
+      "durationMs": 348,
+      "detail": "SIGKILL pid=73698, zero partial backups registered"
     },
     {
       "id": "STR-02",
       "title": "Interrupted archive creation never promotes incomplete .zip",
       "status": "pass",
-      "durationMs": 176,
-      "detail": "SIGKILL pid=39546, final .zip directory unchanged"
+      "durationMs": 341,
+      "detail": "SIGKILL pid=73704, final .zip directory unchanged"
     },
     {
       "id": "STR-03",
       "title": "Interrupted streaming restoration recovered via journal",
       "status": "pass",
-      "durationMs": 236,
-      "detail": "SIGKILL pid=39547 recovered (56 tables)"
+      "durationMs": 365,
+      "detail": "SIGKILL pid=73710 recovered (56 tables)"
     },
     {
       "id": "STR-04",
       "title": "Corrupted archive rejected before destructive DDL",
       "status": "pass",
-      "durationMs": 0,
+      "durationMs": 6,
       "detail": "verifyBackupArchive returned false"
     },
     {
       "id": "STR-05",
       "title": "Truncated archive rejected before destructive DDL",
       "status": "pass",
-      "durationMs": 1,
+      "durationMs": 2,
       "detail": "Half-size truncated archive rejected"
     },
     {
       "id": "STR-06",
       "title": "Invalid SHA-256 checksum rejected before restoration",
       "status": "pass",
-      "durationMs": 1,
+      "durationMs": 2,
       "detail": "Checksum mismatch blocked restore before DDL"
     },
     {
       "id": "STR-07",
       "title": "Incorrect encryption key fails GCM authentication",
       "status": "pass",
-      "durationMs": 2,
+      "durationMs": 4,
       "detail": "Wrong key rejected by BHE2 AES-256-GCM"
     },
     {
       "id": "STR-08",
       "title": "Missing encryption key fails explicitly",
       "status": "pass",
-      "durationMs": 1,
+      "durationMs": 4,
       "detail": "Missing key blocked restore explicitly"
     },
     {
@@ -72,29 +72,29 @@
       "id": "STR-10",
       "title": "Concurrent backup requests rejected by active lock",
       "status": "pass",
-      "durationMs": 8,
+      "durationMs": 21,
       "detail": "Second concurrent backup rejected cleanly"
     },
     {
       "id": "STR-11",
       "title": "Concurrent restoration requests rejected by PID-checked lock",
       "status": "pass",
-      "durationMs": 53,
+      "durationMs": 75,
       "detail": "Second concurrent restore rejected cleanly"
     },
     {
       "id": "STR-12",
-      "title": "Backup during active writes succeeds with valid integrity",
+      "title": "Consistent snapshot across related tables during concurrent writes",
       "status": "pass",
-      "durationMs": 16,
-      "detail": "Verified live backup bkp_20261231105129_be6b92a9"
+      "durationMs": 100,
+      "detail": "Verified live snapshot bkp_20261231111557_33393d19 (0 orphan children)"
     },
     {
       "id": "STR-13",
-      "title": "Simulated backup failure leaves no corrupt registry row",
+      "title": "Actual DB connection interruption mid-stream fails safely & recovers",
       "status": "pass",
-      "durationMs": 0,
-      "detail": "No corrupt backup entry added on failure"
+      "durationMs": 27,
+      "detail": "Mid-stream drop aborted safely; recovery backup bkp_20261231111557_9be379da verified"
     },
     {
       "id": "STR-14",
@@ -107,7 +107,7 @@
       "id": "STR-15",
       "title": "Foreign-key parent/child relationship intact after restore",
       "status": "pass",
-      "durationMs": 52,
+      "durationMs": 93,
       "detail": "Unicode, decimal, JSON & FK row intact"
     },
     {
@@ -119,17 +119,17 @@
     },
     {
       "id": "STR-17",
-      "title": "Large individual 2 MiB record backed up & restored losslessly",
+      "title": "2 MiB record + BIGINT, decimal, BLOB, composite PK & keyless table preserved losslessly",
       "status": "pass",
-      "durationMs": 84,
-      "detail": "2 MiB record SHA-256 verified (d1d096b67488)"
+      "durationMs": 202,
+      "detail": "2 MiB + BIGINT + DECIMAL(18,6) + BLOB + composite PK + keyless table verified"
     },
     {
       "id": "STR-18",
       "title": "Legacy v1.0 database-dump.json + BHE1 archive restores cleanly",
       "status": "pass",
-      "durationMs": 104,
-      "detail": "Legacy v1.0 + BHE1 restored (56 tables)"
+      "durationMs": 241,
+      "detail": "Legacy v1.0 + BHE1 restored (59 tables)"
     },
     {
       "id": "STR-19",
@@ -142,8 +142,8 @@
       "id": "STR-20",
       "title": "Successful backup & restore retry after failures",
       "status": "pass",
-      "durationMs": 113,
-      "detail": "Retry bkp_20261231105129_791b0e8d verified & restored"
+      "durationMs": 241,
+      "detail": "Retry bkp_20261231111558_afe8dc12 verified & restored"
     }
   ]
 }
