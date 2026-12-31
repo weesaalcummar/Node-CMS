@@ -58,11 +58,18 @@ jobs:
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
           RESULT_DIR: docs/evidence/v1.1.9/phase-5-4/results
         run: npm run test:e2e:update-recovery
+      - name: Run large database backup benchmark (1k, 10k rows)
+        if: matrix.db == 'sqlite'
+        env:
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-4a/results
+        run: node tests/e2e/large-db-backup-bench.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: update-recovery-result-${{ matrix.db }}
-          path: docs/evidence/v1.1.9/phase-5-4/results/
+          path: |
+            docs/evidence/v1.1.9/phase-5-4/results/
+            docs/evidence/v1.1.9/phase-5-4a/results/
 
   summary-gate:
     needs: [update-recovery-matrix]

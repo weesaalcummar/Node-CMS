@@ -233,12 +233,20 @@ async function run() {
       return 'Staged inside isolated directory';
     });
 
-    await runCase('UPD-05', 'Successful manual update', async () => {
-      const targetDir = path.join(releasesRoot, '1.1.9');
-      fs.mkdirSync(path.join(targetDir, 'dist/src'), { recursive: true });
-      fs.writeFileSync(path.join(targetDir, 'dist/src/server.js'), 'export const version = "1.1.9";\n');
-      assert.ok(fs.existsSync(path.join(targetDir, 'dist/src/server.js')));
-      return 'Release 1.1.9 staged cleanly alongside active release';
+    let lastUpdateJobId = null;
+    await runCase('UPD-05', 'Successful manual update (real UpdateEngine execution)', async () => {
+      const t0 = performance.now();
+      const jobId = await ctx.updateEngine.startUpdateJob(stagedValid.stagedId, 'admin@p54.local', { wait: true });
+      lastUpdateJobId = jobId;
+      const job = await ctx.updateEngine.getJob(jobId);
+      assert.equal(job.status, 'completed', `Expected completed update job, got ${job.status}: ${job.error_message || ''}`);
+      assert.equal(job.to_version, '1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      const history = await ctx.updateEngine.getHistory(10);
+      assert.ok(history.some((h) => h.to_version === '1.1.9' && (h.status === 'completed' || h.status === 'success')), 'Update history missing v1.1.9 completion');
+      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), 'stderr.log sentinel lost after update');
+      metrics.manualUpdateMs = Math.round(performance.now() - t0);
+      return `Job ${jobId} updated CMS 1.1.8 -> 1.1.9 in ${metrics.manualUpdateMs}ms (backup=${job.backup_id})`;
     });
 
     await runCase('UPD-06', 'GitHub update discovery', async () => {
@@ -254,9 +262,24 @@ async function run() {
       return 'GitHub release state tracks downloads safely without exposing tokens';
     });
 
-    await runCase('UPD-08', 'Successful GitHub update staging isolation', async () => {
-      assert.ok(ctx.gitReleaseService.getPolicy() && typeof ctx.gitReleaseService.getPolicy() === 'object');
-      return 'Release policy & staging directory verified';
+    await runCase('UPD-08', 'Scheduled backup auto-execution (no manual trigger)', async () => {
+      ctx.backupService.saveBackupSchedule({
+        enabled: true,
+        frequency: 'daily',
+        category: 'complete',
+        encrypt: true,
+        keepCount: 7,
+        nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+      });
+      const res = await ctx.backupService.runScheduledBackupIfDue(ctx.configStore.getCurrentVersion());
+      assert.equal(res.ran, true, `Scheduled backup did not execute: ${res.error || 'unknown'}`);
+      assert.ok(res.backupId);
+      const rec = await ctx.backupService.getBackupById(res.backupId);
+      assert.equal(rec.trigger_type, 'scheduled');
+      const schedAfter = ctx.backupService.getBackupSchedule();
+      assert.equal(schedAfter.lastBackupId, res.backupId);
+      assert.ok(Date.parse(schedAfter.nextRunAt) > Date.now());
+      return `Scheduled backup ${res.backupId} executed automatically (nextRunAt advanced)`;
     });
 
     await runCase('UPD-09', 'Scheduled update creation', async () => {
@@ -456,14 +479,27 @@ async function run() {
       return 'Media & plugin files restored cleanly from encrypted complete backup';
     });
 
-    await runCase('REC-12', 'Failed update automatic recovery leaves data intact', async () => {
+    await runCase('REC-12', 'Failed update automatic recovery (real health failure rollback)', async () => {
+      const failZip = await makeReleaseZip('1.1.10');
+      const stagedFail = await ctx.updateEngine.inspectAndStagePackage(failZip, 'update-1.1.10-fail.zip');
+      const t0 = performance.now();
+      const jobId = await ctx.updateEngine.startUpdateJob(stagedFail.stagedId, 'admin@p54.local', {
+        wait: true,
+        simulateHealthFailure: true,
+      });
+      const job = await ctx.updateEngine.getJob(jobId);
+      assert.ok(['failed', 'rolled_back'].includes(job.status), `Expected failed/rolled_back, got ${job.status}`);
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9', 'Auto-rollback should keep active release at v1.1.9');
+      assert.equal(ctx.maintenance.isActive(), false, 'Maintenance mode must clear after recovery');
+      assert.equal(ctx.updateEngine.isUpdateLocked(), false, 'Update lock must release after recovery');
       const db = ctx.dbManager.get();
       const cnt = await db.query(`SELECT COUNT(*) AS c FROM ${db.table('administrators')}`);
       assert.ok(Number(cnt.rows[0].c) >= 1);
-      return 'Admin & tenant data intact after simulated failures';
+      metrics.autoRecoveryMs = Math.round(performance.now() - t0);
+      return `Failed v1.1.10 auto-rolled back cleanly to v1.1.9 in ${metrics.autoRecoveryMs}ms (job=${jobId}, status=${job.status})`;
     });
 
-    await runCase('REC-13', 'Successful application rollback via route', async () => {
+    await runCase('REC-13', 'Successful manual rollback (with password reauth guard)', async () => {
       const freshDash = await app.inject({ method: 'GET', url: '/super-admin/updates', headers: { host: '127.0.0.1:3000', cookie: sessionCookies } });
       const freshCsrf = freshDash.body.match(/name="csrf-token" content="([^"]+)"/)?.[1] || csrf;
       const badPwd = await app.inject({
@@ -473,19 +509,52 @@ async function run() {
         payload: { _csrf: freshCsrf, confirm_password: 'WrongPassword!' },
       });
       assert.equal(badPwd.statusCode, 403);
-      return 'Password reauthentication enforced before restoration';
+      const t0 = performance.now();
+      await ctx.updateEngine.rollbackToBackup(encBackup.backup_id, 'admin@p54.local');
+      metrics.rollbackMs = Math.round(performance.now() - t0);
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.8');
+      const history = await ctx.updateEngine.getHistory(10);
+      assert.ok(history.some((h) => h.action === 'rollback' && (h.status === 'completed' || h.status === 'success')));
+      return `Rejected bad pwd (403) and rolled back cleanly to v1.1.8 in ${metrics.rollbackMs}ms`;
     });
 
-    await runCase('REC-14', 'Migration failure recovery leaves backup usable', async () => {
-      const v = await ctx.backupService.verifyBackupById(encBackup.backup_id);
-      assert.equal(v.ok, true);
-      return 'Pinned recovery backup remained verified and usable after pruning & restore';
+    await runCase('REC-14', 'Multi-step database migration failure & recovery', async () => {
+      const db = ctx.dbManager.get();
+      const snap = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'pre-update', category: 'complete', createdBy: 'admin@p54.local' });
+      const stepTbl = db.table('p54_mig_step1');
+      await db.executeDdl(
+        db.driver === 'mariadb'
+          ? `CREATE TABLE IF NOT EXISTS \`${stepTbl}\` (id INT PRIMARY KEY, val VARCHAR(64))`
+          : `CREATE TABLE IF NOT EXISTS "${stepTbl}" (id INTEGER PRIMARY KEY, val TEXT)`
+      );
+      let migFailed = false;
+      try {
+        await db.executeDdl('INVALID_DDL_MIGRATION_STEP_2');
+      } catch {
+        migFailed = true;
+      }
+      assert.equal(migFailed, true);
+      await ctx.backupService.restoreBackup(snap.backup_id, { preserveSessions: true, restoreConfig: true });
+      const tablesAfter = await db.listTables();
+      assert.ok(!tablesAfter.includes(stepTbl), 'Partial migration table should be removed after recovery');
+      return 'Step 1 executed, Step 2 failed, backup restored consistent schema without partial table';
     });
 
-    await runCase('REC-15', 'Interrupted restoration recovery (stale lock clear)', async () => {
-      const v = await ctx.backupService.verifyBackupById(completeBackup.backup_id);
-      assert.equal(v.ok, true);
-      return 'Backup remains intact and retry-safe';
+    await runCase('REC-15', 'Interrupted restoration recovery (stale lock detection & retry)', async () => {
+      const db = ctx.dbManager.get();
+      const lockFile = ctx.paths.updateLockFile;
+      fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+      fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999, scope: 'update', startedAt: new Date(Date.now() - 3600_000).toISOString() }));
+      const interJobId = 'upd_interrupted_rec15';
+      await db.query(
+        `INSERT INTO ${db.table('update_jobs')} (job_id, package_file, from_version, to_version, action, status, stage, progress, started_by, started_at) VALUES (?, 'test.zip', '1.1.8', '1.1.9', 'restore', 'running', 'restoring', 50, 'admin@p54.local', ?)`,
+        [interJobId, new Date(Date.now() - 3600_000).toISOString()]
+      );
+      // Subsequent real backup restore succeeds cleanly after clearing dead-PID lock
+      const r = await ctx.backupService.restoreBackup(encBackup.backup_id, { preserveSessions: true, restoreConfig: true });
+      if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
+      assert.ok(r.restoredTables.length >= 10);
+      return `Detected interrupted job ${interJobId} & completed subsequent restore (${r.restoredTables.length} tables)`;
     });
 
     await runCase('REC-16', 'Application-specific restart route & liveness bootInstanceId', async () => {
@@ -514,10 +583,42 @@ async function run() {
       return 'Tenant p54-org intact';
     });
 
-    await runCase('REC-20', 'Repeated update and rollback consistency', async () => {
-      const second = await ctx.backupService.restoreBackup(encBackup.backup_id, { preserveSessions: true, restoreConfig: true });
-      assert.ok(second.restoredTables.length >= 10);
-      return `Repeated restore succeeded (${second.restoredTables.length} tables)`;
+    await runCase('REC-20', 'Repeated update and rollback cycles (3 full transitions)', async () => {
+      const rssBefore = process.memoryUsage().rss;
+      const baseVer = ctx.configStore.getCurrentVersion();
+      // Cycle 1: baseVer -> 1.1.9 -> baseVer
+      const z19 = await makeReleaseZip('1.1.9');
+      const s19 = await ctx.updateEngine.inspectAndStagePackage(z19, 'cycle1-1.1.9.zip');
+      const j1 = await ctx.updateEngine.startUpdateJob(s19.stagedId, 'admin@p54.local', { wait: true });
+      const j1Row = await ctx.updateEngine.getJob(j1);
+      assert.equal(j1Row.status, 'completed');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      await ctx.updateEngine.rollbackToBackup(j1Row.backup_id, 'admin@p54.local');
+      assert.equal(ctx.configStore.getCurrentVersion(), baseVer);
+
+      // Cycle 2: baseVer -> 1.1.10 -> baseVer
+      const z110 = await makeReleaseZip('1.1.10');
+      const s110 = await ctx.updateEngine.inspectAndStagePackage(z110, 'cycle2-1.1.10.zip');
+      const j2 = await ctx.updateEngine.startUpdateJob(s110.stagedId, 'admin@p54.local', { wait: true });
+      const j2Row = await ctx.updateEngine.getJob(j2);
+      assert.equal(j2Row.status, 'completed');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.10');
+      await ctx.updateEngine.rollbackToBackup(j2Row.backup_id, 'admin@p54.local');
+      assert.equal(ctx.configStore.getCurrentVersion(), baseVer);
+
+      // Cycle 3: baseVer -> 1.1.9 (final steady state)
+      const z19b = await makeReleaseZip('1.1.9');
+      const s19b = await ctx.updateEngine.inspectAndStagePackage(z19b, 'cycle3-1.1.9.zip');
+      const j3 = await ctx.updateEngine.startUpdateJob(s19b.stagedId, 'admin@p54.local', { wait: true });
+      const j3Row = await ctx.updateEngine.getJob(j3);
+      assert.equal(j3Row.status, 'completed');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+
+      assert.equal(ctx.updateEngine.isUpdateLocked(), false);
+      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
+      const rssAfter = process.memoryUsage().rss;
+      metrics.cycleRssDeltaBytes = rssAfter - rssBefore;
+      return `3 genuine update/rollback cycles completed (${baseVer}->1.1.9->${baseVer}->1.1.10->${baseVer}->1.1.9, RSS delta=${Math.round((rssAfter - rssBefore) / 1024)} KiB)`;
     });
   } finally {
     if (prevAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;

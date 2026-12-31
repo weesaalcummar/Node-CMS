@@ -746,4 +746,106 @@ export class BackupService {
     }
     return removed;
   }
+
+  private scheduledBackupRunning = false;
+
+  private getBackupSchedulePath(): string {
+    return path.join(this.paths.updateStateDir, 'backup-schedule.json');
+  }
+
+  public getBackupSchedule(): {
+    enabled: boolean;
+    frequency: 'hourly' | 'daily' | 'weekly';
+    category: BackupCategory;
+    encrypt: boolean;
+    keepCount: number;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastBackupId: string | null;
+    lastError: string | null;
+  } {
+    const defaults = {
+      enabled: false,
+      frequency: 'daily' as const,
+      category: 'complete' as BackupCategory,
+      encrypt: false,
+      keepCount: 7,
+      nextRunAt: null as string | null,
+      lastRunAt: null as string | null,
+      lastBackupId: null as string | null,
+      lastError: null as string | null,
+    };
+    const file = this.getBackupSchedulePath();
+    if (!fs.existsSync(file)) return defaults;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return { ...defaults, ...parsed };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveBackupSchedule(patch: Partial<ReturnType<BackupService['getBackupSchedule']>>) {
+    const current = this.getBackupSchedule();
+    const freq = patch.frequency && ['hourly', 'daily', 'weekly'].includes(patch.frequency) ? patch.frequency : current.frequency;
+    const cat = patch.category && ['database', 'config', 'media', 'plugins', 'complete'].includes(patch.category) ? patch.category : current.category;
+    const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled;
+    const nextRunAt =
+      patch.nextRunAt !== undefined
+        ? patch.nextRunAt
+        : enabled && !current.nextRunAt
+          ? new Date(Date.now() + (freq === 'hourly' ? 3600_000 : freq === 'weekly' ? 7 * 86400_000 : 86400_000)).toISOString()
+          : enabled
+            ? current.nextRunAt
+            : null;
+    const updated = {
+      ...current,
+      ...patch,
+      enabled,
+      frequency: freq,
+      category: cat,
+      keepCount: Math.max(2, Math.min(Number(patch.keepCount ?? current.keepCount) || 7, 50)),
+      nextRunAt,
+    };
+    fs.mkdirSync(path.dirname(this.getBackupSchedulePath()), { recursive: true, mode: 0o750 });
+    atomicWriteFile(this.getBackupSchedulePath(), Buffer.from(JSON.stringify(updated, null, 2) + '\n', 'utf8'), 0o640);
+    return updated;
+  }
+
+  public async runScheduledBackupIfDue(version: string, nowMs = Date.now()): Promise<{ ran: boolean; backupId?: string; error?: string }> {
+    if (this.scheduledBackupRunning) return { ran: false };
+    const sched = this.getBackupSchedule();
+    if (!sched.enabled || !sched.nextRunAt) return { ran: false };
+    const dueMs = Date.parse(sched.nextRunAt);
+    if (!Number.isFinite(dueMs) || nowMs < dueMs) return { ran: false };
+
+    this.scheduledBackupRunning = true;
+    const intervalMs = sched.frequency === 'hourly' ? 3600_000 : sched.frequency === 'weekly' ? 7 * 86400_000 : 86400_000;
+    try {
+      const backup = await this.createBackup({
+        version,
+        triggerType: 'scheduled',
+        category: sched.category,
+        encrypt: sched.encrypt,
+        createdBy: 'scheduled-backup',
+      });
+      await this.pruneOldBackups(sched.keepCount);
+      this.saveBackupSchedule({
+        lastRunAt: new Date(nowMs).toISOString(),
+        lastBackupId: backup.backup_id,
+        lastError: null,
+        nextRunAt: new Date(nowMs + intervalMs).toISOString(),
+      });
+      return { ran: true, backupId: backup.backup_id };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.saveBackupSchedule({
+        lastError: msg,
+        nextRunAt: new Date(nowMs + Math.min(intervalMs, 3600_000)).toISOString(),
+      });
+      return { ran: false, error: msg };
+    } finally {
+      this.scheduledBackupRunning = false;
+    }
+  }
 }

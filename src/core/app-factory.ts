@@ -190,6 +190,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     logger,
     pluginPackages,
     releaseManager,
+    backupService,
   });
   const updateEngine = new UpdateEngine({
     paths,

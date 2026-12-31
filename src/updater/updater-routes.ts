@@ -404,10 +404,26 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       deployLogs,
       pendingMigrations,
       history: enrichedHistory,
-      backups: backups.map((b) => ({
-        ...b,
-        sizeFormatted: formatBytes(Number(b.size_bytes)),
-      })),
+      backups: backups.map((b) => {
+        let meta: Record<string, unknown> = {};
+        try { meta = JSON.parse(b.metadata_json || '{}'); } catch {}
+        return {
+          ...b,
+          sizeFormatted: formatBytes(Number(b.size_bytes)),
+          category: String(meta.category || 'complete'),
+          encrypted: Boolean(meta.encrypted),
+          isProtected: Boolean(meta.isProtected),
+        };
+      }),
+      backupStorage: await (async () => {
+        const u = await ctx.backupService.getStorageUsage();
+        return {
+          ...u,
+          totalFormatted: formatBytes(u.totalBytes),
+          freeFormatted: u.freeBytes >= 0 ? formatBytes(u.freeBytes) : 'Unknown',
+        };
+      })(),
+      backupSchedule: ctx.backupService.getBackupSchedule(),
       latestJob,
       latestLogs,
       isLocked: ctx.updateEngine.isUpdateLocked(),
@@ -656,6 +672,28 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
         '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
       );
     }
+  });
+
+  // Configure scheduled backups (persistent, no external cron required)
+  app.post('/updates/backups/schedule', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const body = (req.body || {}) as Record<string, string>;
+    const enabled = body.enabled === 'true' || body.enabled === '1' || body.enabled === 'on';
+    const frequency = (['hourly', 'daily', 'weekly'].includes(body.frequency || '') ? body.frequency : 'daily') as 'hourly' | 'daily' | 'weekly';
+    const category = (['database', 'config', 'media', 'plugins', 'complete'].includes(body.category || '') ? body.category : 'complete') as BackupCategory;
+    const encrypt = body.encrypt === 'true' || body.encrypt === '1' || body.encrypt === 'on';
+    const keepCount = Number(body.keep_count || 7);
+    const saved = ctx.backupService.saveBackupSchedule({ enabled, frequency, category, encrypt, keepCount });
+    await ctx.audit.log({
+      eventType: 'backup.schedule_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Backup schedule ${saved.enabled ? 'enabled' : 'disabled'} (${saved.frequency}, ${saved.category}, keep ${saved.keepCount})`,
+    });
+    return reply.redirect('/super-admin/updates?status=backup_updated');
   });
 
   // Verify backup archive integrity (SHA-256 + internal manifest)

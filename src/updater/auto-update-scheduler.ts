@@ -1,6 +1,7 @@
 import type { ConfigStore } from '../config/config-store.js';
 import type { CmsLogger } from '../core/logger.js';
 import type { ReleaseManager } from '../core/release-manager.js';
+import type { BackupService } from './backup-service.js';
 import type { GitReleaseService } from './git-release-service.js';
 import type { PluginPackageService } from '../enterprise/plugin-package-service.js';
 import { checkCmsCompatibility } from '../enterprise/plugin-hardening.js';
@@ -13,6 +14,7 @@ export class AutoUpdateScheduler {
   private readonly logger: CmsLogger;
   private readonly pluginPackages?: PluginPackageService;
   private readonly releaseManager?: ReleaseManager;
+  private readonly backupService?: BackupService;
   private readonly intervalMs: number;
   private timer: NodeJS.Timeout | null = null;
   private tickInProgress = false;
@@ -23,6 +25,7 @@ export class AutoUpdateScheduler {
     logger: CmsLogger;
     pluginPackages?: PluginPackageService;
     releaseManager?: ReleaseManager;
+    backupService?: BackupService;
     intervalMs?: number;
   }) {
     this.configStore = opts.configStore;
@@ -30,6 +33,7 @@ export class AutoUpdateScheduler {
     this.logger = opts.logger;
     this.pluginPackages = opts.pluginPackages;
     this.releaseManager = opts.releaseManager;
+    this.backupService = opts.backupService;
     this.intervalMs = opts.intervalMs ?? (Number(process.env.BH_UPDATE_CHECK_INTERVAL_MS) || DEFAULT_CHECK_INTERVAL_MS);
   }
 
@@ -70,6 +74,15 @@ export class AutoUpdateScheduler {
     let activated = false;
 
     try {
+      // 0. Execute scheduled backup if due (catch-up safe after idle suspension)
+      if (this.backupService) {
+        await this.backupService.runScheduledBackupIfDue(this.configStore.getCurrentVersion()).catch((bErr) => {
+          this.logger.warn('updater', 'Scheduled backup execution failed', {
+            error: bErr instanceof Error ? bErr.message : String(bErr),
+          });
+        });
+      }
+
       const policy = this.gitReleaseService.getPolicy();
       const authorized = this.gitReleaseService.isGitHubAuthorized();
 
