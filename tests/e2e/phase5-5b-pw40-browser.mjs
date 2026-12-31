@@ -181,6 +181,9 @@ async function runSingleInstallation(browser, installNum) {
 
   let ctx = null;
   let anonCtx = null;
+  let ctxUserA = null;
+  let ctxUserB = null;
+  let ctxViewerA = null;
   let isolatedDbName = null;
   let adminDbConn = null;
   try {
@@ -228,12 +231,53 @@ async function runSingleInstallation(browser, installNum) {
 
     // Create 2nd tenant via real UI form for two-tenant isolation
     await page.goto(`${baseUrl}/super-admin/tenants`, { waitUntil: 'networkidle' });
+    const initialTenantsHtml = await page.content();
+    const initialIds = [...new Set([...initialTenantsHtml.matchAll(/tn_[a-z0-9_]{6,}/gi)].map((m) => m[0]))];
+    const primaryTenantId = initialIds[0];
+    assert.ok(primaryTenantId, 'Could not find primary tenant ID in /super-admin/tenants');
     const tCsrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
     const tRes = await page.request.post(`${baseUrl}/super-admin/tenants/create`, {
       headers: { Origin: baseUrl },
       form: { _csrf: tCsrf, name: `Beta Tenant I${installNum}`, email: `beta${installNum}@example.com` },
     });
     assert.ok(tRes.status() < 400);
+    await page.goto(`${baseUrl}/super-admin/tenants`, { waitUntil: 'networkidle' });
+    const tenantsHtml = await page.content();
+    const tenantIdMatches = [...new Set([...tenantsHtml.matchAll(/tn_[a-z0-9_]{6,}/gi)].map((m) => m[0]))];
+    const tenantBId = tenantIdMatches.find((id) => id !== primaryTenantId);
+    assert.ok(tenantBId, `Could not find created Tenant B ID in /super-admin/tenants (found: ${tenantIdMatches.join(', ')})`);
+
+    // Create 2 real tenant users + 1 restricted viewer user via real /admin/users/create route
+    const userAEmail = `usera_i${installNum}@example.com`;
+    const userBEmail = `userb_i${installNum}@example.com`;
+    const viewerAEmail = `viewera_i${installNum}@example.com`;
+    const tenantUserPass = `TenantUsr!I${installNum}#2026`;
+
+    const switchActiveTenant = async (targetTenantId) => {
+      await page.goto(`${baseUrl}/super-admin/tenants`, { waitUntil: 'networkidle' });
+      const swCsrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const swRes = await page.request.post(`${baseUrl}/context/switch-tenant`, {
+        headers: { Origin: baseUrl, 'x-csrf-token': swCsrf },
+        form: { _csrf: swCsrf, tenant_id: targetTenantId },
+      });
+      assert.ok(swRes.status() < 400, `switch-tenant to ${targetTenantId} failed (${swRes.status()}): ${(await swRes.text()).slice(0, 300)}`);
+    };
+
+    const createTenantUser = async (targetTenantId, fullName, email, roleSlug) => {
+      await switchActiveTenant(targetTenantId);
+      await page.goto(`${baseUrl}/admin/users`, { waitUntil: 'networkidle' });
+      const uCsrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
+      const uRes = await page.request.post(`${baseUrl}/admin/users/create`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: uCsrf, full_name: fullName, email, password: tenantUserPass, role_slug: roleSlug },
+      });
+      assert.ok(uRes.status() < 400, `create user ${email} failed (${uRes.status()})`);
+    };
+
+    await createTenantUser(primaryTenantId, `User A I${installNum}`, userAEmail, 'app_admin');
+    await createTenantUser(primaryTenantId, `Viewer A I${installNum}`, viewerAEmail, 'viewer');
+    await createTenantUser(tenantBId, `User B I${installNum}`, userBEmail, 'app_admin');
+    await switchActiveTenant(primaryTenantId);
 
     // Register ephemeral Ed25519 publisher keypair through Plugin Center UI
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -260,62 +304,67 @@ async function runSingleInstallation(browser, installNum) {
         const tbl = sdk.table('items');
         sdk.registerMenu({ label: 'Recovery CRUD', path: '/app/${plgId}', scope: 'both' });
         sdk.registerRoute('GET', '/app/${plgId}', async (req, reply) => {
-          if (!sdk.requireAuth(req, reply)) return;
+          if (!(await sdk.requirePermission(req, reply, 'rec:view'))) return;
+          const { activeTenant } = await sdk.resolveTenant(req);
+          const tenantId = activeTenant.tenant_id;
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
-          const tenantFilter = String((req.query && req.query.tenant) || 'tn_alpha');
-          const res = await db.query('SELECT id, tenant_id, title FROM ' + q + ' WHERE tenant_id = ? ORDER BY id ASC', [tenantFilter]);
+          const res = await db.query('SELECT id, tenant_id, title FROM ' + q + ' WHERE tenant_id = ? ORDER BY id ASC', [tenantId]);
           const csrf = req.cmsSession?.csrfToken || '';
           const rows = res.rows.map((r) =>
-            '<tr><td>' + r.id + '</td><td>' + r.tenant_id + '</td><td>' + String(r.title) + '</td><td>'
+            '<tr data-row-id="' + r.id + '"><td>' + r.id + '</td><td>' + r.tenant_id + '</td><td>' + String(r.title) + '</td><td>'
             + '<form method="post" action="/app/${plgId}/update" style="display:inline;">'
             + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
             + '<input type="hidden" name="id" value="' + r.id + '" />'
-            + '<input type="hidden" name="tenant" value="' + tenantFilter + '" />'
             + '<input name="title" value="' + String(r.title).replace(/"/g, '&quot;') + '" size="18" /> '
             + '<button type="submit">Update</button></form> '
             + '<form method="post" action="/app/${plgId}/delete" style="display:inline;">'
             + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
             + '<input type="hidden" name="id" value="' + r.id + '" />'
-            + '<input type="hidden" name="tenant" value="' + tenantFilter + '" />'
             + '<button class="dng" type="submit">Delete</button></form>'
             + '</td></tr>'
           ).join('');
-          const html = '<div class="card"><h2>Plugin v' + sdk.version + ' · theme=${pluginSettingTheme} · tenant=' + tenantFilter + '</h2>'
+          const html = '<div class="card"><h2>Plugin v' + sdk.version + ' · theme=${pluginSettingTheme} · tenant=' + tenantId + '</h2>'
+            + '<meta name="csrf-token" content="' + csrf + '" />'
             + '<form method="post" action="/app/${plgId}/add">'
             + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
-            + '<input type="hidden" name="tenant" value="' + tenantFilter + '" />'
             + '<input name="title" placeholder="Record title" required /> '
             + '<button class="pri" type="submit">Add Record</button></form>'
             + '<table><thead><tr><th>ID</th><th>Tenant</th><th>Title</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
           return sdk.renderPage(reply, 'BH Recovery CRUD', html);
         });
         sdk.registerRoute('POST', '/app/${plgId}/add', async (req, reply) => {
-          if (!sdk.requireAuth(req, reply)) return;
+          if (!(await sdk.requirePermission(req, reply, 'rec:edit'))) return;
+          const { activeTenant } = await sdk.resolveTenant(req);
           const body = req.body || {};
-          const tenant = String(body.tenant || 'tn_alpha');
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
-          await db.query('INSERT INTO ' + q + ' (tenant_id, title) VALUES (?, ?)', [tenant, String(body.title || 'Untitled').slice(0, 120)]);
-          return reply.redirect('/app/${plgId}?tenant=' + encodeURIComponent(tenant));
+          await db.query('INSERT INTO ' + q + ' (tenant_id, title) VALUES (?, ?)', [activeTenant.tenant_id, String(body.title || 'Untitled').slice(0, 120)]);
+          return reply.redirect('/app/${plgId}');
         });
         sdk.registerRoute('POST', '/app/${plgId}/update', async (req, reply) => {
-          if (!sdk.requireAuth(req, reply)) return;
+          if (!(await sdk.requirePermission(req, reply, 'rec:edit'))) return;
+          const { activeTenant } = await sdk.resolveTenant(req);
           const body = req.body || {};
-          const tenant = String(body.tenant || 'tn_alpha');
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
-          await db.query('UPDATE ' + q + ' SET title = ? WHERE id = ? AND tenant_id = ?', [String(body.title || 'Updated').slice(0, 120), Number(body.id), tenant]);
-          return reply.redirect('/app/${plgId}?tenant=' + encodeURIComponent(tenant));
+          const upd = await db.query('UPDATE ' + q + ' SET title = ? WHERE id = ? AND tenant_id = ?', [String(body.title || 'Updated').slice(0, 120), Number(body.id), activeTenant.tenant_id]);
+          if (Number(upd.affectedRows || 0) === 0) {
+            return reply.code(404).send({ error: 'Not found in active tenant scope.' });
+          }
+          return reply.redirect('/app/${plgId}');
         });
         sdk.registerRoute('POST', '/app/${plgId}/delete', async (req, reply) => {
-          if (!sdk.requireAuth(req, reply)) return;
+          if (!(await sdk.requirePermission(req, reply, 'rec:edit'))) return;
+          const { activeTenant } = await sdk.resolveTenant(req);
           const body = req.body || {};
-          const tenant = String(body.tenant || 'tn_alpha');
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
-          await db.query('DELETE FROM ' + q + ' WHERE id = ? AND tenant_id = ?', [Number(body.id), tenant]);
-          return reply.redirect('/app/${plgId}?tenant=' + encodeURIComponent(tenant));
+          const del = await db.query('DELETE FROM ' + q + ' WHERE id = ? AND tenant_id = ?', [Number(body.id), activeTenant.tenant_id]);
+          if (Number(del.affectedRows || 0) === 0) {
+            return reply.code(404).send({ error: 'Not found in active tenant scope.' });
+          }
+          return reply.redirect('/app/${plgId}');
         });
       }
       export async function healthCheck() { return true; }
@@ -332,7 +381,7 @@ async function runSingleInstallation(browser, installNum) {
       indexJs: pkgAIndex,
       migrations: {
         '001_init.js': '// carried over\n',
-        '002_step1.js': `export async function up(ctx) { const t = ctx.table('items'); const q = ctx.db.driver === 'mariadb' ? '\`' + t + '\`' : '"' + t + '"'; await ctx.db.query('INSERT INTO ' + q + ' (tenant_id, title) VALUES (?, ?)', ['tn_alpha', 'PARTIAL_MIGRATION_ROW']); }\n`,
+        '002_step1.js': `export async function up(ctx) { const t = ctx.table('items'); const q = ctx.db.driver === 'mariadb' ? '\`' + t + '\`' : '"' + t + '"'; await ctx.db.query('INSERT INTO ' + q + ' (tenant_id, title) VALUES (?, ?)', ['${primaryTenantId}', 'PARTIAL_MIGRATION_ROW']); }\n`,
         '003_step2_fail.js': `export async function up() { throw new Error('CONTROLLED_BROWSER_MIGRATION_FAIL'); }\n`,
       },
     });
@@ -399,73 +448,174 @@ async function runSingleInstallation(browser, installNum) {
       return after;
     };
 
+    const loginAsInNewContext = async (email, password) => {
+      const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const p = await c.newPage();
+      await p.goto(`${baseUrl}/login`, { waitUntil: "networkidle" });
+      await p.fill("input[name=\"email\"]", email);
+      await p.fill("input[name=\"password\"]", password);
+      await Promise.all([
+        p.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 }),
+        p.locator("button[type=\"submit\"]").click(),
+      ]);
+      return { context: c, page: p };
+    };
+
+    const assignTenantViaUi = async (targetTenantId) => {
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=assignments`, { waitUntil: "networkidle" });
+      const aCsrf = await page.getAttribute("meta[name=\"csrf-token\"]", "content");
+      const aRes = await page.request.post(`${baseUrl}/super-admin/plugins/package/${plgId}/assign-tenant`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: aCsrf, tenant_id: targetTenantId, enabled: "true" },
+      });
+      assert.ok(aRes.status() < 400, `assign-tenant ${targetTenantId} failed (${aRes.status()})`);
+    };
+
+    const savePluginPermissionsViaUi = async (targetTenantId, roleName, allowedCodes) => {
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=permissions&perm_plugin=${encodeURIComponent(plgId)}&perm_tenant=${encodeURIComponent(targetTenantId)}&perm_role=${encodeURIComponent(roleName)}`, { waitUntil: "networkidle" });
+      const pCsrf = await page.getAttribute("meta[name=\"csrf-token\"]", "content");
+      const params = new URLSearchParams();
+      params.append("_csrf", pCsrf);
+      params.append("plugin_id", plgId);
+      params.append("tenant_id", targetTenantId);
+      params.append("role_name", roleName);
+      params.append("all_codes", "rec:view,rec:edit");
+      for (const code of allowedCodes) params.append("permissions", code);
+      const pRes = await page.request.post(`${baseUrl}/super-admin/plugins/permissions/save`, {
+        headers: { Origin: baseUrl, "Content-Type": "application/x-www-form-urlencoded" },
+        data: params.toString(),
+      });
+      assert.ok(pRes.status() < 400, `permissions/save ${targetTenantId}/${roleName} failed (${pRes.status()})`);
+    };
+
+    let pageUserA = null;
+    let pageUserB = null;
+    let pageViewerA = null;
+    let betaRowId = "";
+
     // Reusable 9-point recovery verifier executed after EACH B, C, and D failure!
     const verifyRecoveredPlugin = async (label, expectedLogSubstring) => {
-      // 1. Original v1.0.0 active & functional + settings theme preserved
-      await page.goto(`${baseUrl}/app/${plgId}?tenant=tn_alpha`, { waitUntil: 'networkidle' });
-      const alphaBody = await page.textContent('body');
-      assert.ok(alphaBody.includes('Plugin v1.0.0'), `[${label}] Plugin must be v1.0.0`);
+      // 1. User A (Tenant A, app_admin) sees v1.0.0 + settings theme + own record + NO partial migration row
+      await pageUserA.goto(`${baseUrl}/app/${plgId}`, { waitUntil: "networkidle" });
+      const alphaBody = await pageUserA.textContent("body");
+      assert.ok(alphaBody.includes("Plugin v1.0.0"), `[${label}] Plugin must be v1.0.0`);
       assert.ok(alphaBody.includes(`theme=${pluginSettingTheme}`), `[${label}] Setting theme=${pluginSettingTheme} missing`);
+      assert.ok(alphaBody.includes(`tenant=${primaryTenantId}`), `[${label}] Server-resolved tenant mismatch for User A`);
       assert.ok(alphaBody.includes(origRecord), `[${label}] Original alpha record missing`);
-      assert.ok(!alphaBody.includes('PARTIAL_MIGRATION_ROW'), `[${label}] Partial step-1 row leaked!`);
+      assert.ok(!alphaBody.includes("PARTIAL_MIGRATION_ROW"), `[${label}] Partial step-1 row leaked!`);
 
-      // 2. Actual browser Create, Read, Update, Delete
+      // 2. User A authorized browser Create, Read, Update, Delete
       const tempName = `TempCRUD_${label}`;
       const updName = `UpdCRUD_${label}`;
-      await page.fill('form[action="/app/bh-upgrade-recovery-test/add"] input[name="title"]', tempName);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.locator('form[action="/app/bh-upgrade-recovery-test/add"] button[type="submit"]').click()]);
-      await page.locator(`tr:has-text("${tempName}") form[action="/app/bh-upgrade-recovery-test/update"] input[name="title"]`).fill(updName);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.locator(`tr:has-text("${tempName}") form[action="/app/bh-upgrade-recovery-test/update"] button[type="submit"]`).click()]);
-      assert.ok((await page.textContent('body')).includes(updName), `[${label}] Update failed`);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.locator(`tr:has-text("${updName}") form[action="/app/bh-upgrade-recovery-test/delete"] button[type="submit"]`).click()]);
-      assert.ok(!(await page.textContent('body')).includes(updName), `[${label}] Delete failed`);
+      await pageUserA.fill("form[action=\"/app/bh-upgrade-recovery-test/add\"] input[name=\"title\"]", tempName);
+      await Promise.all([pageUserA.waitForNavigation({ waitUntil: "networkidle" }), pageUserA.locator("form[action=\"/app/bh-upgrade-recovery-test/add\"] button[type=\"submit\"]").click()]);
+      await pageUserA.locator(`tr:has-text("${tempName}") form[action="/app/bh-upgrade-recovery-test/update"] input[name="title"]`).fill(updName);
+      await Promise.all([pageUserA.waitForNavigation({ waitUntil: "networkidle" }), pageUserA.locator(`tr:has-text("${tempName}") form[action="/app/bh-upgrade-recovery-test/update"] button[type="submit"]`).click()]);
+      assert.ok((await pageUserA.textContent("body")).includes(updName), `[${label}] User A update failed`);
+      await Promise.all([pageUserA.waitForNavigation({ waitUntil: "networkidle" }), pageUserA.locator(`tr:has-text("${updName}") form[action="/app/bh-upgrade-recovery-test/delete"] button[type="submit"]`).click()]);
+      assert.ok(!(await pageUserA.textContent("body")).includes(updName), `[${label}] User A delete failed`);
 
-      // 3. Two-tenant data isolation (alpha MUST NOT see beta; beta MUST see beta only)
-      assert.ok(!alphaBody.includes(betaRecord), `[${label}] Tenant isolation violated (beta leaked to alpha)`);
-      await page.goto(`${baseUrl}/app/${plgId}?tenant=tn_beta`, { waitUntil: 'networkidle' });
-      const betaBody = await page.textContent('body');
-      assert.ok(betaBody.includes(betaRecord), `[${label}] Beta record missing`);
-      assert.ok(!betaBody.includes(origRecord), `[${label}] Tenant isolation violated (alpha leaked to beta)`);
+      // 3. Server-resolved two-tenant isolation + query/body tenant-parameter tamper resistance
+      assert.ok(!alphaBody.includes(betaRecord), `[${label}] Tenant isolation violated (beta leaked to User A)`);
+      await pageUserA.goto(`${baseUrl}/app/${plgId}?tenant=${encodeURIComponent(tenantBId)}`, { waitUntil: "networkidle" });
+      const tamperedBody = await pageUserA.textContent("body");
+      assert.ok(tamperedBody.includes(`tenant=${primaryTenantId}`), `[${label}] Query ?tenant= override allowed tenant switch!`);
+      assert.ok(!tamperedBody.includes(betaRecord), `[${label}] Query ?tenant= exposed Tenant B record to User A!`);
+      const userACsrf = await pageUserA.getAttribute("meta[name=\"csrf-token\"]", "content");
+      const tamperUpd = await pageUserA.request.post(`${baseUrl}/app/${plgId}/update`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: userACsrf, tenant: tenantBId, id: betaRowId, title: "TAMPERED_BY_A" },
+      });
+      assert.equal(tamperUpd.status(), 404, `[${label}] Cross-tenant UPDATE must return 404, got ${tamperUpd.status()}`);
+      const tamperDel = await pageUserA.request.post(`${baseUrl}/app/${plgId}/delete`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: userACsrf, tenant: tenantBId, id: betaRowId },
+      });
+      assert.equal(tamperDel.status(), 404, `[${label}] Cross-tenant DELETE must return 404, got ${tamperDel.status()}`);
 
-      // 4. Restricted / unauthenticated user denied
+      await pageUserB.goto(`${baseUrl}/app/${plgId}`, { waitUntil: "networkidle" });
+      const betaBody = await pageUserB.textContent("body");
+      assert.ok(betaBody.includes(`tenant=${tenantBId}`), `[${label}] Server-resolved tenant mismatch for User B`);
+      assert.ok(betaBody.includes(betaRecord), `[${label}] Beta record missing or tampered`);
+      assert.ok(!betaBody.includes("TAMPERED_BY_A"), `[${label}] Beta record was modified by User A!`);
+      assert.ok(!betaBody.includes(origRecord), `[${label}] Tenant isolation violated (alpha leaked to User B)`);
+
+      // 4. Restricted authenticated user (viewer: rec:view only) RBAC enforcement + anon denial
+      await pageViewerA.goto(`${baseUrl}/app/${plgId}`, { waitUntil: "networkidle" });
+      const viewerBody = await pageViewerA.textContent("body");
+      assert.ok(viewerBody.includes(origRecord), `[${label}] Viewer A should be permitted to read Tenant A`);
+      const viewerCsrf = await pageViewerA.getAttribute("meta[name=\"csrf-token\"]", "content");
+      const vAdd = await pageViewerA.request.post(`${baseUrl}/app/${plgId}/add`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: viewerCsrf, title: "UNAUTHORIZED_VIEWER_ADD" },
+      });
+      assert.equal(vAdd.status(), 403, `[${label}] Viewer A POST /add must be rejected 403, got ${vAdd.status()}`);
+      const vDel = await pageViewerA.request.post(`${baseUrl}/app/${plgId}/delete`, {
+        headers: { Origin: baseUrl },
+        form: { _csrf: viewerCsrf, id: "1" },
+      });
+      assert.equal(vDel.status(), 403, `[${label}] Viewer A POST /delete must be rejected 403, got ${vDel.status()}`);
       const anonRes = await anonCtx.request.get(`${baseUrl}/app/${plgId}`, { maxRedirects: 0 });
       assert.ok(anonRes.status() === 302 || anonRes.status() === 401 || anonRes.status() === 403, `[${label}] Anon access must be denied, got ${anonRes.status()}`);
 
-      // 5 & 6. Unrelated plugin still healthy
+      // 5. Persisted tenant assignments & permission matrix intact after failure recovery
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=assignments`, { waitUntil: "networkidle" });
+      const assignText = await page.textContent("body");
+      assert.ok(assignText.includes(primaryTenantId) || assignText.includes(`PW40 Org I${installNum}`), `[${label}] Tenant A assignment missing`);
+      assert.ok(assignText.includes(tenantBId) || assignText.includes(`Beta Tenant I${installNum}`), `[${label}] Tenant B assignment missing`);
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=permissions&perm_plugin=${encodeURIComponent(plgId)}&perm_tenant=${encodeURIComponent(primaryTenantId)}&perm_role=viewer`, { waitUntil: "networkidle" });
+      assert.ok(await page.locator("input[name=\"permissions\"][value=\"rec:view\"]").isChecked(), `[${label}] viewer rec:view permission lost`);
+      assert.equal(await page.locator("input[name=\"permissions\"][value=\"rec:edit\"]").isChecked(), false, `[${label}] viewer rec:edit must remain denied`);
+
+      // 6. Unrelated plugin still healthy
       const unrel = await page.request.get(`${baseUrl}/app/${unrelatedId}`);
       assert.equal(unrel.status(), 200, `[${label}] Unrelated plugin failed`);
 
       // 7. Exact failure-specific event in Plugin Center Activity log (or runtime log for init/health)
-      await page.goto(`${baseUrl}/super-admin/plugins?tab=logs`, { waitUntil: 'networkidle' });
-      const logsText = await page.textContent('body');
-      assert.ok(logsText.includes('bh-upgrade-recovery-test'), `[${label}] Missing plugin entry in Activity tab`);
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=logs`, { waitUntil: "networkidle" });
+      const logsText = await page.textContent("body");
+      assert.ok(logsText.includes("bh-upgrade-recovery-test"), `[${label}] Missing plugin entry in Activity tab`);
       if (expectedLogSubstring) {
         assert.ok(appLogs.includes(expectedLogSubstring) || logsText.includes(expectedLogSubstring), `[${label}] Missing failure marker: ${expectedLogSubstring}`);
       }
 
       // 8. Released operation lock
-      assert.equal(fs.existsSync(path.join(appRoot, 'private/plugins/state', `op-${plgId}.lock`)), false, `[${label}] Stale lock left behind`);
+      assert.equal(fs.existsSync(path.join(appRoot, "private/plugins/state", `op-${plgId}.lock`)), false, `[${label}] Stale lock left behind`);
 
       // 9. Existing stderr.log preserved
-      assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), `[${label}] stderr.log sentinel lost`);
+      assert.ok(fs.readFileSync(stderrFile, "utf8").includes(logSentinel), `[${label}] stderr.log sentinel lost`);
     };
 
-    // ---- 1: Package A (v1.0.0) + Unrelated Plugin + Real Restart + 2-Tenant Records ----
-    await record('BR-PW40-A', 'Install & activate Package A (v1.0.0) + unrelated plugin, restart via UI, seed 2 tenants', async () => {
+    // ---- 1: Package A (v1.0.0) + Unrelated Plugin + Assign Tenants + Granular Permissions + Real Restart ----
+    await record("BR-PW40-A", "Install & activate Package A (v1.0.0) + unrelated plugin, assign RBAC, auth 3 users, seed 2 tenants", async () => {
       await uploadInstallActivate(pkgUnrelated, unrelatedId);
       await uploadInstallActivate(pkgA, plgId);
-      await restartViaPluginCenterUi('afterPkgA');
+      await assignTenantViaUi(primaryTenantId);
+      await assignTenantViaUi(tenantBId);
+      await savePluginPermissionsViaUi(primaryTenantId, "app_admin", ["rec:view", "rec:edit"]);
+      await savePluginPermissionsViaUi(primaryTenantId, "viewer", ["rec:view"]);
+      await savePluginPermissionsViaUi(tenantBId, "app_admin", ["rec:view", "rec:edit"]);
+      await restartViaPluginCenterUi("afterPkgA");
 
-      await page.goto(`${baseUrl}/app/${plgId}?tenant=tn_alpha`, { waitUntil: 'networkidle' });
-      await page.fill('form[action="/app/bh-upgrade-recovery-test/add"] input[name="title"]', origRecord);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.locator('form[action="/app/bh-upgrade-recovery-test/add"] button[type="submit"]').click()]);
+      const uA = await loginAsInNewContext(userAEmail, tenantUserPass);
+      ctxUserA = uA.context; pageUserA = uA.page;
+      const uB = await loginAsInNewContext(userBEmail, tenantUserPass);
+      ctxUserB = uB.context; pageUserB = uB.page;
+      const vA = await loginAsInNewContext(viewerAEmail, tenantUserPass);
+      ctxViewerA = vA.context; pageViewerA = vA.page;
 
-      await page.goto(`${baseUrl}/app/${plgId}?tenant=tn_beta`, { waitUntil: 'networkidle' });
-      await page.fill('form[action="/app/bh-upgrade-recovery-test/add"] input[name="title"]', betaRecord);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.locator('form[action="/app/bh-upgrade-recovery-test/add"] button[type="submit"]').click()]);
+      await pageUserA.goto(`${baseUrl}/app/${plgId}`, { waitUntil: "networkidle" });
+      await pageUserA.fill("form[action=\"/app/bh-upgrade-recovery-test/add\"] input[name=\"title\"]", origRecord);
+      await Promise.all([pageUserA.waitForNavigation({ waitUntil: "networkidle" }), pageUserA.locator("form[action=\"/app/bh-upgrade-recovery-test/add\"] button[type=\"submit\"]").click()]);
 
-      if (installNum === 1) await page.screenshot({ path: path.join(SHOT_DIR, `pw40-01-pkg-a-crud-${DB_ENGINE}.png`), fullPage: false });
-      return `v1.0.0 live with alpha & beta records + unrelated plugin`;
+      await pageUserB.goto(`${baseUrl}/app/${plgId}`, { waitUntil: "networkidle" });
+      await pageUserB.fill("form[action=\"/app/bh-upgrade-recovery-test/add\"] input[name=\"title\"]", betaRecord);
+      await Promise.all([pageUserB.waitForNavigation({ waitUntil: "networkidle" }), pageUserB.locator("form[action=\"/app/bh-upgrade-recovery-test/add\"] button[type=\"submit\"]").click()]);
+      betaRowId = await pageUserB.locator(`tr:has-text("${betaRecord}")`).getAttribute("data-row-id");
+      assert.ok(betaRowId, "Could not capture Tenant B row ID");
+
+      if (installNum === 1) await pageUserA.screenshot({ path: path.join(SHOT_DIR, `pw40-01-pkg-a-crud-${DB_ENGINE}.png`), fullPage: false });
+      return "v1.0.0 live with 3 authenticated contexts (UserA, UserB, ViewerA), server-resolved isolation & RBAC";
     });
 
     // ---- 2: Package B (migration failure) + full 9-point verification ----
@@ -498,18 +648,21 @@ async function runSingleInstallation(browser, installNum) {
     await record('BR-PW40-E', 'Upload corrected Package E (v1.0.1), restart via UI & verify upgrade + data', async () => {
       await uploadInstallActivate(pkgE, plgId);
       await restartViaPluginCenterUi('afterPkgE');
-      await page.goto(`${baseUrl}/app/${plgId}?tenant=tn_alpha`, { waitUntil: 'networkidle' });
-      const body = await page.textContent('body');
+      await pageUserA.goto(`${baseUrl}/app/${plgId}`, { waitUntil: 'networkidle' });
+      const body = await pageUserA.textContent('body');
       assert.ok(body.includes('UPGRADED_E v1.0.1'));
       assert.ok(body.includes(origRecord));
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
       assert.equal(fs.existsSync(path.join(appRoot, 'private/plugins/state', `op-${plgId}.lock`)), false);
-      if (installNum === 1) await page.screenshot({ path: path.join(SHOT_DIR, `pw40-04-pkg-e-upgraded-${DB_ENGINE}.png`), fullPage: false });
+      if (installNum === 1) await pageUserA.screenshot({ path: path.join(SHOT_DIR, `pw40-04-pkg-e-upgraded-${DB_ENGINE}.png`), fullPage: false });
       return `Corrected v1.0.1 live (bootId ${transitions.afterPkgE.before} -> ${transitions.afterPkgE.after})`;
     });
 
     return { install: installNum, results, transitions };
   } finally {
+    if (ctxUserA) await ctxUserA.close().catch(() => {});
+    if (ctxUserB) await ctxUserB.close().catch(() => {});
+    if (ctxViewerA) await ctxViewerA.close().catch(() => {});
     if (ctx) await ctx.close().catch(() => {});
     if (anonCtx) await anonCtx.close().catch(() => {});
     if (child.exitCode === null && child.signalCode === null) {

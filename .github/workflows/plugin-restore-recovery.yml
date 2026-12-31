@@ -209,7 +209,7 @@ jobs:
           node -e "
             const fs = require('node:fs');
             const path = require('node:path');
-            let plg = 0, plgEngines = 0, rst = 0, rstEngines = 0, br = 0, brEngines = 0, sk = 0, skEngines = 0, ac = 0, acEngines = 0, em = 0;
+            let plg = 0, plgEngines = 0, rst = 0, rstEngines = 0, br = 0, brEngines = 0, sk = 0, skEngines = 0, ac = 0, acGenuine = 0, acSynth = 0, acEngines = 0, em = 0;
             const walk = (d) => {
               if (!fs.existsSync(d)) return;
               for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -242,9 +242,11 @@ jobs:
                   skEngines++;
                 } else if (e.name.startsWith('phase5-5b-rec15-appcjs-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-                  console.log('[REC-15-APPCJS]', j.dbEngine, j.passed + '/' + j.total);
-                  if (j.passed !== 4 || j.total !== 4) throw new Error('[REC-15-APPCJS] ' + j.dbEngine + ' failed');
+                  console.log('[REC-15-APPCJS]', j.dbEngine, j.passed + '/' + j.total, 'genuine=' + j.genuineSigkillPassed + '/2', 'synthetic=' + j.syntheticNegativePassed + '/2');
+                  if (j.passed !== 4 || j.total !== 4 || j.genuineSigkillPassed !== 2 || j.syntheticNegativePassed !== 2) throw new Error('[REC-15-APPCJS] ' + j.dbEngine + ' failed');
                   ac += j.passed;
+                  acGenuine += j.genuineSigkillPassed;
+                  acSynth += j.syntheticNegativePassed;
                   acEngines++;
                 }
               }
@@ -255,6 +257,6 @@ jobs:
             if (brEngines !== 3 || br !== 30) throw new Error('Expected 30/30 PW-40 browser (2x), got ' + br);
             if (skEngines !== 3 || sk !== 21) throw new Error('Expected 21/21 REC-15 SIGKILL, got ' + sk);
             if (em !== 3) throw new Error('Expected 3/3 empty-media orphan-prune checks, got ' + em);
-            if (acEngines !== 3 || ac !== 12) throw new Error('Expected 12/12 REC-15 app.cjs recovery, got ' + ac);
-            console.log('VERIFIED: 60 PW-40 + 60 REC-15 + 30 Chromium(2x) + 21 SIGKILL + 12 app.cjs + 3 empty-media = ALL PASS!');
+            if (acEngines !== 3 || ac !== 12 || acGenuine !== 6 || acSynth !== 6) throw new Error('Expected 12/12 REC-15 app.cjs (6 genuine + 6 synthetic), got ' + ac);
+            console.log('VERIFIED: 60 PW-40 + 60 REC-15 + 30 Chromium(2x RBAC) + 21 SIGKILL + 12 app.cjs (6 genuine crash + 6 synthetic) + 3 empty-media = ALL PASS!');
           "
