@@ -205,10 +205,10 @@ async function runSingleInstallation(browser, installNum) {
         operating_mode: 'multi_tenant', org_name: `PW40 Org I${installNum}`, org_slug: `pw40-org-i${installNum}`,
         org_email: adminEmail, org_country: 'US', timezone: 'UTC', language: 'en',
         admin_name: `PW40 Admin ${installNum}`, admin_email: adminEmail, admin_password: adminPass,
-        admin_password_confirm: adminPass, site_name: `PW40 Org I${installNum}`, site_url: baseUrl, ...dbPayload,
+        admin_password_confirm: adminPass, site_name: `PW40 Org I${installNum}`, site_url: baseUrl, allow_overwrite: 'true', ...dbPayload,
       },
     });
-    assert.equal(ir.status(), 200);
+    assert.equal(ir.status(), 200, `Install I${installNum} failed (${ir.status()}): ${await ir.text()}`);
 
     await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
     await page.fill('input[name="email"]', adminEmail);
