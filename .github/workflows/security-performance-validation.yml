@@ -1,0 +1,256 @@
+name: Phase 5.5D Security, Performance & Scalability Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'feat/**'
+  workflow_dispatch:
+    inputs:
+      stability_duration_sec:
+        description: 'Sustained memory stability duration in seconds (900 for 15-min, 1800 for 30-min)'
+        required: false
+        default: '900'
+      http_duration_ms:
+        description: 'Per-stage HTTP benchmark duration in ms'
+        required: false
+        default: '5000'
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    name: Production Dependency Audit & SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - name: Run production audit (fail on high/critical)
+        run: |
+          mkdir -p docs/evidence/v1.1.9/phase-5-5d/ci
+          npm audit --omit=dev --audit-level=high
+          npm audit --omit=dev --json > docs/evidence/v1.1.9/phase-5-5d/ci/npm-audit-prod.json || true
+          npm audit --json > docs/evidence/v1.1.9/phase-5-5d/ci/npm-audit-all.json || true
+      - name: Generate CycloneDX production SBOM
+        run: npm sbom --omit=dev --sbom-format=cyclonedx > docs/evidence/v1.1.9/phase-5-5d/ci/DEPENDENCY-SBOM.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-dependency-audit
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  security-regression:
+    name: Security Regression (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Run Phase 5.5D defensive security regression tests
+        run: npx tsx --test tests/phase5-5d-security-regression.test.ts tests/installer-auth.test.ts tests/v119-phase4c-hardening.test.ts tests/v119-phase4d-completion.test.ts
+
+  http-and-db-benchmark-sqlite:
+    name: HTTP & DB Plan Benchmark (SQLite, Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run SQLite Query Plan Audit
+        run: node tools/phase5-5d/db-query-plan-audit.mjs --engine sqlite --out docs/evidence/v1.1.9/phase-5-5d/ci/db-query-plans-sqlite-node${{ matrix.node }}.json
+      - name: Run External HTTP Benchmark (app.cjs)
+        run: |
+          DUR="${{ inputs.http_duration_ms || '3000' }}"
+          node tools/phase5-5d/http-benchmark.mjs --engine sqlite --concurrency 1,10,25,50,100,250,500 --duration-ms "$DUR" --warmup-ms 500 --runs 3 --out docs/evidence/v1.1.9/phase-5-5d/ci/http-benchmark-sqlite-node${{ matrix.node }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-http-sqlite-node${{ matrix.node }}
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  http-and-db-benchmark-mariadb:
+    name: HTTP & DB Plan Benchmark (MariaDB 10.11, Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test_root_password
+          MARIADB_DATABASE: baskethunt_bench
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run MariaDB 10.11 Query Plan Audit
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
+        run: node tools/phase5-5d/db-query-plan-audit.mjs --engine mariadb --out docs/evidence/v1.1.9/phase-5-5d/ci/db-query-plans-mariadb-node${{ matrix.node }}.json
+      - name: Reset MariaDB database for HTTP benchmark (isolated FK names)
+        run: |
+          node -e '
+            import("mysql2/promise").then(async ({default: mysql}) => {
+              const c = await mysql.createConnection("mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench");
+              await c.query("CREATE DATABASE IF NOT EXISTS baskethunt_http");
+              await c.end();
+            });
+          '
+      - name: Run External HTTP Benchmark (MariaDB 10.11)
+        env:
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_http
+        run: |
+          DUR="${{ inputs.http_duration_ms || '3000' }}"
+          node tools/phase5-5d/http-benchmark.mjs --engine mariadb --concurrency 1,10,25,50,100,250,500 --duration-ms "$DUR" --warmup-ms 500 --runs 3 --out docs/evidence/v1.1.9/phase-5-5d/ci/http-benchmark-mariadb-node${{ matrix.node }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-http-mariadb-node${{ matrix.node }}
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  http-and-db-benchmark-mysql:
+    name: HTTP & DB Plan Benchmark (MySQL 8.0, Node 24)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: baskethunt_bench
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run MySQL 8.0 Query Plan Audit
+        env:
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
+        run: node tools/phase5-5d/db-query-plan-audit.mjs --engine mysql --out docs/evidence/v1.1.9/phase-5-5d/ci/db-query-plans-mysql.json
+      - name: Reset MySQL database for HTTP benchmark (isolated FK names)
+        run: |
+          node -e '
+            import("mysql2/promise").then(async ({default: mysql}) => {
+              const c = await mysql.createConnection("mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench");
+              await c.query("CREATE DATABASE IF NOT EXISTS baskethunt_http");
+              await c.end();
+            });
+          '
+      - name: Run External HTTP Benchmark (MySQL 8.0)
+        env:
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_http
+        run: |
+          DUR="${{ inputs.http_duration_ms || '3000' }}"
+          node tools/phase5-5d/http-benchmark.mjs --engine mysql --concurrency 1,10,25,50,100,250,500 --duration-ms "$DUR" --warmup-ms 500 --runs 3 --out docs/evidence/v1.1.9/phase-5-5d/ci/http-benchmark-mysql.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-http-mysql
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  plugin-runtime-scalability:
+    name: Plugin Runtime Scalability (0..100 plugins)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run genuine plugin runtime initialization benchmark
+        run: node tools/phase5-5d/plugin-runtime-scalability.mjs --counts 0,1,10,25,50,100 --out docs/evidence/v1.1.9/phase-5-5d/ci/plugin-runtime-scalability.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-plugin-scalability
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  memory-stability:
+    name: Memory & Restart Stability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Run sustained workload & 20 restart cycles
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            DUR="${{ inputs.stability_duration_sec || '900' }}"
+          else
+            DUR="30"
+          fi
+          node tools/phase5-5d/memory-stability.mjs --duration-sec "$DUR" --sample-sec 5 --restart-cycles 20 --out docs/evidence/v1.1.9/phase-5-5d/ci/memory-stability.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-5d-memory-stability
+          path: docs/evidence/v1.1.9/phase-5-5d/ci/
+
+  zero-install-distribution:
+    name: Zero-Install Distribution Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run prod:prepare -- --out /tmp/bh-prod-tree
+      - name: Verify production tree boots without npm install
+        run: |
+          cd /tmp/bh-prod-tree
+          npm ci --omit=dev --no-audit --no-fund
+          node -e "const fs=require('fs'); console.log('log/stderr.log exists:', fs.existsSync('log/stderr.log'));"

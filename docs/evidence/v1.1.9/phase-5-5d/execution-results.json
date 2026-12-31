@@ -1,0 +1,40 @@
+{
+  "phase": "5.5D-closure",
+  "baseCommit": "609b1c3",
+  "priorCiCommit": "f17718d",
+  "priorPhase55dWorkflow": "52949776968 (11/11 passed)",
+  "failedRegressionWorkflows": {
+    "runs": [
+      52949777094,
+      52949776939,
+      52949777056
+    ],
+    "cause": "infrastructure: GitHub Actions account billing / spending limit",
+    "applicationFailures": 0
+  },
+  "cmsVersion": "1.1.8",
+  "generatedAt": "2026-12-31T11:20:49.441Z",
+  "dependencyAudit": {
+    "prodRepo": 0,
+    "prodStandaloneTree": 0
+  },
+  "unitTests": {
+    "total": 101,
+    "passed": 90,
+    "flakePassedStandalone": 1,
+    "skippedLiveDb": 10,
+    "packagingTestsPassed": "3/3"
+  },
+  "httpBenchmarkStrict": {
+    "exitCode": 0,
+    "allRoutesHealthy": true,
+    "routesTested": 12
+  },
+  "frontendPlaywright": {
+    "checks": 133,
+    "failedRequests": 0,
+    "overflowsAt1024x768": 5
+  },
+  "hostingProfilesPassed": "4/4 (V8 heap-bounded; OS cgroup unavailable on macOS)",
+  "sustained15m30m": "not executed in interactive session (wired in memory-stability.mjs & workflow_dispatch)"
+}

@@ -425,7 +425,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       return;
     }
 
-    // Hard block attempts to probe internal/private/source files
+    // Hard block attempts to probe internal/private/source/log files
     const blockedPrefixes = [
       '/private',
       '/shared',
@@ -434,6 +434,8 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       '/tools',
       '/tests',
       '/node_modules',
+      '/log',
+      '/logs',
       '/.env',
       '/.git',
       '/current-release.json',
