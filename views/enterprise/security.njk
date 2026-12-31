@@ -39,7 +39,7 @@
           <div class="bh-actions-row" style="justify-content:flex-end;">
             <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="editingSlug = (editingSlug === '{{ r.slug }}' ? '' : '{{ r.slug }}')">Edit Permissions</button>
             {% if not r.is_system %}
-            <form method="post" action="/super-admin/security/roles/{{ r.slug }}/delete" style="margin:0;" onsubmit="return confirm('Delete custom role {{ r.name }}? Existing members will move to viewer.');">
+            <form method="post" action="/super-admin/security/roles/{{ r.slug }}/delete" style="margin:0;" data-confirm="Delete custom role {{ r.name }}? Existing members will move to viewer.">
               <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
               <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Delete</button>
             </form>

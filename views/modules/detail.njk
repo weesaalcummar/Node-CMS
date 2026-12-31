@@ -860,7 +860,7 @@
     <h2 class="bh-panel-title">Recent Analytics Events ({{ activeTenant.name }})</h2>
     <div class="bh-actions-row">
       <form method="get" action="/super-admin/modules/analytics" class="bh-actions-row" style="margin:0; gap:6px;">
-        <select name="event" class="bh-select bh-select-compact" onchange="this.form.submit()">
+        <select name="event" class="bh-select bh-select-compact" data-auto-submit="true">
           <option value="">All events</option>
           {% for s in extra.eventSummary %}
           <option value="{{ s.event_name }}" {% if extra.eventFilter == s.event_name %}selected{% endif %}>{{ s.event_name }} ({{ s.cnt }})</option>

@@ -74,13 +74,37 @@ async function createSignedBenchPlugin(outPath, pluginId, keyId, privPem) {
     menus: [{ label: 'Bench Plugin', path: `/app/${pluginId}`, scope: 'both' }],
   });
   const entry = `export async function register(sdk) {
+  const tbl = sdk.table('bench_items');
+  const dbInit = sdk.db();
+  const isMaria = dbInit.driver === 'mariadb';
+  const qt = isMaria ? '\`' + tbl + '\`' : '"' + tbl + '"';
+  await dbInit.executeDdl(
+    isMaria
+      ? 'CREATE TABLE IF NOT EXISTS ' + qt + ' (id INT PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, sku VARCHAR(64) NOT NULL, title VARCHAR(120) NOT NULL, INDEX idx_bench_t_sku (tenant_id, sku)) ENGINE=InnoDB'
+      : 'CREATE TABLE IF NOT EXISTS ' + qt + ' (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, sku TEXT NOT NULL, title TEXT NOT NULL)'
+  );
+  if (!isMaria) {
+    await dbInit.executeDdl('CREATE INDEX IF NOT EXISTS idx_' + tbl + '_t_sku ON ' + qt + ' (tenant_id, sku)');
+  }
+  const existing = await dbInit.query('SELECT COUNT(*) AS cnt FROM ' + qt);
+  if (Number(existing.rows[0]?.cnt || 0) === 0) {
+    for (let i = 1; i <= 50; i++) {
+      await dbInit.query('INSERT INTO ' + qt + ' (id, tenant_id, sku, title) VALUES (?, ?, ?, ?)', [i, 'tn_primary_001', 'SKU-' + String(i).padStart(4, '0'), 'Bench Item #' + i]);
+    }
+  }
   sdk.registerRoute('GET', '/app/${pluginId}', async (req, reply) => {
     if (!req.cmsSession) return reply.code(401).send({ error: 'Authentication required' });
-    return sdk.renderPage(reply, 'Bench Plugin', '<h1>Bench Plugin Active</h1><p>Tenant-safe plugin page.</p>');
+    const { activeTenant } = await sdk.resolveTenant(req);
+    const db = sdk.db();
+    const res = await db.query('SELECT id, sku, title FROM ' + qt + ' WHERE tenant_id = ? AND sku >= ? ORDER BY sku ASC LIMIT 10', [activeTenant.tenant_id, 'SKU-0001']);
+    return sdk.renderPage(reply, 'Bench Plugin', '<h1>Bench Plugin Active</h1><p>Tenant rows: ' + res.rows.length + '</p>');
   });
   sdk.registerRoute('GET', '/api/v1/plugins/${pluginId}', async (req, reply) => {
     if (!req.cmsSession) return reply.code(401).send({ error: 'Authentication required' });
-    return reply.send({ ok: true, pluginId: '${pluginId}', user: req.cmsSession.email });
+    const { activeTenant } = await sdk.resolveTenant(req);
+    const db = sdk.db();
+    const res = await db.query('SELECT id, sku, title FROM ' + qt + ' WHERE tenant_id = ? AND sku >= ? ORDER BY sku ASC LIMIT 10', [activeTenant.tenant_id, 'SKU-0001']);
+    return reply.send({ ok: true, pluginId: '${pluginId}', tenantId: activeTenant.tenant_id, itemCount: res.rows.length, items: res.rows });
   });
 }\n`;
   const checksums = JSON.stringify({ 'plugin.json': sha256(manifest), 'dist/index.js': sha256(entry) });

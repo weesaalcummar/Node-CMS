@@ -460,6 +460,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .bh-main-col {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   margin-left: var(--sidebar-w);
   display: flex;
   flex-direction: column;
@@ -535,6 +537,24 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 }
 
 .bh-topbar-chip-dark svg { color: var(--accent); }
+
+@media (max-width: 1120px) {
+  .bh-topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .bh-topbar-left,
+  .bh-topbar-right {
+    gap: 6px;
+  }
+  .bh-topbar-chip {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .bh-topbar-chip-dark {
+    max-width: 130px;
+  }
+}
 
 .bh-topbar-chip-role {
   background: var(--chrome-elevated);

@@ -1,147 +1,152 @@
 {
-  "generatedAt": "2026-12-31T10:34:31.124Z",
-  "nodeVersion": "v24.24.0",
-  "platform": "darwin",
-  "arch": "arm64",
-  "durationSec": 20,
-  "coldStartupMs": 251.97,
-  "totalOkRequests": 221281,
-  "totalFailedRequests": 0,
+  "generatedAt": "2026-12-31T11:39:38.876Z",
+  "workload": "mixed-authenticated-dashboard-tenants-plugin-db-api",
+  "routes": [
+    "/super-admin",
+    "/super-admin/tenants",
+    "/admin/users",
+    "/api/v1/plugins/bh-stab-plugin",
+    "/login",
+    "/"
+  ],
+  "durationSec": 30,
+  "coldStartupMs": 249.86,
+  "okReqs": 135596,
+  "failReqs": 27118,
+  "perRouteOk": {
+    "/super-admin": 27121,
+    "/super-admin/tenants": 27119,
+    "/admin/users": 27119,
+    "/api/v1/plugins/bh-stab-plugin": 27119,
+    "/login": 0,
+    "/": 27118
+  },
   "samples": [
     {
-      "elapsedSec": 0,
-      "rssMB": 153.83,
+      "tSec": 0,
       "okReqs": 1,
-      "failReqs": 0
+      "failReqs": 0,
+      "supervisorRssMB": 192.22,
+      "workerPid": 17986,
+      "workerRssMB": 192.22
     },
     {
-      "elapsedSec": 4,
-      "rssMB": 365.28,
-      "okReqs": 43447,
-      "failReqs": 0
+      "tSec": 5,
+      "okReqs": 21868,
+      "failReqs": 4373,
+      "supervisorRssMB": 417.45,
+      "workerPid": 17986,
+      "workerRssMB": 417.45
     },
     {
-      "elapsedSec": 8,
-      "rssMB": 364.06,
-      "okReqs": 88047,
-      "failReqs": 0
+      "tSec": 10,
+      "okReqs": 44491,
+      "failReqs": 8897,
+      "supervisorRssMB": 461.25,
+      "workerPid": 17986,
+      "workerRssMB": 461.25
     },
     {
-      "elapsedSec": 12,
-      "rssMB": 364.08,
-      "okReqs": 132973,
-      "failReqs": 0
+      "tSec": 15,
+      "okReqs": 66685,
+      "failReqs": 13337,
+      "supervisorRssMB": 459.75,
+      "workerPid": 17986,
+      "workerRssMB": 459.75
     },
     {
-      "elapsedSec": 16,
-      "rssMB": 364.08,
-      "okReqs": 176569,
-      "failReqs": 0
+      "tSec": 20,
+      "okReqs": 89568,
+      "failReqs": 17911,
+      "supervisorRssMB": 491.45,
+      "workerPid": 17986,
+      "workerRssMB": 491.45
+    },
+    {
+      "tSec": 25,
+      "okReqs": 112636,
+      "failReqs": 22525,
+      "supervisorRssMB": 493.02,
+      "workerPid": 17986,
+      "workerRssMB": 493.02
     }
   ],
-  "restartCyclesCompleted": 20,
-  "avgRestartMs": 248,
-  "maxRestartMs": 249.23,
-  "restarts": [
+  "postLoadRecovery": {
+    "supervisorRssMB": 552.38,
+    "workerPid": 17986,
+    "workerRssMB": 552.38
+  },
+  "restartCycles": [
     {
       "cycle": 1,
-      "startupMs": 247.94,
-      "rssMB": 144
+      "readyMs": 248.04,
+      "supervisorRssMB": 153.56,
+      "workerPid": 18576,
+      "workerRssMB": 153.56
     },
     {
       "cycle": 2,
-      "startupMs": 247.04,
-      "rssMB": 148.95
+      "readyMs": 246.26,
+      "supervisorRssMB": 153.48,
+      "workerPid": 18598,
+      "workerRssMB": 153.48
     },
     {
       "cycle": 3,
-      "startupMs": 249.03,
-      "rssMB": 148.97
+      "readyMs": 249.32,
+      "supervisorRssMB": 154.02,
+      "workerPid": 18620,
+      "workerRssMB": 154.02
     },
     {
       "cycle": 4,
-      "startupMs": 247.75,
-      "rssMB": 148.73
+      "readyMs": 246.51,
+      "supervisorRssMB": 153.75,
+      "workerPid": 18643,
+      "workerRssMB": 153.75
     },
     {
       "cycle": 5,
-      "startupMs": 248.26,
-      "rssMB": 149.13
+      "readyMs": 247.66,
+      "supervisorRssMB": 154.17,
+      "workerPid": 18665,
+      "workerRssMB": 154.17
     },
     {
       "cycle": 6,
-      "startupMs": 248.38,
-      "rssMB": 148.88
+      "readyMs": 247.35,
+      "supervisorRssMB": 153.95,
+      "workerPid": 18690,
+      "workerRssMB": 153.95
     },
     {
       "cycle": 7,
-      "startupMs": 247.32,
-      "rssMB": 148.39
+      "readyMs": 247.12,
+      "supervisorRssMB": 154.45,
+      "workerPid": 18712,
+      "workerRssMB": 154.45
     },
     {
       "cycle": 8,
-      "startupMs": 247.53,
-      "rssMB": 148.8
+      "readyMs": 247.27,
+      "supervisorRssMB": 149.53,
+      "workerPid": 18735,
+      "workerRssMB": 149.53
     },
     {
       "cycle": 9,
-      "startupMs": 248.7,
-      "rssMB": 149
+      "readyMs": 248.48,
+      "supervisorRssMB": 148.83,
+      "workerPid": 18757,
+      "workerRssMB": 148.83
     },
     {
       "cycle": 10,
-      "startupMs": 246.96,
-      "rssMB": 149.03
-    },
-    {
-      "cycle": 11,
-      "startupMs": 248.88,
-      "rssMB": 149.23
-    },
-    {
-      "cycle": 12,
-      "startupMs": 248.37,
-      "rssMB": 144.25
-    },
-    {
-      "cycle": 13,
-      "startupMs": 246.69,
-      "rssMB": 144.7
-    },
-    {
-      "cycle": 14,
-      "startupMs": 248.64,
-      "rssMB": 149.22
-    },
-    {
-      "cycle": 15,
-      "startupMs": 249.23,
-      "rssMB": 148.66
-    },
-    {
-      "cycle": 16,
-      "startupMs": 246.5,
-      "rssMB": 148.94
-    },
-    {
-      "cycle": 17,
-      "startupMs": 248.22,
-      "rssMB": 149.33
-    },
-    {
-      "cycle": 18,
-      "startupMs": 247.22,
-      "rssMB": 148.92
-    },
-    {
-      "cycle": 19,
-      "startupMs": 248.47,
-      "rssMB": 148.84
-    },
-    {
-      "cycle": 20,
-      "startupMs": 248.96,
-      "rssMB": 149.02
+      "readyMs": 248.68,
+      "supervisorRssMB": 154.72,
+      "workerPid": 18779,
+      "workerRssMB": 154.72
     }
-  ]
+  ],
+  "avgRestartMs": 247.67
 }

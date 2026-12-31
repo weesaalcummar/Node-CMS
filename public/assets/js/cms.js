@@ -811,3 +811,38 @@
     });
   });
 })();
+
+/* Strict-CSP delegated UI handlers (no inline event attributes required) */
+(function () {
+  document.addEventListener('error', function (ev) {
+    var t = ev.target;
+    if (t && t.tagName === 'IMG' && t.dataset && t.dataset.fallbackSrc && !t.dataset.fallbackApplied) {
+      t.dataset.fallbackApplied = '1';
+      t.src = t.dataset.fallbackSrc;
+    }
+  }, true);
+
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t && t.dataset && t.dataset.autoSubmit === 'true' && t.form) {
+      t.form.submit();
+    }
+  });
+
+  document.addEventListener('submit', function (ev) {
+    var t = ev.target;
+    if (t && t.dataset && t.dataset.confirm) {
+      if (!window.confirm(t.dataset.confirm)) ev.preventDefault();
+    }
+  });
+
+  document.addEventListener('click', function (ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+    if (!el) return;
+    var action = el.dataset.action;
+    if (action === 'reload') window.location.reload();
+    else if (action === 'asset-diag-run' && typeof window.runBhAssetDeliveryCheck === 'function') {
+      window.runBhAssetDeliveryCheck();
+    }
+  });
+})();
