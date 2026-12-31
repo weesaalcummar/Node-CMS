@@ -122,9 +122,18 @@ jobs:
         env:
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
         run: node tools/phase5-5d/db-query-plan-audit.mjs --engine mariadb --out docs/evidence/v1.1.9/phase-5-5d/ci/db-query-plans-mariadb-node${{ matrix.node }}.json
+      - name: Reset MariaDB database for HTTP benchmark (isolated FK names)
+        run: |
+          node -e '
+            import("mysql2/promise").then(async ({default: mysql}) => {
+              const c = await mysql.createConnection("mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench");
+              await c.query("CREATE DATABASE IF NOT EXISTS baskethunt_http");
+              await c.end();
+            });
+          '
       - name: Run External HTTP Benchmark (MariaDB 10.11)
         env:
-          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_http
         run: |
           DUR="${{ inputs.http_duration_ms || '3000' }}"
           node tools/phase5-5d/http-benchmark.mjs --engine mariadb --concurrency 1,10,25,50,100,250,500 --duration-ms "$DUR" --warmup-ms 500 --runs 3 --out docs/evidence/v1.1.9/phase-5-5d/ci/http-benchmark-mariadb-node${{ matrix.node }}.json
@@ -162,9 +171,18 @@ jobs:
         env:
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
         run: node tools/phase5-5d/db-query-plan-audit.mjs --engine mysql --out docs/evidence/v1.1.9/phase-5-5d/ci/db-query-plans-mysql.json
+      - name: Reset MySQL database for HTTP benchmark (isolated FK names)
+        run: |
+          node -e '
+            import("mysql2/promise").then(async ({default: mysql}) => {
+              const c = await mysql.createConnection("mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench");
+              await c.query("CREATE DATABASE IF NOT EXISTS baskethunt_http");
+              await c.end();
+            });
+          '
       - name: Run External HTTP Benchmark (MySQL 8.0)
         env:
-          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_bench
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_http
         run: |
           DUR="${{ inputs.http_duration_ms || '3000' }}"
           node tools/phase5-5d/http-benchmark.mjs --engine mysql --concurrency 1,10,25,50,100,250,500 --duration-ms "$DUR" --warmup-ms 500 --runs 3 --out docs/evidence/v1.1.9/phase-5-5d/ci/http-benchmark-mysql.json
