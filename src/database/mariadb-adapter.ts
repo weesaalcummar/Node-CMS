@@ -121,6 +121,68 @@ export class MariaDbAdapter implements DatabaseAdapter {
     return res.rows;
   }
 
+  public async streamTableRows(
+    tableName: string,
+    batchSize: number,
+    onBatch: (rows: Record<string, unknown>[]) => Promise<void> | void
+  ): Promise<number> {
+    const safe = validateSafeIdentifier(tableName);
+    const size = Math.max(50, Math.min(batchSize || 1000, 10000));
+    // Detect single-column PRIMARY KEY for O(n) keyset pagination (no quadratic OFFSET slowdown)
+    let singlePk: string | null = null;
+    try {
+      const pkRes = await this.query<{ col: string }>(
+        `SELECT COLUMN_NAME AS col
+           FROM information_schema.KEY_COLUMN_USAGE
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+          ORDER BY ORDINAL_POSITION`,
+        [safe]
+      );
+      if (pkRes.rows.length === 1 && pkRes.rows[0]?.col) {
+        singlePk = validateSafeIdentifier(String(pkRes.rows[0].col));
+      }
+    } catch {
+      singlePk = null;
+    }
+
+    let total = 0;
+    if (singlePk) {
+      let lastKey: unknown = null;
+      while (true) {
+        const res =
+          lastKey === null
+            ? await this.query<Record<string, unknown>>(
+                `SELECT * FROM \`${safe}\` ORDER BY \`${singlePk}\` ASC LIMIT ${size}`
+              )
+            : await this.query<Record<string, unknown>>(
+                `SELECT * FROM \`${safe}\` WHERE \`${singlePk}\` > ? ORDER BY \`${singlePk}\` ASC LIMIT ${size}`,
+                [lastKey]
+              );
+        if (res.rows.length === 0) break;
+        const lastRow = res.rows[res.rows.length - 1]!;
+        lastKey = lastRow[singlePk];
+        total += res.rows.length;
+        await onBatch(res.rows);
+        if (res.rows.length < size) break;
+      }
+      return total;
+    }
+
+    // Fallback for composite-PK or keyless tables: bounded LIMIT/OFFSET
+    let offset = 0;
+    while (true) {
+      const res = await this.query<Record<string, unknown>>(
+        `SELECT * FROM \`${safe}\` LIMIT ${size} OFFSET ${offset}`
+      );
+      if (res.rows.length === 0) break;
+      total += res.rows.length;
+      await onBatch(res.rows);
+      if (res.rows.length < size) break;
+      offset += res.rows.length;
+    }
+    return total;
+  }
+
   public async getTableColumns(tableName: string): Promise<string[]> {
     const safe = validateSafeIdentifier(tableName);
     const res = await this.query<{ col: string }>(
@@ -444,6 +506,7 @@ export class MariaDbAdapter implements DatabaseAdapter {
       ping: () => this.ping(),
       listTables: () => this.listTables(),
       dumpTableRows: (t) => this.dumpTableRows(t),
+      streamTableRows: (t, b, fn) => this.streamTableRows(t, b, fn),
       getTableColumns: (t) => this.getTableColumns(t),
       tableExists: (t, o) => this.tableExists(t, o),
       columnExists: (t, c, o) => this.columnExists(t, c, o),

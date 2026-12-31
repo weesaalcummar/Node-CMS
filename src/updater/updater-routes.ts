@@ -842,6 +842,14 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     }
   });
 
+  // Real streaming backup/restore operation progress
+  app.get('/updates/backups/progress', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:view'))) return;
+    const progress = ctx.backupService.getOperationProgress();
+    return reply.send({ ok: true, progress });
+  });
+
   // Controlled rollback (requires password reauthentication)
   app.post('/updates/backups/recover-restore', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;

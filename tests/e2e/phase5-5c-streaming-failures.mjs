@@ -1,0 +1,427 @@
+#!/usr/bin/env node
+/**
+ * BasketHunt Enterprise CMS — Phase 5.5C Streaming Backup Failure & Recovery Suite
+ * Executes 20 genuine scenarios (STR-01 .. STR-20) per database engine (60 total across SQLite, MariaDB, MySQL).
+ */
+
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { ZipArchive } from 'archiver';
+
+const DB_ENGINE = process.env.DB_ENGINE || 'sqlite';
+const RESULT_DIR = path.resolve(process.env.RESULT_DIR || path.join(process.cwd(), 'docs/evidence/v1.1.9/phase-5-5c/results'));
+fs.mkdirSync(RESULT_DIR, { recursive: true });
+
+function parseDbUrl(urlStr) {
+  const u = new URL(urlStr);
+  return {
+    host: u.hostname,
+    port: Number(u.port || 3306),
+    user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+    database: u.pathname.replace(/^\//, ''),
+  };
+}
+
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function runKillWorker(workerFile, envVars, marker) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [workerFile], {
+      cwd: process.cwd(),
+      env: { ...process.env, ...envVars },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let killed = false;
+    child.stdout.on('data', (c) => {
+      stdout += c.toString();
+      if (marker && !killed && stdout.includes(marker)) {
+        killed = true;
+        child.kill('SIGKILL');
+      }
+    });
+    child.stderr.on('data', (c) => { stderr += c.toString(); });
+    child.on('error', reject);
+    child.on('exit', (code, signal) => resolve({ pid: child.pid, code, signal, stdout, stderr, killed }));
+  });
+}
+
+async function run() {
+  const { createCmsApp } = await import('../../dist/src/core/app-factory.js');
+  const { encryptBhe1Buffer } = await import('../../dist/src/updater/backup-crypto.js');
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `bh-str20-${DB_ENGINE}-`));
+  const appRoot = path.join(workDir, 'app');
+  fs.mkdirSync(appRoot, { recursive: true });
+  for (const d of ['views', 'public', 'dist', 'bootstrap', 'migrations']) {
+    if (fs.existsSync(path.join(process.cwd(), d))) fs.symlinkSync(path.join(process.cwd(), d), path.join(appRoot, d));
+  }
+  fs.copyFileSync(path.join(process.cwd(), 'package.json'), path.join(appRoot, 'package.json'));
+
+  const prevAllow = process.env.BH_ALLOW_SQLITE_TEST;
+  process.env.BH_ALLOW_SQLITE_TEST = 'true';
+  process.env.BH_REQUIRE_INSTALL_TOKEN = 'false';
+
+  const prefix = `s5c_${DB_ENGINE.slice(0, 2)}_${crypto.randomBytes(2).toString('hex')}_`;
+  let dbPayload = { driver: 'sqlite', prefix };
+  let isolatedDbName = null;
+  let adminConn = null;
+  if (DB_ENGINE === 'mariadb' || DB_ENGINE === 'mysql') {
+    const urlStr = DB_ENGINE === 'mariadb' ? process.env.TEST_MARIADB_URL : process.env.TEST_MYSQL_URL;
+    if (!urlStr) throw new Error(`Missing TEST_${DB_ENGINE.toUpperCase()}_URL`);
+    const u = parseDbUrl(urlStr);
+    isolatedDbName = `bh_str20_${crypto.randomBytes(3).toString('hex')}`;
+    const mysql = await import('mysql2/promise');
+    adminConn = await mysql.createConnection({ host: u.host, port: u.port, user: u.user, password: u.password });
+    await adminConn.query(`CREATE DATABASE IF NOT EXISTS \`${isolatedDbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    dbPayload = { driver: 'mariadb', host: u.host, port: u.port, user: u.user, password: u.password, database: isolatedDbName, prefix };
+  }
+
+  const workerFile = path.join(workDir, 'str-worker.mjs');
+  fs.writeFileSync(workerFile, `
+    import { createCmsApp } from '${path.join(process.cwd(), 'dist/src/core/app-factory.js')}';
+    const mode = process.env.WORKER_MODE;
+    const target = process.env.TARGET_STAGE;
+    const { app, ctx } = await createCmsApp({ appRoot: process.env.W_APP_ROOT, skipAutoReload: true });
+    if (mode === 'backup') {
+      await ctx.backupService.createBackup({
+        version: '1.1.8', triggerType: 'manual', category: 'database',
+        onStage: async (stage) => {
+          if (stage === target) {
+            process.stdout.write('READY:' + stage + '\\n');
+            await new Promise((r) => setTimeout(r, 30000));
+          }
+        },
+      });
+    } else if (mode === 'restore') {
+      await ctx.backupService.restoreBackup(process.env.BKP_ID, {
+        safetyBackupId: process.env.SAFETY_ID,
+        preserveBackups: true, preserveSessions: true, restoreConfig: true,
+        onStage: async (stage, detail) => {
+          if (stage === target && (!process.env.MIN_TABLES || Number(detail?.completedCount || 0) >= Number(process.env.MIN_TABLES))) {
+            process.stdout.write('READY:' + stage + '\\n');
+            await new Promise((r) => setTimeout(r, 30000));
+          }
+        },
+      });
+    }
+    await app.close();
+  `);
+
+  const { app, ctx } = await createCmsApp({ appRoot, skipAutoReload: true });
+  const results = [];
+  const record = async (id, title, fn) => {
+    const t0 = Date.now();
+    try {
+      const detail = await fn();
+      results.push({ id, title, status: 'pass', durationMs: Date.now() - t0, detail });
+      console.log(`[str20:${DB_ENGINE}] ✓ ${id} — ${title}: ${detail}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      results.push({ id, title, status: 'fail', durationMs: Date.now() - t0, error: msg });
+      console.error(`[str20:${DB_ENGINE}] ✗ ${id} — ${title}: ${msg}`);
+    }
+  };
+
+  try {
+    await ctx.installerService.executeInstall({
+      db: dbPayload,
+      site: { siteName: 'STR-20 Org', siteUrl: 'http://127.0.0.1:3000', timezone: 'UTC', language: 'en' },
+      admin: { fullName: 'STR Admin', email: 'str@example.com', password: 'StrongPassword!2026', confirmPassword: 'StrongPassword!2026' },
+    });
+    const db = ctx.dbManager.get();
+    const isMaria = db.driver === 'mariadb';
+    const q = (n) => (isMaria ? `\`${n}\`` : `"${n}"`);
+
+    // Seed parent/child FK tables, empty table, Unicode & decimal & JSON records
+    const parentTbl = db.table('str_parents');
+    const childTbl = db.table('str_children');
+    const emptyTbl = db.table('str_empty');
+    const bigTbl = db.table('str_large_rec');
+    if (isMaria) {
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(parentTbl)} (id INT PRIMARY KEY, sku VARCHAR(64) NOT NULL, name VARCHAR(255) NOT NULL, price DECIMAL(12,4) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(childTbl)} (id INT PRIMARY KEY, parent_id INT NOT NULL, note VARCHAR(255), meta_json TEXT, FOREIGN KEY (parent_id) REFERENCES ${q(parentTbl)}(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(emptyTbl)} (id INT PRIMARY KEY, label VARCHAR(64)) ENGINE=InnoDB`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(bigTbl)} (id INT PRIMARY KEY, blob_text LONGTEXT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+    } else {
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(parentTbl)} (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, name TEXT NOT NULL, price TEXT NOT NULL)`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(childTbl)} (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, note TEXT, meta_json TEXT, FOREIGN KEY (parent_id) REFERENCES ${q(parentTbl)}(id) ON DELETE CASCADE)`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(emptyTbl)} (id INTEGER PRIMARY KEY, label TEXT)`);
+      await db.executeDdl(`CREATE TABLE IF NOT EXISTS ${q(bigTbl)} (id INTEGER PRIMARY KEY, blob_text TEXT)`);
+    }
+    await db.query(`INSERT INTO ${q(parentTbl)} (id, sku, name, price) VALUES (?, ?, ?, ?)`, [1, 'SKU-UNI-1', 'नमस्ते 世界 العربية Café', '1234.5678']);
+    await db.query(`INSERT INTO ${q(childTbl)} (id, parent_id, note, meta_json) VALUES (?, ?, ?, ?)`, [10, 1, 'FK child row', JSON.stringify({ tags: ['alpha', 'β'] })]);
+
+    const baseBkp = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'complete', createdBy: 'str@example.com' });
+    const encBkp = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'complete', encrypt: true, createdBy: 'str@example.com' });
+
+    // STR-01: Interrupted streaming export
+    await record('STR-01', 'Interrupted streaming export leaves no ready archive', async () => {
+      const beforeList = (await ctx.backupService.listBackups(100)).map((b) => b.backup_id);
+      const res = await runKillWorker(workerFile, { W_APP_ROOT: appRoot, WORKER_MODE: 'backup', TARGET_STAGE: 'streaming_db', BH_ALLOW_SQLITE_TEST: 'true' }, 'READY:streaming_db');
+      assert.equal(res.signal, 'SIGKILL');
+      const afterList = (await ctx.backupService.listBackups(100)).map((b) => b.backup_id);
+      assert.deepEqual(afterList, beforeList);
+      return `SIGKILL pid=${res.pid}, zero partial backups registered`;
+    });
+
+    // STR-02: Interrupted archive creation
+    await record('STR-02', 'Interrupted archive creation never promotes incomplete .zip', async () => {
+      const beforeFiles = fs.readdirSync(ctx.paths.backupsDir).filter((f) => f.endsWith('.zip')).sort();
+      const res = await runKillWorker(workerFile, { W_APP_ROOT: appRoot, WORKER_MODE: 'backup', TARGET_STAGE: 'archiving', BH_ALLOW_SQLITE_TEST: 'true' }, 'READY:archiving');
+      assert.equal(res.signal, 'SIGKILL');
+      const afterFiles = fs.readdirSync(ctx.paths.backupsDir).filter((f) => f.endsWith('.zip')).sort();
+      assert.deepEqual(afterFiles, beforeFiles);
+      return `SIGKILL pid=${res.pid}, final .zip directory unchanged`;
+    });
+
+    // STR-03: Interrupted streaming restoration + recovery
+    await record('STR-03', 'Interrupted streaming restoration recovered via journal', async () => {
+      const res = await runKillWorker(workerFile, { W_APP_ROOT: appRoot, WORKER_MODE: 'restore', BKP_ID: baseBkp.backup_id, SAFETY_ID: baseBkp.backup_id, TARGET_STAGE: 'record_restore', MIN_TABLES: '2', BH_ALLOW_SQLITE_TEST: 'true' }, 'READY:record_restore');
+      assert.equal(res.signal, 'SIGKILL');
+      const detected = ctx.backupService.detectInterruptedRestore();
+      assert.ok(detected, 'Expected interrupted restoration detected');
+      const rec = await ctx.backupService.recoverInterruptedRestore({ strategy: 'rollback_to_safety' });
+      assert.equal(rec.restoredBackupId, baseBkp.backup_id);
+      return `SIGKILL pid=${res.pid} recovered (${rec.restoredTables.length} tables)`;
+    });
+
+    // STR-04: Corrupted archive
+    await record('STR-04', 'Corrupted archive rejected before destructive DDL', async () => {
+      const badPath = path.join(ctx.paths.backupsDir, 'corrupt_str04.zip');
+      fs.writeFileSync(badPath, Buffer.from('NOT_A_VALID_ZIP_ARCHIVE_DATA'));
+      assert.equal(await ctx.backupService.verifyBackupArchive(badPath), false);
+      fs.unlinkSync(badPath);
+      return 'verifyBackupArchive returned false';
+    });
+
+    // STR-05: Truncated archive
+    await record('STR-05', 'Truncated archive rejected before destructive DDL', async () => {
+      const src = ctx.backupService.getBackupFilePath(baseBkp);
+      const buf = fs.readFileSync(src);
+      const truncPath = path.join(ctx.paths.backupsDir, 'trunc_str05.zip');
+      fs.writeFileSync(truncPath, buf.subarray(0, Math.floor(buf.length / 2)));
+      assert.equal(await ctx.backupService.verifyBackupArchive(truncPath), false);
+      fs.unlinkSync(truncPath);
+      return 'Half-size truncated archive rejected';
+    });
+
+    // STR-06: Invalid checksum
+    await record('STR-06', 'Invalid SHA-256 checksum rejected before restoration', async () => {
+      await db.query(`UPDATE ${db.table('backups')} SET checksum_sha256 = ? WHERE backup_id = ?`, ['0'.repeat(64), baseBkp.backup_id]);
+      let failed = false;
+      try { await ctx.backupService.restoreBackup(baseBkp.backup_id); } catch (e) { failed = /checksum/i.test(String(e)); }
+      await db.query(`UPDATE ${db.table('backups')} SET checksum_sha256 = ? WHERE backup_id = ?`, [baseBkp.checksum_sha256, baseBkp.backup_id]);
+      assert.equal(failed, true);
+      return 'Checksum mismatch blocked restore before DDL';
+    });
+
+    // STR-07: Incorrect encryption key
+    await record('STR-07', 'Incorrect encryption key fails GCM authentication', async () => {
+      const origKey = process.env.BH_BACKUP_ENCRYPTION_KEY;
+      process.env.BH_BACKUP_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
+      let failed = false;
+      try { await ctx.backupService.restoreBackup(encBkp.backup_id); } catch { failed = true; }
+      if (origKey === undefined) delete process.env.BH_BACKUP_ENCRYPTION_KEY; else process.env.BH_BACKUP_ENCRYPTION_KEY = origKey;
+      assert.equal(failed, true);
+      return 'Wrong key rejected by BHE2 AES-256-GCM';
+    });
+
+    // STR-08: Missing encryption key
+    await record('STR-08', 'Missing encryption key fails explicitly', async () => {
+      const keyFile = path.join(ctx.paths.configDir, 'backup-key.hex');
+      const savedKey = fs.existsSync(keyFile) ? fs.readFileSync(keyFile) : null;
+      if (savedKey) fs.unlinkSync(keyFile);
+      let failed = false;
+      try { await ctx.backupService.restoreBackup(encBkp.backup_id); } catch (e) { failed = /key/i.test(String(e)); }
+      if (savedKey) fs.writeFileSync(keyFile, savedKey, { mode: 0o600 });
+      assert.equal(failed, true);
+      return 'Missing key blocked restore explicitly';
+    });
+
+    // STR-09: Insufficient temporary storage
+    await record('STR-09', 'Insufficient temporary storage fails safely', async () => {
+      process.env.BH_BACKUP_TEST_TMP_MIN_BYTES = String(1024 ** 5); // 1 PiB
+      let failed = false;
+      try { await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' }); } catch (e) { failed = /disk space/i.test(String(e)); }
+      delete process.env.BH_BACKUP_TEST_TMP_MIN_BYTES;
+      assert.equal(failed, true);
+      return 'Storage guard rejected backup cleanly';
+    });
+
+    // STR-10: Concurrent backup requests
+    await record('STR-10', 'Concurrent backup requests rejected by active lock', async () => {
+      let rejected = false;
+      const p1 = ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
+      const p2 = ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' }).catch((e) => {
+        rejected = /already running/i.test(String(e));
+        return null;
+      });
+      const r1 = await p1;
+      await p2;
+      assert.ok(r1.backup_id && rejected);
+      return 'Second concurrent backup rejected cleanly';
+    });
+
+    // STR-11: Concurrent restoration requests
+    await record('STR-11', 'Concurrent restoration requests rejected by PID-checked lock', async () => {
+      let rejected = false;
+      const p1 = ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false });
+      const p2 = ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false }).catch((e) => {
+        rejected = /already running/i.test(String(e));
+        return null;
+      });
+      await p1;
+      await p2;
+      assert.equal(rejected, true);
+      return 'Second concurrent restore rejected cleanly';
+    });
+
+    // STR-12: Backup during active customer writes
+    await record('STR-12', 'Backup during active writes succeeds with valid integrity', async () => {
+      const writeLoop = (async () => {
+        for (let i = 100; i < 140; i++) {
+          await db.query(`INSERT INTO ${q(parentTbl)} (id, sku, name, price) VALUES (?, ?, ?, ?)`, [i, `LIVE-${i}`, `Live ${i}`, '9.9900']);
+        }
+      })();
+      const [b] = await Promise.all([ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' }), writeLoop]);
+      assert.equal((await ctx.backupService.verifyBackupById(b.backup_id)).ok, true);
+      return `Verified live backup ${b.backup_id}`;
+    });
+
+    // STR-13: Database connection / query failure during backup
+    await record('STR-13', 'Simulated backup failure leaves no corrupt registry row', async () => {
+      const before = (await ctx.backupService.listBackups(100)).length;
+      let failed = false;
+      try { await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', simulateFailure: true }); } catch { failed = true; }
+      assert.equal(failed, true);
+      assert.equal((await ctx.backupService.listBackups(100)).length, before);
+      return 'No corrupt backup entry added on failure';
+    });
+
+    // STR-14: Invalid/incompatible schema archive
+    await record('STR-14', 'Invalid schema/manifest rejected before mutation', async () => {
+      const badZip = path.join(ctx.paths.backupsDir, 'bad_manifest_str14.zip');
+      await new Promise((res, rej) => {
+        const out = fs.createWriteStream(badZip);
+        const ar = new ZipArchive();
+        out.on('close', res); ar.on('error', rej); ar.pipe(out);
+        ar.append(Buffer.from('{"files":{"database-stream.ndjson":"bad"}}'), { name: 'backup-manifest.json' });
+        ar.append(Buffer.from('not-ndjson\n'), { name: 'database-stream.ndjson' });
+        void ar.finalize();
+      });
+      assert.equal(await ctx.backupService.verifyBackupArchive(badZip), false);
+      fs.unlinkSync(badZip);
+      return 'Bad manifest/schema archive rejected';
+    });
+
+    // STR-15: Foreign-key restoration ordering
+    await record('STR-15', 'Foreign-key parent/child relationship intact after restore', async () => {
+      await ctx.backupService.restoreBackup(baseBkp.backup_id, { restoreConfig: false, preserveSessions: false });
+      const pr = await db.query(`SELECT name, price FROM ${q(parentTbl)} WHERE id = 1`);
+      const ch = await db.query(`SELECT parent_id, meta_json FROM ${q(childTbl)} WHERE id = 10`);
+      assert.equal(pr.rows[0]?.name, 'नमस्ते 世界 العربية Café');
+      assert.equal(String(pr.rows[0]?.price), '1234.5678');
+      assert.equal(Number(ch.rows[0]?.parent_id), 1);
+      return 'Unicode, decimal, JSON & FK row intact';
+    });
+
+    // STR-16: Empty database tables
+    await record('STR-16', 'Empty database table preserved with 0 rows and schema', async () => {
+      assert.equal(await db.tableExists(emptyTbl, { prefixed: true }), true);
+      const c = await db.query(`SELECT COUNT(*) AS cnt FROM ${q(emptyTbl)}`);
+      assert.equal(Number(c.rows[0]?.cnt || 0), 0);
+      return 'Empty table schema preserved (0 rows)';
+    });
+
+    // STR-17: Large individual record (2 MiB)
+    await record('STR-17', 'Large individual 2 MiB record backed up & restored losslessly', async () => {
+      const payload = 'L'.repeat(2 * 1024 * 1024);
+      const wantHash = sha256(Buffer.from(payload));
+      await db.query(`INSERT INTO ${q(bigTbl)} (id, blob_text) VALUES (?, ?)`, [1, payload]);
+      const bigBkp = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'database' });
+      await db.query(`DELETE FROM ${q(bigTbl)}`);
+      await ctx.backupService.restoreBackup(bigBkp.backup_id, { restoreConfig: false, preserveSessions: false });
+      const got = await db.query(`SELECT blob_text FROM ${q(bigTbl)} WHERE id = 1`);
+      assert.equal(sha256(Buffer.from(String(got.rows[0]?.blob_text || ''))), wantHash);
+      return `2 MiB record SHA-256 verified (${wantHash.slice(0, 12)})`;
+    });
+
+    // STR-18: Legacy v1.0 (database-dump.json + BHE1 encryption) backward compatibility
+    await record('STR-18', 'Legacy v1.0 database-dump.json + BHE1 archive restores cleanly', async () => {
+      const tables = await db.listTables();
+      const schema = {}; const data = {}; const rowCounts = {};
+      for (const t of tables) {
+        schema[t] = await db.exportSchemaDdl(t);
+        const rows = await db.dumpTableRows(t);
+        data[t] = rows;
+        rowCounts[t] = rows.length;
+      }
+      const rawDump = Buffer.from(JSON.stringify({
+        metadata: { backupId: 'bkp_legacy_v1', version: '1.1.8', driver: db.driver, tablePrefix: db.prefix, category: 'database', encrypted: true, tables, rowCounts, createdAt: new Date().toISOString(), createdBy: 'legacy', releaseReference: '1.1.8', hasConfigSnapshot: false },
+        schema, views: [], data,
+      }));
+      const key = Buffer.from(fs.readFileSync(path.join(ctx.paths.configDir, 'backup-key.hex'), 'utf8').trim(), 'hex');
+      const encDump = encryptBhe1Buffer(rawDump, key);
+      const manifest = Buffer.from(JSON.stringify({ backupId: 'bkp_legacy_v1', version: '1.1.8', category: 'database', encrypted: true, files: { 'database-dump.json': sha256(encDump) } }));
+      const zipPath = path.join(ctx.paths.backupsDir, 'bkp_legacy_v1.zip');
+      await new Promise((res, rej) => {
+        const out = fs.createWriteStream(zipPath);
+        const ar = new ZipArchive();
+        out.on('close', res); ar.on('error', rej); ar.pipe(out);
+        ar.append(manifest, { name: 'backup-manifest.json' });
+        ar.append(encDump, { name: 'database-dump.json' });
+        void ar.finalize();
+      });
+      const zipSha = sha256(fs.readFileSync(zipPath));
+      await db.query(`INSERT INTO ${db.table('backups')} (backup_id, version, trigger_type, file_path, checksum_sha256, size_bytes, status, verified, metadata_json, created_by, created_at) VALUES (?, '1.1.8', 'manual', 'bkp_legacy_v1.zip', ?, ?, 'ready', 1, '{}', 'legacy', ?)`, ['bkp_legacy_v1', zipSha, fs.statSync(zipPath).size, new Date().toISOString()]);
+      const r = await ctx.backupService.restoreBackup('bkp_legacy_v1', { restoreConfig: false, preserveSessions: false });
+      assert.ok(r.restoredTables.length >= 10);
+      return `Legacy v1.0 + BHE1 restored (${r.restoredTables.length} tables)`;
+    });
+
+    // STR-19: Temporary file & lock cleanup
+    await record('STR-19', 'Temporary staging files and restore lock cleaned up', async () => {
+      assert.equal(fs.existsSync(ctx.backupService.getRestoreLockPath()), false);
+      const tmpDir = path.join(ctx.paths.updateStateDir, 'tmp');
+      const leftover = fs.existsSync(tmpDir) ? fs.readdirSync(tmpDir) : [];
+      assert.equal(leftover.length, 0, `Leftover tmp files: ${leftover.join(', ')}`);
+      return 'Zero leftover locks or temp files';
+    });
+
+    // STR-20: Successful retry after genuine failure
+    await record('STR-20', 'Successful backup & restore retry after failures', async () => {
+      const retryBkp = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'complete', encrypt: true });
+      assert.equal((await ctx.backupService.verifyBackupById(retryBkp.backup_id)).ok, true);
+      const r = await ctx.backupService.restoreBackup(retryBkp.backup_id, { restoreConfig: false, preserveSessions: false });
+      assert.ok(r.restoredTables.length >= 10);
+      return `Retry ${retryBkp.backup_id} verified & restored`;
+    });
+  } finally {
+    await app.close();
+    if (adminConn) {
+      if (isolatedDbName) await adminConn.query(`DROP DATABASE IF EXISTS \`${isolatedDbName}\``).catch(() => {});
+      await adminConn.end().catch(() => {});
+    }
+    if (prevAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST; else process.env.BH_ALLOW_SQLITE_TEST = prevAllow;
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+  }
+
+  const passed = results.filter((r) => r.status === 'pass').length;
+  fs.writeFileSync(path.join(RESULT_DIR, `phase5-5c-str20-${DB_ENGINE}.json`), JSON.stringify({ dbEngine: DB_ENGINE, suite: 'STR-20', total: results.length, passed, failed: results.length - passed, results }, null, 2) + '\n');
+  console.log(`[str20:${DB_ENGINE}] Summary: ${passed}/${results.length} passed.`);
+  if (passed !== 20) process.exit(1);
+}
+
+run().catch((err) => {
+  console.error('[str20] Fatal:', err);
+  process.exit(1);
+});

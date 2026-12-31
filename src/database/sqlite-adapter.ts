@@ -14,6 +14,7 @@ import {
 
 type SqliteStatement = {
   all: (...params: unknown[]) => Record<string, unknown>[];
+  iterate?: (...params: unknown[]) => IterableIterator<Record<string, unknown>>;
   run: (...params: unknown[]) => { changes: number; lastInsertRowid: number | bigint };
 };
 
@@ -153,6 +154,32 @@ export class SqliteAdapter implements DatabaseAdapter {
     const safe = validateSafeIdentifier(tableName);
     const res = await this.query<Record<string, unknown>>(`SELECT * FROM "${safe}"`);
     return res.rows;
+  }
+
+  public async streamTableRows(
+    tableName: string,
+    batchSize: number,
+    onBatch: (rows: Record<string, unknown>[]) => Promise<void> | void
+  ): Promise<number> {
+    const safe = validateSafeIdentifier(tableName);
+    const size = Math.max(50, Math.min(batchSize || 1000, 10000));
+    const stmt = this.db.prepare(`SELECT * FROM "${safe}"`);
+    const iter = typeof stmt.iterate === 'function' ? stmt.iterate() : stmt.all();
+    let batch: Record<string, unknown>[] = [];
+    let total = 0;
+    for (const row of iter) {
+      batch.push(row as Record<string, unknown>);
+      total++;
+      if (batch.length >= size) {
+        const toSend = batch;
+        batch = [];
+        await onBatch(toSend);
+      }
+    }
+    if (batch.length > 0) {
+      await onBatch(batch);
+    }
+    return total;
   }
 
   public async getTableColumns(tableName: string): Promise<string[]> {
@@ -402,6 +429,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       ping: () => self.ping(),
       listTables: () => self.listTables(),
       dumpTableRows: (t) => self.dumpTableRows(t),
+      streamTableRows: (t, b, fn) => self.streamTableRows(t, b, fn),
       getTableColumns: (t) => self.getTableColumns(t),
       tableExists: (t, o) => self.tableExists(t, o),
       columnExists: (t, c, o) => self.columnExists(t, c, o),

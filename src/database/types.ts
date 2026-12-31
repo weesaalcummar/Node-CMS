@@ -55,6 +55,11 @@ export interface DatabaseAdapter {
   ping(): Promise<{ ok: boolean; latencyMs: number; version: string }>;
   listTables(): Promise<string[]>;
   dumpTableRows(tableName: string): Promise<Record<string, unknown>[]>;
+  streamTableRows?(
+    tableName: string,
+    batchSize: number,
+    onBatch: (rows: Record<string, unknown>[]) => Promise<void> | void
+  ): Promise<number>;
   getTableColumns(tableName: string): Promise<string[]>;
   tableExists(tableName: string, options?: TableLookupOptions): Promise<boolean>;
   columnExists(tableName: string, columnName: string, options?: TableLookupOptions): Promise<boolean>;
