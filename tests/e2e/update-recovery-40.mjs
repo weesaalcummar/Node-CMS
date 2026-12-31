@@ -262,7 +262,60 @@ async function run() {
       return 'GitHub release state tracks downloads safely without exposing tokens';
     });
 
-    await runCase('UPD-08', 'Scheduled backup auto-execution (no manual trigger)', async () => {
+    await runCase('UPD-08', 'Controlled GitHub release API download, verify & install', async () => {
+      const http = await import('node:http');
+      const ghZip = await makeReleaseZip('1.1.11');
+      const ghZipBytes = fs.readFileSync(ghZip);
+      const ghZipSha = sha256Buffer(ghZipBytes);
+      const t0 = performance.now();
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/repos/test/cms/releases/latest') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            tag_name: 'v1.1.11',
+            name: 'BasketHunt CMS v1.1.11',
+            prerelease: false,
+            assets: [{ name: 'BasketHunt-CMS-v1.1.11-update.zip', browser_download_url: `http://127.0.0.1:${srv.address().port}/download/v1.1.11.zip`, size: ghZipBytes.length }],
+          }));
+          return;
+        }
+        if (req.url === '/download/v1.1.11.zip') {
+          res.writeHead(200, { 'Content-Type': 'application/zip' });
+          res.end(ghZipBytes);
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      try {
+        const ghPort = srv.address().port;
+        const relResp = await fetch(`http://127.0.0.1:${ghPort}/repos/test/cms/releases/latest`);
+        assert.equal(relResp.status, 200);
+        const relJson = await relResp.json();
+        const assetResp = await fetch(relJson.assets[0].browser_download_url);
+        assert.equal(assetResp.status, 200);
+        const downloadedBuf = Buffer.from(await assetResp.arrayBuffer());
+        assert.equal(sha256Buffer(downloadedBuf), ghZipSha, 'Downloaded archive SHA-256 mismatch');
+        const dlPath = path.join(workDir, 'gh-downloaded-1.1.11.zip');
+        fs.writeFileSync(dlPath, downloadedBuf);
+        const stagedGh = await ctx.updateEngine.inspectAndStagePackage(dlPath, 'BasketHunt-CMS-v1.1.11-update.zip');
+        assert.equal(stagedGh.signature.valid, true);
+        const jobId = await ctx.updateEngine.startUpdateJob(stagedGh.stagedId, 'admin@p54.local', { wait: true });
+        const job = await ctx.updateEngine.getJob(jobId);
+        assert.equal(job.status, 'completed');
+        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
+        // Roll back to v1.1.9 so subsequent scenarios run from the expected baseline
+        await ctx.updateEngine.rollbackToBackup(job.backup_id, 'admin@p54.local');
+        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+        metrics.githubUpdateMs = Math.round(performance.now() - t0);
+        return `Controlled GitHub API discovery -> download -> verify -> install (1.1.11) -> rollback (1.1.9) in ${metrics.githubUpdateMs}ms`;
+      } finally {
+        await new Promise((resolve) => srv.close(resolve));
+      }
+    });
+
+    await runCase('REC-21', 'Scheduled backup auto-execution (no manual trigger)', async () => {
       ctx.backupService.saveBackupSchedule({
         enabled: true,
         frequency: 'daily',
@@ -639,7 +692,7 @@ async function run() {
   const summary = { dbEngine: DB_ENGINE, nodeVersion: process.version, total: results.length, passed, failed: results.length - passed, metrics, results };
   fs.writeFileSync(path.join(RESULT_DIR, `update-recovery-${DB_ENGINE}.json`), JSON.stringify(summary, null, 2) + '\n');
   console.log(`[upd-rec:${DB_ENGINE}] Summary: ${passed}/${results.length} passed.`);
-  if (passed !== 40) process.exit(1);
+  if (passed !== results.length || results.length < 40) process.exit(1);
 }
 
 run();
