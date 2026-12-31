@@ -1,0 +1,44 @@
+{
+  "generatedAt": "2026-12-31T21:40:26.808Z",
+  "status": "VERIFIED",
+  "steps": [
+    {
+      "name": "empty_dir_only_app_cjs",
+      "status": "VERIFIED",
+      "appCjsBytes": 33633,
+      "archiveFiles": 4960
+    },
+    {
+      "name": "downloaded_extracted_and_launched_cms",
+      "status": "VERIFIED",
+      "distRequests": 3
+    },
+    {
+      "name": "install_wizard_completed",
+      "status": 200
+    },
+    {
+      "name": "vault_key_auto_provisioned",
+      "status": "VERIFIED",
+      "mode": "0600"
+    },
+    {
+      "name": "chromium_first_login_dashboard",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_plugin_center",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_update_center",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "offline_restart_authenticated_login",
+      "status": "VERIFIED",
+      "distRequestsDuringRestart": 0,
+      "stderrLogPreserved": true
+    }
+  ]
+}
