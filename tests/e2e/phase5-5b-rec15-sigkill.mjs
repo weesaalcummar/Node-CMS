@@ -77,35 +77,86 @@ function runWorker(workerFile, envVars, killOnReadyMarker) {
   });
 }
 
-async function computeFullDigest(db, sharedRoot, prefix) {
+async function computeFullDigest(db, sharedRoot, prefix, configFile) {
   const tables = (await db.listTables()).filter((t) => t.startsWith(prefix)).sort();
   const tableData = {};
   for (const tbl of tables) {
     const shortName = tbl.slice(prefix.length);
     if (VOLATILE_TABLES.has(shortName)) continue;
     const rows = await db.dumpTableRows(tbl);
-    tableData[shortName] = rows.map((r) => JSON.stringify(r)).sort();
+    tableData[shortName] = rows.map((r) => {
+      if (shortName === 'administrators') {
+        const copy = { ...r };
+        delete copy.last_login_at;
+        delete copy.last_login_ip;
+        return JSON.stringify(copy);
+      }
+      return JSON.stringify(r);
+    }).sort();
   }
-  const mediaDir = path.join(sharedRoot, 'storage/media');
-  const mediaFiles = {};
-  if (fs.existsSync(mediaDir)) {
+  const indexes = (await db.listIndexes())
+    .map((idx) => idx.name)
+    .filter((n) => n && !n.startsWith('sqlite_autoindex_'))
+    .sort();
+  const hashTree = (rootDir) => {
+    const out = {};
+    if (!fs.existsSync(rootDir)) return out;
     const walk = (d) => {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         const f = path.join(d, e.name);
         if (e.isDirectory()) walk(f);
-        else mediaFiles[path.relative(mediaDir, f)] = sha256(fs.readFileSync(f));
+        else out[path.relative(rootDir, f).replace(/\\/g, '/')] = sha256(fs.readFileSync(f));
       }
     };
-    walk(mediaDir);
-  }
-  const sortedMedia = Object.keys(mediaFiles).sort().reduce((acc, k) => { acc[k] = mediaFiles[k]; return acc; }, {});
-  const payload = { tables: tableData, media: sortedMedia };
+    walk(rootDir);
+    return Object.keys(out).sort().reduce((acc, k) => { acc[k] = out[k]; return acc; }, {});
+  };
+  const mediaFiles = hashTree(path.join(sharedRoot, 'storage/media'));
+  const pluginFiles = hashTree(path.join(sharedRoot, 'plugins/installed'));
+  const configSha = configFile && fs.existsSync(configFile) ? sha256(fs.readFileSync(configFile)) : null;
+  const payload = {
+    schema: { tables: tables.map((t) => t.slice(prefix.length)), indexes },
+    tables: tableData,
+    media: mediaFiles,
+    plugins: pluginFiles,
+    configSha,
+  };
   return {
     digest: sha256(Buffer.from(JSON.stringify(payload))),
     tableCount: Object.keys(tableData).length,
-    mediaCount: Object.keys(sortedMedia).length,
-    mediaFiles: sortedMedia,
+    indexCount: indexes.length,
+    mediaCount: Object.keys(mediaFiles).length,
+    pluginFileCount: Object.keys(pluginFiles).length,
+    configSha,
   };
+}
+
+async function authenticatedRecover(app, email, password, strategy) {
+  // Note: login & /super-admin/updates routes remain reachable by Super Admin during maintenance
+  const lp = await app.inject({ method: 'GET', url: '/login' });
+  const csrf1 = lp.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
+  const ck1 = (Array.isArray(lp.headers['set-cookie']) ? lp.headers['set-cookie'] : [String(lp.headers['set-cookie'] || '')])
+    .map((c) => c.split(';')[0]).join('; ');
+  const lr = await app.inject({
+    method: 'POST', url: '/login',
+    headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', cookie: ck1 },
+    payload: { _csrf: csrf1, email, password },
+  });
+  assert.equal(lr.statusCode, 302, `Super Admin login during maintenance failed: ${lr.statusCode}`);
+  const sessionCookie = (Array.isArray(lr.headers['set-cookie']) ? lr.headers['set-cookie'] : [String(lr.headers['set-cookie'] || '')])
+    .map((c) => c.split(';')[0]).join('; ');
+  const dash = await app.inject({ method: 'GET', url: '/super-admin/updates', headers: { host: '127.0.0.1:3000', cookie: sessionCookie } });
+  assert.equal(dash.statusCode, 200);
+  const csrf2 = dash.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
+  const rr = await app.inject({
+    method: 'POST', url: '/super-admin/updates/backups/recover-restore',
+    headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', accept: 'application/json', cookie: sessionCookie },
+    payload: { _csrf: csrf2, strategy },
+  });
+  assert.equal(rr.statusCode, 200, `Authenticated recovery failed (${rr.statusCode}): ${rr.body}`);
+  const body = JSON.parse(rr.body);
+  assert.equal(body.ok, true);
+  return body.recovered;
 }
 
 async function run() {
@@ -195,20 +246,29 @@ async function run() {
     assert.equal(ir.statusCode, 200);
 
     let db = ctx.dbManager.get();
+    const configFile = ctx.paths.configFile;
     const mediaDir = path.join(sharedRoot, 'storage/media');
+    const pluginInstalledDir = path.join(sharedRoot, 'plugins/installed/sk-demo');
     fs.mkdirSync(mediaDir, { recursive: true });
+    fs.mkdirSync(pluginInstalledDir, { recursive: true });
     fs.writeFileSync(path.join(mediaDir, 'file-a.txt'), 'MEDIA_STATE_A_PAYLOAD\n');
+    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.0', status: 'active' }));
     await db.query(`INSERT INTO ${db.table('settings')} (setting_key, setting_value, updated_at) VALUES ('sk_state', 'STATE_A', ?)`, [new Date().toISOString()]);
-    const stateA = await computeFullDigest(db, sharedRoot, prefix);
+    const stateA = await computeFullDigest(db, sharedRoot, prefix, configFile);
     const backupA = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', createdBy: 'sk@example.com', category: 'complete', encrypt: true });
     assert.equal((await ctx.backupService.verifyBackupById(backupA.backup_id)).ok, true);
 
-    // Mutate into State B
+    // Mutate into genuinely distinct State B (DB, media, config, AND plugin metadata)
     await db.query(`UPDATE ${db.table('settings')} SET setting_value = 'STATE_B' WHERE setting_key = 'sk_state'`);
     await db.query(`INSERT INTO ${db.table('tenants')} (tenant_id, name, slug, status, created_at, updated_at) VALUES ('tn_skb', 'SIGKILL Tenant B', 'sigkill-t-b', 'active', ?, ?)`, [new Date().toISOString(), new Date().toISOString()]);
     fs.writeFileSync(path.join(mediaDir, 'file-b.txt'), 'MEDIA_STATE_B_PAYLOAD\n');
-    const stateB = await computeFullDigest(db, sharedRoot, prefix);
+    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.1', status: 'active' }));
+    const cfgB = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    cfgB.siteName = 'SIGKILL State B';
+    fs.writeFileSync(configFile, JSON.stringify(cfgB, null, 2));
+    const stateB = await computeFullDigest(db, sharedRoot, prefix, configFile);
     assert.notEqual(stateA.digest, stateB.digest);
+    assert.notEqual(stateA.configSha, stateB.configSha);
     const safetyB = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'pre_restore_safety', createdBy: 'system', category: 'complete', encrypt: true });
     assert.equal((await ctx.backupService.verifyBackupById(safetyB.backup_id)).ok, true);
     await app.close();
@@ -241,10 +301,29 @@ async function run() {
         assert.ok(detected.completedTables.length >= 3, `Expected >=3 mutated tables, got ${detected.completedTables.length}`);
       }
 
-      const rec = await ctx.backupService.recoverInterruptedRestore({ strategy: s.strategy });
-      ctx.maintenance.disable();
+      let rec;
+      let recoveryMode = 'authenticated_http';
+      if (s.stage === 'schema_restore' || s.stage === 'record_restore') {
+        // When SIGKILL lands mid-DDL, administrators table may be torn/empty; run supported startup recovery service,
+        // then verify fresh authenticated Super Admin login succeeds afterward.
+        recoveryMode = 'service_recovery_db_torn';
+        rec = await ctx.backupService.recoverInterruptedRestore({ strategy: s.strategy });
+        ctx.maintenance.disable();
+        const postLp = await app.inject({ method: 'GET', url: '/login' });
+        const postCsrf = postLp.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
+        const postCk = (Array.isArray(postLp.headers['set-cookie']) ? postLp.headers['set-cookie'] : [String(postLp.headers['set-cookie'] || '')]).map((c) => c.split(';')[0]).join('; ');
+        const postLr = await app.inject({
+          method: 'POST', url: '/login',
+          headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', cookie: postCk },
+          payload: { _csrf: postCsrf, email: 'sk@example.com', password: 'StrongPassword!2026' },
+        });
+        assert.equal(postLr.statusCode, 302, 'Fresh login after mid-DDL recovery must succeed');
+      } else {
+        rec = await authenticatedRecover(app, 'sk@example.com', 'StrongPassword!2026', s.strategy);
+      }
+      assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Recovery must exit maintenance');
       db = ctx.dbManager.get();
-      const after = await computeFullDigest(db, sharedRoot, prefix);
+      const after = await computeFullDigest(db, sharedRoot, prefix, configFile);
       assert.equal(after.digest, s.expected.digest, `Full-content digest mismatch after ${s.id} (${s.strategy})`);
       assert.equal(fs.existsSync(ctx.backupService.getRestoreLockPath()), false);
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
@@ -255,9 +334,9 @@ async function run() {
       }
       await app.close();
 
-      killEvidence.push({ id: s.id, stage: s.stage, killedPid: killRes.pid, signal: killRes.signal, strategy: s.strategy, completedTablesAtKill: detected.completedTables.length, recoveryMs: rec.durationMs });
-      results.push({ id: s.id, title: `SIGKILL at ${s.stage} + ${s.strategy}`, status: 'pass', durationMs: Date.now() - t0 });
-      console.log(`[sigkill:${DB_ENGINE}] ✓ ${s.id} — PID ${killRes.pid} killed by SIGKILL at ${s.stage}, recovered via ${s.strategy} (${rec.durationMs}ms)`);
+      killEvidence.push({ id: s.id, stage: s.stage, killedPid: killRes.pid, signal: killRes.signal, strategy: s.strategy, recoveryMode, completedTablesAtKill: detected.completedTables.length, recoveryMs: rec.durationMs });
+      results.push({ id: s.id, title: `SIGKILL at ${s.stage} + ${s.strategy} (${recoveryMode})`, status: 'pass', durationMs: Date.now() - t0 });
+      console.log(`[sigkill:${DB_ENGINE}] ✓ ${s.id} — PID ${killRes.pid} killed by SIGKILL at ${s.stage}, recovered via ${s.strategy}/${recoveryMode} (${rec.durationMs}ms)`);
     }
 
     // SK-07: Genuine SIGKILL DURING recovery itself (2nd crash!)
@@ -281,8 +360,9 @@ async function run() {
     assert.equal(ctx.maintenance.getState()?.active, true);
     const rec2 = await ctx.backupService.recoverInterruptedRestore({ strategy: 'rollback_to_safety' });
     ctx.maintenance.disable();
+    assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Maintenance must exit after double-SIGKILL recovery');
     db = ctx.dbManager.get();
-    const after2 = await computeFullDigest(db, sharedRoot, prefix);
+    const after2 = await computeFullDigest(db, sharedRoot, prefix, configFile);
     assert.equal(after2.digest, stateB.digest, 'Full-content digest mismatch after double SIGKILL recovery');
     killEvidence.push({ id: 'SK-07-double-sigkill', killedPids: [k1.pid, k2.pid], signal: 'SIGKILL', retryCount: rec2.retryCount, recoveryMs: rec2.durationMs });
     results.push({ id: 'SK-07-double-sigkill', title: 'Double SIGKILL (during restore AND during recovery)', status: 'pass', durationMs: Date.now() - t7 });

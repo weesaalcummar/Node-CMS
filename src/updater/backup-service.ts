@@ -697,8 +697,6 @@ export class BackupService {
       const deferredObjectDdls: string[] = [];
 
       try {
-        await checkpoint('schema_restore', { tableCount: dump.metadata.tables.length });
-
         const currentViews = await db.listViews();
         for (const v of currentViews) {
           const safeView = validateSafeIdentifier(v.name);
@@ -709,12 +707,17 @@ export class BackupService {
 
         const currentTables = await db.listTables();
         const backupTableSet = new Set(dump.metadata.tables);
+        let schemaMutated = false;
         for (const cur of currentTables) {
           if (!backupTableSet.has(cur)) {
             const safe = validateSafeIdentifier(cur);
             await db.executeDdl(
               db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
             );
+            if (!schemaMutated) {
+              schemaMutated = true;
+              await checkpoint('schema_restore', { mutatedDdl: `DROP TABLE ${safe}`, tableCount: dump.metadata.tables.length });
+            }
           }
         }
 
@@ -749,6 +752,10 @@ export class BackupService {
           );
           for (const tblStmt of tableStatements) {
             await db.executeDdl(tblStmt);
+          }
+          if (!schemaMutated) {
+            schemaMutated = true;
+            await checkpoint('schema_restore', { mutatedDdl: `RECREATE TABLE ${safe}`, tableCount: dump.metadata.tables.length });
           }
 
           const rows = dump.data[tbl] || [];
@@ -841,8 +848,9 @@ export class BackupService {
       }
 
       const mediaEntries = Array.from(files.keys()).filter((k) => k.startsWith('media/') && k.length > 6);
+      const isFullMediaCategory = dump.metadata.category === 'complete' || dump.metadata.category === 'media';
       const mediaRootDir = path.join(this.paths.storageDir, 'media');
-      if (mediaEntries.length > 0 && fs.existsSync(mediaRootDir)) {
+      if ((mediaEntries.length > 0 || isFullMediaCategory) && fs.existsSync(mediaRootDir)) {
         const expectedMediaRel = new Set(mediaEntries.map((e) => e.slice(6).replace(/\\/g, '/')));
         const pruneOrphanMedia = (dir: string) => {
           for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

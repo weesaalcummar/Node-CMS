@@ -232,14 +232,26 @@ async function run() {
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
           const res = await db.query('SELECT id, title FROM ' + q + ' ORDER BY id ASC');
-          const rows = res.rows.map((r) => '<tr><td>' + r.id + '</td><td>' + String(r.title) + '</td></tr>').join('');
           const csrf = req.cmsSession?.csrfToken || '';
+          const rows = res.rows.map((r) =>
+            '<tr><td>' + r.id + '</td><td>' + String(r.title) + '</td><td>'
+            + '<form method="post" action="/app/${plgId}/update" style="display:inline;">'
+            + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
+            + '<input type="hidden" name="id" value="' + r.id + '" />'
+            + '<input name="title" value="' + String(r.title).replace(/"/g, '&quot;') + '" size="18" /> '
+            + '<button type="submit">Update</button></form> '
+            + '<form method="post" action="/app/${plgId}/delete" style="display:inline;">'
+            + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
+            + '<input type="hidden" name="id" value="' + r.id + '" />'
+            + '<button class="dng" type="submit">Delete</button></form>'
+            + '</td></tr>'
+          ).join('');
           const html = '<div class="card"><h2>Plugin v' + sdk.version + '</h2>'
             + '<form method="post" action="/app/${plgId}/add">'
             + '<input type="hidden" name="_csrf" value="' + csrf + '" />'
             + '<input name="title" placeholder="Record title" required /> '
             + '<button class="pri" type="submit">Add Record</button></form>'
-            + '<table><thead><tr><th>ID</th><th>Title</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+            + '<table><thead><tr><th>ID</th><th>Title</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
           return sdk.renderPage(reply, 'BH Recovery CRUD', html);
         });
         sdk.registerRoute('POST', '/app/${plgId}/add', async (req, reply) => {
@@ -248,6 +260,22 @@ async function run() {
           const db = sdk.db();
           const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
           await db.query('INSERT INTO ' + q + ' (title) VALUES (?)', [String(body.title || 'Untitled').slice(0, 120)]);
+          return reply.redirect('/app/${plgId}');
+        });
+        sdk.registerRoute('POST', '/app/${plgId}/update', async (req, reply) => {
+          if (!sdk.requireAuth(req, reply)) return;
+          const body = req.body || {};
+          const db = sdk.db();
+          const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
+          await db.query('UPDATE ' + q + ' SET title = ? WHERE id = ?', [String(body.title || 'Updated').slice(0, 120), Number(body.id)]);
+          return reply.redirect('/app/${plgId}');
+        });
+        sdk.registerRoute('POST', '/app/${plgId}/delete', async (req, reply) => {
+          if (!sdk.requireAuth(req, reply)) return;
+          const body = req.body || {};
+          const db = sdk.db();
+          const q = db.driver === 'mariadb' ? '\`' + tbl + '\`' : '"' + tbl + '"';
+          await db.query('DELETE FROM ' + q + ' WHERE id = ?', [Number(body.id)]);
           return reply.redirect('/app/${plgId}');
         });
       }
@@ -340,15 +368,33 @@ async function run() {
 
       await page.goto(`${baseUrl}/app/${plgId}`, { waitUntil: 'networkidle' });
       assert.ok((await page.textContent('body')).includes('Plugin v1.0.0'));
-      await page.fill('input[name="title"]', 'Original Customer Record Alpha');
+      // Create
+      await page.fill('form[action="/app/bh-upgrade-recovery-test/add"] input[name="title"]', 'Original Customer Record Alpha');
       await Promise.all([
         page.waitForNavigation({ waitUntil: 'networkidle' }),
-        page.locator('button[type="submit"]').click(),
+        page.locator('form[action="/app/bh-upgrade-recovery-test/add"] button[type="submit"]').click(),
+      ]);
+      // Create + Update + Delete smoke check to prove full CRUD works in browser
+      await page.fill('form[action="/app/bh-upgrade-recovery-test/add"] input[name="title"]', 'Temp CRUD Record');
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.locator('form[action="/app/bh-upgrade-recovery-test/add"] button[type="submit"]').click(),
+      ]);
+      await page.locator('tr:has-text("Temp CRUD Record") form[action="/app/bh-upgrade-recovery-test/update"] input[name="title"]').fill('Updated CRUD Record');
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.locator('tr:has-text("Temp CRUD Record") form[action="/app/bh-upgrade-recovery-test/update"] button[type="submit"]').click(),
+      ]);
+      assert.ok((await page.textContent('body')).includes('Updated CRUD Record'));
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.locator('tr:has-text("Updated CRUD Record") form[action="/app/bh-upgrade-recovery-test/delete"] button[type="submit"]').click(),
       ]);
       const crudBody = await page.textContent('body');
       assert.ok(crudBody.includes('Original Customer Record Alpha'));
+      assert.ok(!crudBody.includes('Updated CRUD Record'));
       await page.screenshot({ path: path.join(SHOT_DIR, `pw40-01-pkg-a-crud-${DB_ENGINE}.png`), fullPage: false });
-      return `v1.0.0 live with browser CRUD & unrelated plugin active`;
+      return `v1.0.0 live with full browser CRUD (Create/Read/Update/Delete) & unrelated plugin active`;
     });
 
     // ---- Step 2: Package B (migration failure after step 1 mutates) ----
@@ -403,8 +449,15 @@ async function run() {
       assert.ok(body.includes('UPGRADED_E v1.0.1'), 'Corrected Package E v1.0.1 must be live');
       assert.ok(body.includes('Original Customer Record Alpha'), 'Original record must survive upgrade');
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
+      // Verify operation lock released and audit/history populated in Plugin Center UI
+      assert.equal(fs.existsSync(path.join(appRoot, 'private/plugins/state', `op-${plgId}.lock`)), false);
+      await page.goto(`${baseUrl}/super-admin/plugins?tab=logs`, { waitUntil: 'networkidle' });
+      const logsText = await page.textContent('body');
+      assert.ok(logsText.includes('bh-upgrade-recovery-test'));
+      assert.ok(logsText.includes('upgrade_failed_recovered') || logsText.includes('failed'), 'Expected failure recovery record in Activity logs');
+      await page.goto(`${baseUrl}/app/${plgId}`, { waitUntil: 'networkidle' });
       await page.screenshot({ path: path.join(SHOT_DIR, `pw40-04-pkg-e-upgraded-${DB_ENGINE}.png`), fullPage: false });
-      return `Corrected v1.0.1 live (bootId ${transitions.afterPkgE.before} -> ${transitions.afterPkgE.after}) with original data intact`;
+      return `Corrected v1.0.1 live (bootId ${transitions.afterPkgE.before} -> ${transitions.afterPkgE.after}) with original data, audit & lock cleanup verified`;
     });
 
     await ctx.close();
