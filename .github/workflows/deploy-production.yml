@@ -148,7 +148,7 @@ jobs:
           npm run build
           npm run release:build
 
-      - name: Require signing key & build signed production update package
+      - name: Require signing key, build signed update package & verify cryptographically
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
@@ -158,13 +158,12 @@ jobs:
           fi
           printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
           chmod 600 /tmp/ci-release.priv.pem
+          openssl pkey -in /tmp/ci-release.priv.pem -pubout -out /tmp/ci-release.pub.pem
           npm run update:release -- --key /tmp/ci-release.priv.pem
-          rm -f /tmp/ci-release.priv.pem
-          # Verify update ZIP contains signature metadata
-          unzip -l artifacts/updates/BasketHunt-CMS-*-update.zip | grep -q 'signature\.json' || {
-            echo "ERROR: Signed update package missing signature.json"
-            exit 1
-          }
+          UPDATE_ZIP=$(ls artifacts/updates/BasketHunt-CMS-*-update.zip | head -n 1)
+          # Full cryptographic verification (Ed25519 signature + manifest binding + every file SHA-256 checksum)
+          npm run update:validate -- --zip "$UPDATE_ZIP" --pub /tmp/ci-release.pub.pem
+          rm -f /tmp/ci-release.priv.pem /tmp/ci-release.pub.pem
 
       - name: Run complete automated test suite
         run: npm test

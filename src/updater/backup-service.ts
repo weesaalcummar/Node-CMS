@@ -24,11 +24,16 @@ export interface BackupRecord {
   created_at: string;
 }
 
+export type BackupCategory = 'database' | 'config' | 'media' | 'plugins' | 'complete';
+
 export interface BackupPayloadMetadata {
   backupId: string;
   version: string;
   driver: 'mariadb' | 'sqlite';
   tablePrefix: string;
+  category?: BackupCategory;
+  encrypted?: boolean;
+  isProtected?: boolean;
   tables: string[];
   indexes?: Record<string, string[]>;
   views?: string[];
@@ -37,6 +42,8 @@ export interface BackupPayloadMetadata {
   createdBy: string | null;
   releaseReference: string;
   hasConfigSnapshot: boolean;
+  mediaFileCount?: number;
+  pluginFileCount?: number;
 }
 
 export interface BackupDumpFile {
@@ -134,9 +141,76 @@ export class BackupService {
     this.getDb = getDb;
   }
 
+  private getEncryptionKeyPath(): string {
+    return path.join(this.paths.configDir, 'backup-key.hex');
+  }
+
+  private getOrCreateEncryptionKey(): Buffer {
+    const envHex = process.env.BH_BACKUP_ENCRYPTION_KEY?.trim();
+    if (envHex && /^[a-f0-9]{64}$/i.test(envHex)) {
+      return Buffer.from(envHex, 'hex');
+    }
+    const keyPath = this.getEncryptionKeyPath();
+    if (fs.existsSync(keyPath)) {
+      const hex = fs.readFileSync(keyPath, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/i.test(hex)) {
+        return Buffer.from(hex, 'hex');
+      }
+    }
+    fs.mkdirSync(path.dirname(keyPath), { recursive: true, mode: 0o750 });
+    const key = crypto.randomBytes(32);
+    atomicWriteFile(keyPath, key.toString('hex') + '\n', 0o600);
+    return key;
+  }
+
+  private encryptBytes(plain: Buffer): Buffer {
+    const key = this.getOrCreateEncryptionKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([Buffer.from('BHE1', 'ascii'), iv, tag, enc]);
+  }
+
+  private decryptBytes(payload: Buffer): Buffer {
+    if (payload.length < 32 || payload.subarray(0, 4).toString('ascii') !== 'BHE1') {
+      throw new Error('Invalid encrypted backup payload header.');
+    }
+    const key = this.getOrCreateEncryptionKey();
+    const iv = payload.subarray(4, 16);
+    const tag = payload.subarray(16, 32);
+    const ciphertext = payload.subarray(32);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+
+  private collectDirectoryFiles(baseDir: string, zipPrefix: string): Array<{ zipPath: string; diskPath: string }> {
+    const out: Array<{ zipPath: string; diskPath: string }> = [];
+    if (!fs.existsSync(baseDir)) return out;
+    const walk = (dir: string, rel: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue;
+        if (entry.name === 'node_modules' || entry.name === '.git') continue;
+        const full = path.join(dir, entry.name);
+        const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(full, nextRel);
+        } else if (entry.isFile()) {
+          out.push({ zipPath: `${zipPrefix}/${nextRel}`, diskPath: full });
+        }
+      }
+    };
+    walk(baseDir, '');
+    return out;
+  }
+
   public async createBackup(params: {
     version: string;
-    triggerType: 'pre-update' | 'manual' | 'pre-rollback';
+    triggerType: 'pre-update' | 'manual' | 'pre-rollback' | 'scheduled';
+    category?: BackupCategory;
+    encrypt?: boolean;
+    isProtected?: boolean;
     createdBy?: string | null;
     simulateFailure?: boolean;
   }): Promise<BackupRecord> {
@@ -149,14 +223,21 @@ export class BackupService {
       throw new Error('Insufficient disk space to create a verified pre-update backup (minimum 32 MB required).');
     }
 
+    const category: BackupCategory = params.category || 'complete';
+    const includeDb = category === 'database' || category === 'complete';
+    const includeConfig = category === 'config' || category === 'complete' || category === 'database';
+    const includeMedia = category === 'media' || category === 'complete';
+    const includePlugins = category === 'plugins' || category === 'complete';
+    const encrypt = Boolean(params.encrypt);
+
     const db = this.getDb();
     const backupId = `bkp_${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}_${crypto.randomBytes(4).toString('hex')}`;
     const fileName = `${backupId}.zip`;
     const archivePath = resolveConfinedPath(this.paths.backupsDir, fileName);
     const createdAt = new Date().toISOString();
 
-    const allTables = await db.listTables();
-    const allViews = await db.listViews();
+    const allTables = includeDb ? await db.listTables() : [];
+    const allViews = includeDb ? await db.listViews() : [];
     const schema: Record<string, string> = {};
     const indexes: Record<string, string[]> = {};
     const data: Record<string, Record<string, unknown>[]> = {};
@@ -171,11 +252,17 @@ export class BackupService {
       rowCounts[tbl] = rows.length;
     }
 
+    const mediaFiles = includeMedia ? this.collectDirectoryFiles(path.join(this.paths.storageDir, 'media'), 'media') : [];
+    const pluginFiles = includePlugins ? this.collectDirectoryFiles(path.join(this.paths.sharedRoot, 'plugins'), 'plugins') : [];
+
     const metadata: BackupPayloadMetadata = {
       backupId,
       version: params.version,
       driver: db.driver,
       tablePrefix: db.prefix,
+      category,
+      encrypted: encrypt,
+      isProtected: Boolean(params.isProtected),
       tables: allTables,
       indexes,
       views: allViews.map((v) => v.name),
@@ -183,22 +270,28 @@ export class BackupService {
       createdAt,
       createdBy: params.createdBy || null,
       releaseReference: params.version,
-      hasConfigSnapshot: fs.existsSync(this.paths.configFile),
+      hasConfigSnapshot: includeConfig && fs.existsSync(this.paths.configFile),
+      mediaFileCount: mediaFiles.length,
+      pluginFileCount: pluginFiles.length,
     };
 
     const dumpPayload: BackupDumpFile = { metadata, schema, views: allViews, data };
-    const dumpBytes = Buffer.from(JSON.stringify(dumpPayload), 'utf8');
+    const rawDumpBytes = Buffer.from(JSON.stringify(dumpPayload), 'utf8');
+    const dumpBytes = encrypt ? this.encryptBytes(rawDumpBytes) : rawDumpBytes;
     const dumpChecksum = sha256Buffer(dumpBytes);
 
     let configBytes: Buffer | null = null;
-    if (fs.existsSync(this.paths.configFile)) {
-      configBytes = fs.readFileSync(this.paths.configFile);
+    if (includeConfig && fs.existsSync(this.paths.configFile)) {
+      const rawCfg = fs.readFileSync(this.paths.configFile);
+      configBytes = encrypt ? this.encryptBytes(rawCfg) : rawCfg;
     }
 
     const manifestBytes = Buffer.from(
       JSON.stringify({
         backupId,
         version: params.version,
+        category,
+        encrypted: encrypt,
         createdAt,
         files: {
           'database-dump.json': dumpChecksum,
@@ -222,6 +315,12 @@ export class BackupService {
       archive.append(dumpBytes, { name: 'database-dump.json' });
       if (configBytes) {
         archive.append(configBytes, { name: 'config-snapshot.json' });
+      }
+      for (const mf of mediaFiles) {
+        archive.file(mf.diskPath, { name: mf.zipPath });
+      }
+      for (const pf of pluginFiles) {
+        archive.file(pf.diskPath, { name: pf.zipPath });
       }
       void archive.finalize();
     });
@@ -327,7 +426,7 @@ export class BackupService {
    */
   public async restoreBackup(
     backupId: string,
-    options?: { targetDb?: DatabaseAdapter; restoreConfig?: boolean; preserveSessions?: boolean }
+    options?: { targetDb?: DatabaseAdapter; restoreConfig?: boolean; preserveSessions?: boolean; preserveBackups?: boolean }
   ): Promise<{ restoredTables: string[]; restoredIndexes: string[]; restoredViews: string[]; restoredVersion: string }> {
     const record = await this.getBackupById(backupId);
     if (!record) {
@@ -344,14 +443,17 @@ export class BackupService {
     }
 
     const files = await this.readArchiveEntries(archivePath);
-    const dumpBuf = files.get('database-dump.json');
-    if (!dumpBuf) {
+    const manifestBuf = files.get('backup-manifest.json');
+    const manifest = manifestBuf ? (JSON.parse(manifestBuf.toString('utf8')) as { encrypted?: boolean }) : {};
+    const rawDumpBuf = files.get('database-dump.json');
+    if (!rawDumpBuf) {
       throw new Error('Backup archive is missing database-dump.json');
     }
+    const dumpBuf = manifest.encrypted ? this.decryptBytes(rawDumpBuf) : rawDumpBuf;
     const dump = JSON.parse(dumpBuf.toString('utf8')) as BackupDumpFile;
     const db = options?.targetDb ?? this.getDb();
 
-    // Optionally snapshot active sessions before wiping/restoring
+    // Optionally snapshot active sessions and backup registry before wiping/restoring
     let activeSessions: Record<string, unknown>[] = [];
     const sessionsTable = db.table('sessions');
     if (options?.preserveSessions) {
@@ -359,6 +461,15 @@ export class BackupService {
         activeSessions = await db.dumpTableRows(sessionsTable);
       } catch {
         activeSessions = [];
+      }
+    }
+    let existingBackupRows: Record<string, unknown>[] = [];
+    const backupsTable = db.table('backups');
+    if (options?.preserveBackups !== false) {
+      try {
+        existingBackupRows = await db.dumpTableRows(backupsTable);
+      } catch {
+        existingBackupRows = [];
       }
     }
 
@@ -482,6 +593,26 @@ export class BackupService {
           }
         }
       }
+
+      // Preserve existing backup registry rows so the backup just restored remains visible & verifiable
+      if (options?.preserveBackups !== false && existingBackupRows.length > 0) {
+        const quoteBackups = db.driver === 'mariadb' ? `\`${backupsTable}\`` : `"${backupsTable}"`;
+        for (const b of existingBackupRows) {
+          const exists = await db.query<{ backup_id: string }>(
+            `SELECT backup_id FROM ${quoteBackups} WHERE backup_id = ? LIMIT 1`,
+            [b.backup_id]
+          );
+          if (exists.rows.length === 0) {
+            const cols = Object.keys(b).filter((c) => c !== 'id').map((c) => validateSafeIdentifier(c));
+            const colList = cols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+            const placeholders = cols.map(() => '?').join(', ');
+            await db.query(
+              `INSERT INTO ${quoteBackups} (${colList}) VALUES (${placeholders})`,
+              cols.map((c) => b[c] ?? null)
+            );
+          }
+        }
+      }
     } finally {
       if (db.driver === 'mariadb') {
         await db.executeDdl('SET FOREIGN_KEY_CHECKS = 1');
@@ -511,9 +642,23 @@ export class BackupService {
     }
 
     if (options?.restoreConfig !== false) {
-      const cfgBuf = files.get('config-snapshot.json');
-      if (cfgBuf) {
+      const rawCfgBuf = files.get('config-snapshot.json');
+      if (rawCfgBuf) {
+        const cfgBuf = manifest.encrypted ? this.decryptBytes(rawCfgBuf) : rawCfgBuf;
         atomicWriteFile(this.paths.configFile, cfgBuf, 0o600);
+      }
+    }
+
+    // Restore media/ and plugins/ files if present in complete/category archive
+    for (const [entryName, entryBuf] of files.entries()) {
+      if (entryName.startsWith('media/') && entryName.length > 6) {
+        const dest = resolveConfinedPath(path.join(this.paths.storageDir, 'media'), entryName.slice(6));
+        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+        atomicWriteFile(dest, entryBuf, 0o640);
+      } else if (entryName.startsWith('plugins/') && entryName.length > 8) {
+        const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), entryName.slice(8));
+        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+        atomicWriteFile(dest, entryBuf, 0o640);
       }
     }
 
@@ -525,6 +670,61 @@ export class BackupService {
     };
   }
 
+  public async verifyBackupById(backupId: string): Promise<{ ok: boolean; error?: string }> {
+    const record = await this.getBackupById(backupId);
+    if (!record) return { ok: false, error: 'Backup record not found.' };
+    const archivePath = resolveConfinedPath(this.paths.backupsDir, record.file_path);
+    if (!fs.existsSync(archivePath)) return { ok: false, error: 'Backup archive file missing on disk.' };
+    const actualSha = await sha256File(archivePath);
+    if (actualSha !== record.checksum_sha256) {
+      return { ok: false, error: 'Backup SHA-256 checksum mismatch.' };
+    }
+    const ok = await this.verifyBackupArchive(archivePath);
+    if (!ok) return { ok: false, error: 'Internal backup manifest verification failed.' };
+    return { ok: true };
+  }
+
+  public getBackupFilePath(record: BackupRecord): string {
+    return resolveConfinedPath(this.paths.backupsDir, record.file_path);
+  }
+
+  public async setBackupProtected(backupId: string, isProtected: boolean): Promise<BackupRecord | null> {
+    const record = await this.getBackupById(backupId);
+    if (!record) return null;
+    const meta = JSON.parse(record.metadata_json || '{}') as BackupPayloadMetadata;
+    meta.isProtected = isProtected;
+    const db = this.getDb();
+    await db.query(
+      `UPDATE ${db.table('backups')} SET metadata_json = ? WHERE backup_id = ?`,
+      [JSON.stringify(meta), backupId]
+    );
+    return this.getBackupById(backupId);
+  }
+
+  public async getStorageUsage(): Promise<{ count: number; totalBytes: number; freeBytes: number }> {
+    const all = await this.listBackups(100);
+    const totalBytes = all.reduce((acc, b) => acc + Number(b.size_bytes || 0), 0);
+    const freeBytes = getAvailableDiskBytes(this.paths.backupsDir);
+    return { count: all.length, totalBytes, freeBytes };
+  }
+
+  public async deleteBackup(backupId: string): Promise<void> {
+    const all = await this.listBackups(100);
+    const record = all.find((b) => b.backup_id === backupId);
+    if (!record) throw new Error(`Backup "${backupId}" not found.`);
+    const meta = JSON.parse(record.metadata_json || '{}') as BackupPayloadMetadata;
+    if (meta.isProtected) {
+      throw new Error('Protected backup cannot be deleted until unprotected.');
+    }
+    if (all.length <= 1) {
+      throw new Error('Cannot delete the only remaining recovery backup.');
+    }
+    const filePath = resolveConfinedPath(this.paths.backupsDir, record.file_path);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    const db = this.getDb();
+    await db.query(`DELETE FROM ${db.table('backups')} WHERE backup_id = ?`, [backupId]);
+  }
+
   public async pruneOldBackups(keepCount: number): Promise<number> {
     const keep = Math.max(2, Math.min(keepCount, 50));
     const all = await this.listBackups(100);
@@ -534,6 +734,8 @@ export class BackupService {
     let removed = 0;
     for (const old of all.slice(keep)) {
       try {
+        const meta = JSON.parse(old.metadata_json || '{}') as BackupPayloadMetadata;
+        if (meta.isProtected) continue;
         const filePath = resolveConfinedPath(this.paths.backupsDir, old.file_path);
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         await db.query(`DELETE FROM ${db.table('backups')} WHERE backup_id = ?`, [old.backup_id]);
@@ -543,5 +745,107 @@ export class BackupService {
       }
     }
     return removed;
+  }
+
+  private scheduledBackupRunning = false;
+
+  private getBackupSchedulePath(): string {
+    return path.join(this.paths.updateStateDir, 'backup-schedule.json');
+  }
+
+  public getBackupSchedule(): {
+    enabled: boolean;
+    frequency: 'hourly' | 'daily' | 'weekly';
+    category: BackupCategory;
+    encrypt: boolean;
+    keepCount: number;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastBackupId: string | null;
+    lastError: string | null;
+  } {
+    const defaults = {
+      enabled: false,
+      frequency: 'daily' as const,
+      category: 'complete' as BackupCategory,
+      encrypt: false,
+      keepCount: 7,
+      nextRunAt: null as string | null,
+      lastRunAt: null as string | null,
+      lastBackupId: null as string | null,
+      lastError: null as string | null,
+    };
+    const file = this.getBackupSchedulePath();
+    if (!fs.existsSync(file)) return defaults;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return { ...defaults, ...parsed };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveBackupSchedule(patch: Partial<ReturnType<BackupService['getBackupSchedule']>>) {
+    const current = this.getBackupSchedule();
+    const freq = patch.frequency && ['hourly', 'daily', 'weekly'].includes(patch.frequency) ? patch.frequency : current.frequency;
+    const cat = patch.category && ['database', 'config', 'media', 'plugins', 'complete'].includes(patch.category) ? patch.category : current.category;
+    const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled;
+    const nextRunAt =
+      patch.nextRunAt !== undefined
+        ? patch.nextRunAt
+        : enabled && !current.nextRunAt
+          ? new Date(Date.now() + (freq === 'hourly' ? 3600_000 : freq === 'weekly' ? 7 * 86400_000 : 86400_000)).toISOString()
+          : enabled
+            ? current.nextRunAt
+            : null;
+    const updated = {
+      ...current,
+      ...patch,
+      enabled,
+      frequency: freq,
+      category: cat,
+      keepCount: Math.max(2, Math.min(Number(patch.keepCount ?? current.keepCount) || 7, 50)),
+      nextRunAt,
+    };
+    fs.mkdirSync(path.dirname(this.getBackupSchedulePath()), { recursive: true, mode: 0o750 });
+    atomicWriteFile(this.getBackupSchedulePath(), Buffer.from(JSON.stringify(updated, null, 2) + '\n', 'utf8'), 0o640);
+    return updated;
+  }
+
+  public async runScheduledBackupIfDue(version: string, nowMs = Date.now()): Promise<{ ran: boolean; backupId?: string; error?: string }> {
+    if (this.scheduledBackupRunning) return { ran: false };
+    const sched = this.getBackupSchedule();
+    if (!sched.enabled || !sched.nextRunAt) return { ran: false };
+    const dueMs = Date.parse(sched.nextRunAt);
+    if (!Number.isFinite(dueMs) || nowMs < dueMs) return { ran: false };
+
+    this.scheduledBackupRunning = true;
+    const intervalMs = sched.frequency === 'hourly' ? 3600_000 : sched.frequency === 'weekly' ? 7 * 86400_000 : 86400_000;
+    try {
+      const backup = await this.createBackup({
+        version,
+        triggerType: 'scheduled',
+        category: sched.category,
+        encrypt: sched.encrypt,
+        createdBy: 'scheduled-backup',
+      });
+      await this.pruneOldBackups(sched.keepCount);
+      this.saveBackupSchedule({
+        lastRunAt: new Date(nowMs).toISOString(),
+        lastBackupId: backup.backup_id,
+        lastError: null,
+        nextRunAt: new Date(nowMs + intervalMs).toISOString(),
+      });
+      return { ran: true, backupId: backup.backup_id };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.saveBackupSchedule({
+        lastError: msg,
+        nextRunAt: new Date(nowMs + Math.min(intervalMs, 3600_000)).toISOString(),
+      });
+      return { ran: false, error: msg };
+    } finally {
+      this.scheduledBackupRunning = false;
+    }
   }
 }

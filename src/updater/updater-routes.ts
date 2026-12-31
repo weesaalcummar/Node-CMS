@@ -1,6 +1,7 @@
 import { activationQueue } from './activation-queue.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { BackupCategory } from './backup-service.js';
 import crypto from 'node:crypto';
 import semver from 'semver';
 import { pipeline } from 'node:stream/promises';
@@ -403,10 +404,26 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       deployLogs,
       pendingMigrations,
       history: enrichedHistory,
-      backups: backups.map((b) => ({
-        ...b,
-        sizeFormatted: formatBytes(Number(b.size_bytes)),
-      })),
+      backups: backups.map((b) => {
+        let meta: Record<string, unknown> = {};
+        try { meta = JSON.parse(b.metadata_json || '{}'); } catch {}
+        return {
+          ...b,
+          sizeFormatted: formatBytes(Number(b.size_bytes)),
+          category: String(meta.category || 'complete'),
+          encrypted: Boolean(meta.encrypted),
+          isProtected: Boolean(meta.isProtected),
+        };
+      }),
+      backupStorage: await (async () => {
+        const u = await ctx.backupService.getStorageUsage();
+        return {
+          ...u,
+          totalFormatted: formatBytes(u.totalBytes),
+          freeFormatted: u.freeBytes >= 0 ? formatBytes(u.freeBytes) : 'Unknown',
+        };
+      })(),
+      backupSchedule: ctx.backupService.getBackupSchedule(),
       latestJob,
       latestLogs,
       isLocked: ctx.updateEngine.isUpdateLocked(),
@@ -623,29 +640,183 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     });
   });
 
-  // Manual backup creation
+  // Manual backup creation (supports category & optional AES-256-GCM encryption)
   app.post('/updates/backups/create', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
+    const body = (req.body || {}) as Record<string, string>;
+    const allowedCategories = new Set<BackupCategory>(['database', 'config', 'media', 'plugins', 'complete']);
+    const rawCat = String(body.category || 'complete') as BackupCategory;
+    const category: BackupCategory = allowedCategories.has(rawCat) ? rawCat : 'complete';
+    const encrypt = body.encrypt === 'true' || body.encrypt === '1' || body.encrypt === 'on';
 
     try {
       const backup = await ctx.backupService.createBackup({
         version: ctx.configStore.getCurrentVersion(),
         triggerType: 'manual',
+        category,
+        encrypt,
         createdBy: session.email,
       });
       await ctx.audit.log({
         eventType: 'backup.created',
         actorEmail: session.email,
         ipAddress: getClientIp(req),
-        summary: `Created manual backup ${backup.backup_id} (v${backup.version})`,
+        summary: `Created ${category}${encrypt ? ' encrypted' : ''} backup ${backup.backup_id} (v${backup.version})`,
       });
       return reply.redirect('/super-admin/updates?status=backup_created');
     } catch (err) {
       return reply.redirect(
         '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup creation failed.')
+      );
+    }
+  });
+
+  // Configure scheduled backups (persistent, no external cron required)
+  app.post('/updates/backups/schedule', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const body = (req.body || {}) as Record<string, string>;
+    const enabled = body.enabled === 'true' || body.enabled === '1' || body.enabled === 'on';
+    const frequency = (['hourly', 'daily', 'weekly'].includes(body.frequency || '') ? body.frequency : 'daily') as 'hourly' | 'daily' | 'weekly';
+    const category = (['database', 'config', 'media', 'plugins', 'complete'].includes(body.category || '') ? body.category : 'complete') as BackupCategory;
+    const encrypt = body.encrypt === 'true' || body.encrypt === '1' || body.encrypt === 'on';
+    const keepCount = Number(body.keep_count || 7);
+    const saved = ctx.backupService.saveBackupSchedule({ enabled, frequency, category, encrypt, keepCount });
+    await ctx.audit.log({
+      eventType: 'backup.schedule_updated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Backup schedule ${saved.enabled ? 'enabled' : 'disabled'} (${saved.frequency}, ${saved.category}, keep ${saved.keepCount})`,
+    });
+    return reply.redirect('/super-admin/updates?status=backup_updated');
+  });
+
+  // Verify backup archive integrity (SHA-256 + internal manifest)
+  app.post('/updates/backups/:backupId/verify', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { backupId } = req.params as { backupId: string };
+    const result = await ctx.backupService.verifyBackupById(backupId);
+    await ctx.audit.log({
+      eventType: result.ok ? 'backup.verified' : 'backup.verification_failed',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: result.ok ? `Verified backup ${backupId}` : `Backup ${backupId} verification failed: ${result.error}`,
+    });
+    if ((req.headers.accept || '').includes('application/json')) {
+      return reply.code(result.ok ? 200 : 400).send(result);
+    }
+    return reply.redirect(
+      result.ok
+        ? '/super-admin/updates?status=backup_verified'
+        : '/super-admin/updates?error=' + encodeURIComponent(result.error || 'Backup verification failed.')
+    );
+  });
+
+  // Protected backup download (never exposes public file path)
+  app.get('/updates/backups/:backupId/download', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const { backupId } = req.params as { backupId: string };
+    const record = await ctx.backupService.getBackupById(backupId);
+    if (!record) return reply.code(404).send({ ok: false, error: 'Backup not found.' });
+    const filePath = ctx.backupService.getBackupFilePath(record);
+    if (!fs.existsSync(filePath)) return reply.code(404).send({ ok: false, error: 'Backup archive missing on disk.' });
+    return reply
+      .header('Content-Type', 'application/zip')
+      .header('Content-Disposition', `attachment; filename="${path.basename(record.file_path)}"`)
+      .header('Cache-Control', 'private, no-store')
+      .send(fs.createReadStream(filePath));
+  });
+
+  // Toggle backup protection / pin flag
+  app.post('/updates/backups/:backupId/protect', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { backupId } = req.params as { backupId: string };
+    const body = (req.body || {}) as Record<string, string>;
+    const isProtected = body.protected === 'true' || body.protected === '1' || body.protected === 'on';
+    const updated = await ctx.backupService.setBackupProtected(backupId, isProtected);
+    if (!updated) return reply.code(404).send({ ok: false, error: 'Backup not found.' });
+    await ctx.audit.log({
+      eventType: isProtected ? 'backup.protected' : 'backup.unprotected',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `${isProtected ? 'Pinned' : 'Unpinned'} backup ${backupId}`,
+    });
+    return reply.redirect('/super-admin/updates?status=backup_updated');
+  });
+
+  // Delete backup (blocks protected or sole remaining backup)
+  app.post('/updates/backups/:backupId/delete', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { backupId } = req.params as { backupId: string };
+    try {
+      await ctx.backupService.deleteBackup(backupId);
+      await ctx.audit.log({
+        eventType: 'backup.deleted',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Deleted backup ${backupId}`,
+      });
+      return reply.redirect('/super-admin/updates?status=backup_deleted');
+    } catch (err) {
+      return reply.redirect(
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Unable to delete backup.')
+      );
+    }
+  });
+
+  // Restore backup with mandatory password reauthentication & pre-restore safety backup
+  app.post('/updates/backups/:backupId/restore', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const { backupId } = req.params as { backupId: string };
+    const body = (req.body || {}) as Record<string, string>;
+    const confirmPassword = String(body.confirm_password || '');
+    const db = ctx.dbManager.get();
+    const adminRes = await db.query<{ password_hash: string }>(
+      `SELECT password_hash FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [session.adminId]
+    );
+    const pwdOk = adminRes.rows[0] ? await verifyPassword(confirmPassword, adminRes.rows[0].password_hash) : false;
+    if (!pwdOk) {
+      return reply.code(403).send({ ok: false, error: 'Password verification failed. Restoration aborted.' });
+    }
+    try {
+      const check = await ctx.backupService.verifyBackupById(backupId);
+      if (!check.ok) throw new Error(check.error || 'Backup integrity verification failed.');
+      await ctx.backupService.createBackup({
+        version: ctx.configStore.getCurrentVersion(),
+        triggerType: 'pre-rollback',
+        category: 'complete',
+        createdBy: session.email,
+      });
+      await ctx.backupService.restoreBackup(backupId, { preserveSessions: true, restoreConfig: true });
+      await ctx.audit.log({
+        eventType: 'backup.restored',
+        actorEmail: session.email,
+        ipAddress: getClientIp(req),
+        summary: `Restored backup ${backupId} (pre-restore safety backup created)`,
+      });
+      return reply.redirect('/super-admin/updates?status=backup_restored');
+    } catch (err) {
+      return reply.redirect(
+        '/super-admin/updates?error=' + encodeURIComponent(err instanceof Error ? err.message : 'Backup restoration failed.')
       );
     }
   });

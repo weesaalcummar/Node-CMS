@@ -1,0 +1,11 @@
+{
+  "status": "pass",
+  "backupUiVerified": true,
+  "scheduleUiVerified": true,
+  "downtimeProbe": {
+    "total": 13,
+    "failed": 1,
+    "downMs": 83
+  },
+  "generatedAt": "2026-12-31T00:57:01.093Z"
+}

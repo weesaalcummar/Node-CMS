@@ -1,0 +1,28 @@
+{
+  "generatedAt": "2026-12-31T00:49:00.244Z",
+  "nodeVersion": "v24.24.0",
+  "reports": [
+    {
+      "targetRows": 1000,
+      "actualRowsBefore": 1001,
+      "actualRowsAfter": 1001,
+      "integrityVerified": true,
+      "dbSizeBytes": 802816,
+      "archiveSizeBytes": 23973,
+      "backupMs": 14,
+      "restoreMs": 296,
+      "peakRssBytes": 178962432
+    },
+    {
+      "targetRows": 10000,
+      "actualRowsBefore": 10001,
+      "actualRowsAfter": 10001,
+      "integrityVerified": true,
+      "dbSizeBytes": 2711552,
+      "archiveSizeBytes": 108424,
+      "backupMs": 34,
+      "restoreMs": 2085,
+      "peakRssBytes": 235044864
+    }
+  ]
+}
