@@ -350,7 +350,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext, primaryTenantIdO
     header_logo_ref: null,
     collapse_logo_ref: null,
     favicon_ref: null,
-    headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
+    headerLogoUrl: cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
     collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: false,
@@ -377,7 +377,7 @@ export async function getPublicPrimaryBranding(ctx: AppContext, primaryTenantIdO
     header_logo_ref: headerRef,
     collapse_logo_ref: collapseRef,
     favicon_ref: faviconRef,
-    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
+    headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
     collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: hasHeader,
@@ -468,13 +468,13 @@ async function buildEnterpriseViewDataInternal(
     favicon_ref: faviconRef,
     headerLogoUrl: hasHeader
       ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}&variant=header_logo`
-      : 'https://images.baskethunt.com/web-logo.png',
+      : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
     collapseLogoUrl: hasCollapse
       ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
       : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
     faviconUrl: hasFavicon
       ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-      : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+      : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
     hasCustomHeaderLogo: hasHeader,
     hasCustomCollapseLogo: hasCollapse,
     hasCustomFavicon: hasFavicon,

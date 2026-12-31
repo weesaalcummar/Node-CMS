@@ -21,20 +21,28 @@
       var d = document.documentElement;
       window.__bhSkelStartedAt = Date.now();
       window.__bhPreloaderStart = function () {
-        d.classList.add('bh-skel-active');
+        if (window.__bhSkelDelayTimer) window.clearTimeout(window.__bhSkelDelayTimer);
         if (window.__bhSpinnerTimer) window.clearTimeout(window.__bhSpinnerTimer);
-        window.__bhSpinnerTimer = window.setTimeout(function () {
-          if (d.classList.contains('bh-skel-active')) {
-            d.classList.add('bh-spinner-active');
-          }
-        }, 150);
         if (window.__bhSkelSafetyTimer) window.clearTimeout(window.__bhSkelSafetyTimer);
+        // Phase 6.4B: Defer skeleton & spinner by 150ms so fast navigations never flash
+        window.__bhSkelDelayTimer = window.setTimeout(function () {
+          d.classList.add('bh-skel-active');
+          d.classList.add('bh-spinner-active');
+        }, 150);
         window.__bhSkelSafetyTimer = window.setTimeout(function () {
+          if (window.__bhSkelDelayTimer) {
+            window.clearTimeout(window.__bhSkelDelayTimer);
+            window.__bhSkelDelayTimer = null;
+          }
           d.classList.remove('bh-skel-active');
           d.classList.remove('bh-spinner-active');
-        }, 15000);
+        }, 12000);
       };
       window.__bhPreloaderStop = function () {
+        if (window.__bhSkelDelayTimer) {
+          window.clearTimeout(window.__bhSkelDelayTimer);
+          window.__bhSkelDelayTimer = null;
+        }
         if (window.__bhSpinnerTimer) {
           window.clearTimeout(window.__bhSpinnerTimer);
           window.__bhSpinnerTimer = null;
@@ -46,7 +54,7 @@
         d.classList.remove('bh-skel-active');
         d.classList.remove('bh-spinner-active');
       };
-      window.__bhPreloaderStart();
+      // Do NOT hide already-ready server-rendered content on initial load.
     })();
   </script>
   {% endif %}
