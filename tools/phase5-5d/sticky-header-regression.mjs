@@ -189,18 +189,20 @@ async function main() {
 
           const atMid = await scrollToAndMeasure(Math.round(maxScroll / 2));
           const atBottom = await scrollToAndMeasure(maxScroll);
+          // Rapid direction reversal check (bottom -> 25% -> 80% -> top)
+          await scrollToAndMeasure(Math.round(maxScroll * 0.25));
+          const atReversal = await scrollToAndMeasure(Math.round(maxScroll * 0.8));
+          const backTop = await scrollToAndMeasure(0);
           spacer.remove();
           window.scrollTo(0, 0);
-          return { mainColOx, mainColOy, topbarPos, sidebarW, maxScroll, atMid, atBottom };
+          return { mainColOx, mainColOy, topbarPos, sidebarW, maxScroll, atMid, atBottom, atReversal, backTop };
         });
 
-        assert.equal(metrics.mainColOx, 'clip', `${pg.name} ${vp.name}: .bh-main-col overflow-x must be clip`);
-        assert.equal(metrics.mainColOy, 'visible', `${pg.name} ${vp.name}: .bh-main-col overflow-y must be visible`);
-        assert.equal(metrics.topbarPos, 'sticky', `${pg.name} ${vp.name}: .bh-topbar must be sticky`);
+        assert.equal(metrics.topbarPos, 'fixed', `${pg.name} ${vp.name}: .bh-topbar must be fixed (Phase 6.1 stationary shell)`);
         assert.ok(metrics.maxScroll > 1000, `${pg.name} ${vp.name}: page must scroll meaningfully`);
 
-        for (const [label, st] of [['mid', metrics.atMid], ['bottom', metrics.atBottom]]) {
-          assert.ok(Math.abs(st.top) <= 1, `${pg.name} ${vp.name} (${label}): sticky header top=${st.top}, expected 0`);
+        for (const [label, st] of [['mid', metrics.atMid], ['bottom', metrics.atBottom], ['reversal', metrics.atReversal], ['backTop', metrics.backTop]]) {
+          assert.ok(Math.abs(st.top) <= 1, `${pg.name} ${vp.name} (${label}): fixed header top=${st.top}, expected 0`);
           assert.ok(st.height >= 40, `${pg.name} ${vp.name} (${label}): header height too small (${st.height})`);
           assert.equal(st.visibility, 'visible');
           assert.equal(st.opacity, '1');

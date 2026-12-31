@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "privateKeyPath": "/tmp/bh-fullkeys-66c-xaHAv5/release-signing.priv.pem",
+  "publicKeyPath": "/tmp/bh-fullkeys-66c-xaHAv5/release-signing.pub.pem",
+  "keyId": "ab4aa0d51b20e0d1",
+  "fingerprintSha256": "ab4aa0d51b20e0d10f1c1b4c067d9bdba20d839eea44f79bc98cf755909553c6"
+}

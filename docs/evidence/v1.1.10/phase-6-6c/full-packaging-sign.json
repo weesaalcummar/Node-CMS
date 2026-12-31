@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "treeDir": "/tmp/bh-fullpack-66c-rpFhcb/prod",
+  "filesHashed": 4772,
+  "symlinks": 0,
+  "keyId": "ab4aa0d51b20e0d1",
+  "signatureFile": "RELEASE-SIGNATURE.sig",
+  "checksumsFile": "RELEASE-CHECKSUMS.sha256",
+  "checksumsSignatureFile": "RELEASE-CHECKSUMS.sig"
+}
