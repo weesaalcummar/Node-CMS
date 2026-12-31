@@ -1,0 +1,67 @@
+{
+  "generatedAt": "2026-12-31T19:14:43.499Z",
+  "status": "VERIFIED",
+  "steps": [
+    {
+      "name": "extract_untouched_v119_92c313a",
+      "status": "VERIFIED",
+      "sha": "92c313af501bbb4301d50ce276f83b7d17943bff"
+    },
+    {
+      "name": "build_signed_v1110_zip",
+      "status": "VERIFIED",
+      "sizeBytes": 26264717
+    },
+    {
+      "name": "boot_untouched_v119",
+      "status": "VERIFIED",
+      "version": "1.1.9",
+      "bootInstanceId": "1798744477662"
+    },
+    {
+      "name": "chromium_super_admin_login",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_register_trusted_public_key",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_upload_and_verify_signed_zip",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "pre_activation_preservation",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_install_and_restart_v1110",
+      "status": "VERIFIED",
+      "version": "1.1.10",
+      "bootInstanceId": "1798744479999",
+      "bootChanged": true
+    },
+    {
+      "name": "post_upgrade_data_media_stderr_preserved",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_rollback_to_v119",
+      "status": "VERIFIED",
+      "version": "1.1.9",
+      "bootInstanceId": "1798744482277",
+      "bootChanged": true
+    },
+    {
+      "name": "post_rollback_data_stderr_preserved",
+      "status": "VERIFIED"
+    },
+    {
+      "name": "chromium_reupgrade_to_v1110",
+      "status": "VERIFIED",
+      "version": "1.1.10",
+      "bootInstanceId": "1798744483235",
+      "bootChanged": true
+    }
+  ]
+}

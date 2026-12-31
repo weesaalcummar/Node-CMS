@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "treeDir": "/tmp/bh-pack-66b-kUq1aG/prod",
+  "filesHashed": 161,
+  "symlinks": 0,
+  "keyId": "dcf8a7048be88dde",
+  "signatureFile": "RELEASE-SIGNATURE.sig",
+  "checksumsFile": "RELEASE-CHECKSUMS.sha256",
+  "checksumsSignatureFile": "RELEASE-CHECKSUMS.sig"
+}

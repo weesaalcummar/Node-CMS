@@ -66,6 +66,41 @@ export function provisionDedicatedVaultKey(configDir: string): { keyPath: string
   return { keyPath, created: true };
 }
 
+export type VaultMigrationPhase =
+  | 'after_pending_write'
+  | 'before_tx'
+  | 'after_row_update'
+  | 'before_commit'
+  | 'after_commit_before_rename';
+
+function writeFileDurable(filePath: string, content: string, mode = 0o600): void {
+  const fd = fs.openSync(filePath, 'w', mode);
+  try {
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function tryDecryptAll(
+  rows: Array<{ secret_id: string; ciphertext: string; iv: string; auth_tag: string }>,
+  key: Buffer
+): Array<{ secret_id: string; plaintext: string }> | null {
+  const out: Array<{ secret_id: string; plaintext: string }> = [];
+  for (const row of rows) {
+    try {
+      const dec = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(row.iv, 'base64'));
+      dec.setAuthTag(Buffer.from(row.auth_tag, 'base64'));
+      const plaintext = Buffer.concat([dec.update(Buffer.from(row.ciphertext, 'base64')), dec.final()]).toString('utf8');
+      out.push({ secret_id: row.secret_id, plaintext });
+    } catch {
+      return null;
+    }
+  }
+  return out;
+}
+
 export class SecretsVaultService {
   private readonly getDb: () => DatabaseAdapter;
   private readonly getMasterSecret: () => string;
@@ -98,35 +133,74 @@ export class SecretsVaultService {
   /**
    * Safely migrates all encrypted secrets_vault rows from legacy sessionSecret encryption
    * to a dedicated private <configDir>/vault.key file inside a single DB transaction.
+   * Uses a durable vault.key.pending journal so a SIGKILL after DB commit cleanly recovers
+   * on the next startup without data loss, mixed states, or key regeneration.
    * Verifies every row decrypts identically after re-encryption before committing.
    */
-  public async migrateToDedicatedVaultKey(configDir: string): Promise<{ migratedCount: number; alreadyDedicated: boolean; keyPath: string }> {
+  public async migrateToDedicatedVaultKey(
+    configDir: string,
+    opts?: { onPhase?: (phase: VaultMigrationPhase, detail?: { rowIndex?: number; total?: number }) => Promise<void> | void }
+  ): Promise<{ migratedCount: number; alreadyDedicated: boolean; recoveredPending?: boolean; keyPath: string }> {
     const keyPath = path.join(configDir, 'vault.key');
+    const pendingPath = path.join(configDir, 'vault.key.pending');
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+
     if (fs.existsSync(keyPath)) {
+      if (fs.existsSync(pendingPath)) {
+        try { fs.unlinkSync(pendingPath); } catch {}
+      }
       return { migratedCount: 0, alreadyDedicated: true, keyPath };
     }
+
     const db = this.getDb();
     const rowsRes = await db.query<{ secret_id: string; ciphertext: string; iv: string; auth_tag: string }>(
-      `SELECT secret_id, ciphertext, iv, auth_tag FROM ${db.table('secrets_vault')}`
+      `SELECT secret_id, ciphertext, iv, auth_tag FROM ${db.table('secrets_vault')} ORDER BY secret_id ASC`
     );
     const legacyKey = crypto.scryptSync(this.getMasterSecret(), 'baskethunt-cms-vault-v1', 32);
-    const decryptedRecords: Array<{ secret_id: string; plaintext: string }> = [];
-    for (const row of rowsRes.rows) {
-      const dec = crypto.createDecipheriv('aes-256-gcm', legacyKey, Buffer.from(row.iv, 'base64'));
-      dec.setAuthTag(Buffer.from(row.auth_tag, 'base64'));
-      const plaintext = Buffer.concat([dec.update(Buffer.from(row.ciphertext, 'base64')), dec.final()]).toString('utf8');
-      decryptedRecords.push({ secret_id: row.secret_id, plaintext });
+
+    // Crash recovery: if a previous attempt died after writing vault.key.pending, reconcile deterministically.
+    if (fs.existsSync(pendingPath)) {
+      const pendingHex = fs.readFileSync(pendingPath, 'utf8').trim();
+      if (pendingHex.length >= 32) {
+        const pendingKey = crypto.scryptSync(pendingHex, 'baskethunt-cms-vault-v1', 32);
+        if (rowsRes.rows.length > 0 && tryDecryptAll(rowsRes.rows, pendingKey)) {
+          fs.renameSync(pendingPath, keyPath);
+          this.cachedKeyFingerprint = null;
+          this.cachedDerivedKey = null;
+          return { migratedCount: 0, alreadyDedicated: true, recoveredPending: true, keyPath };
+        }
+        if (tryDecryptAll(rowsRes.rows, legacyKey)) {
+          try { fs.unlinkSync(pendingPath); } catch {}
+        } else {
+          throw new Error(
+            'Detected inconsistent vault migration state (pending key present, rows unreadable by both pending and legacy keys). Refusing to overwrite or regenerate vault.key.'
+          );
+        }
+      } else {
+        // Malformed pending file: only remove if all rows remain readable with legacy key.
+        if (tryDecryptAll(rowsRes.rows, legacyKey)) {
+          try { fs.unlinkSync(pendingPath); } catch {}
+        } else {
+          throw new Error('Malformed vault.key.pending and unreadable vault rows; manual recovery required.');
+        }
+      }
+    }
+
+    const decryptedRecords = tryDecryptAll(rowsRes.rows, legacyKey);
+    if (!decryptedRecords) {
+      throw new Error('Unable to decrypt existing secrets_vault rows with legacy sessionSecret; refusing to regenerate vault.key.');
     }
 
     const newKeyHex = crypto.randomBytes(32).toString('hex');
     const newKey = crypto.scryptSync(newKeyHex, 'baskethunt-cms-vault-v1', 32);
-    const tmpPath = `${keyPath}.tmp.${process.pid}.${Date.now()}`;
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmpPath, newKeyHex + '\n', { mode: 0o600 });
+    writeFileDurable(pendingPath, newKeyHex + '\n', 0o600);
+    await opts?.onPhase?.('after_pending_write', { total: decryptedRecords.length });
 
+    await opts?.onPhase?.('before_tx', { total: decryptedRecords.length });
     await db.beginTransaction();
     try {
-      for (const rec of decryptedRecords) {
+      for (let idx = 0; idx < decryptedRecords.length; idx++) {
+        const rec = decryptedRecords[idx]!;
         const iv = crypto.randomBytes(12);
         const cipher = crypto.createCipheriv('aes-256-gcm', newKey, iv);
         const enc = Buffer.concat([cipher.update(rec.plaintext, 'utf8'), cipher.final()]);
@@ -141,15 +215,20 @@ export class SecretsVaultService {
           `UPDATE ${db.table('secrets_vault')} SET ciphertext = ?, iv = ?, auth_tag = ? WHERE secret_id = ?`,
           [enc.toString('base64'), iv.toString('base64'), tag.toString('base64'), rec.secret_id]
         );
+        if (idx === 0) {
+          await opts?.onPhase?.('after_row_update', { rowIndex: idx, total: decryptedRecords.length });
+        }
       }
+      await opts?.onPhase?.('before_commit', { total: decryptedRecords.length });
       await db.commit();
-      fs.renameSync(tmpPath, keyPath);
+      await opts?.onPhase?.('after_commit_before_rename', { total: decryptedRecords.length });
+      fs.renameSync(pendingPath, keyPath);
       this.cachedKeyFingerprint = null;
       this.cachedDerivedKey = null;
       return { migratedCount: decryptedRecords.length, alreadyDedicated: false, keyPath };
     } catch (err) {
       await db.rollback();
-      try { fs.unlinkSync(tmpPath); } catch {}
+      try { fs.unlinkSync(pendingPath); } catch {}
       throw err;
     }
   }

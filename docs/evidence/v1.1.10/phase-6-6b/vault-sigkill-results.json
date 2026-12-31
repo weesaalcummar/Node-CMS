@@ -1,0 +1,63 @@
+{
+  "generatedAt": "2026-12-31T19:07:25.231Z",
+  "total": 5,
+  "passed": 5,
+  "failed": 0,
+  "results": [
+    {
+      "phase": "after_pending_write",
+      "status": "VERIFIED",
+      "promotedExactPendingKey": null,
+      "keyModeOctal": "0600",
+      "pendingLeftover": false,
+      "allSecretsDecryptedWithRotatedSessionSecret": true,
+      "secretCount": 4,
+      "mfaVerified": true,
+      "healthOk": true
+    },
+    {
+      "phase": "before_tx",
+      "status": "VERIFIED",
+      "promotedExactPendingKey": null,
+      "keyModeOctal": "0600",
+      "pendingLeftover": false,
+      "allSecretsDecryptedWithRotatedSessionSecret": true,
+      "secretCount": 4,
+      "mfaVerified": true,
+      "healthOk": true
+    },
+    {
+      "phase": "after_row_update",
+      "status": "VERIFIED",
+      "promotedExactPendingKey": null,
+      "keyModeOctal": "0600",
+      "pendingLeftover": false,
+      "allSecretsDecryptedWithRotatedSessionSecret": true,
+      "secretCount": 4,
+      "mfaVerified": true,
+      "healthOk": true
+    },
+    {
+      "phase": "before_commit",
+      "status": "VERIFIED",
+      "promotedExactPendingKey": null,
+      "keyModeOctal": "0600",
+      "pendingLeftover": false,
+      "allSecretsDecryptedWithRotatedSessionSecret": true,
+      "secretCount": 4,
+      "mfaVerified": true,
+      "healthOk": true
+    },
+    {
+      "phase": "after_commit_before_rename",
+      "status": "VERIFIED",
+      "promotedExactPendingKey": true,
+      "keyModeOctal": "0600",
+      "pendingLeftover": false,
+      "allSecretsDecryptedWithRotatedSessionSecret": true,
+      "secretCount": 4,
+      "mfaVerified": true,
+      "healthOk": true
+    }
+  ]
+}
