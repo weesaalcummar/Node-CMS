@@ -179,6 +179,44 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       safetyBackupId: interruptedRestore.safetyBackupId,
     });
     maintenance.enable('restoration_interrupted', 'system-recovery');
+
+    // If the database itself was torn mid-DDL (administrators table missing or empty),
+    // HTTP login is impossible. Automatically recover from the verified pre-restoration
+    // safety backup under exclusive lock with bounded retries (max 3).
+    if (dbManager.isConnected() && interruptedRestore.safetyBackupId && (interruptedRestore.retryCount || 0) < 3) {
+      let adminsHealthy = false;
+      try {
+        const db = dbManager.get();
+        if (await db.tableExists('administrators')) {
+          const check = await db.query<{ id: number | string }>(`SELECT id FROM ${db.table('administrators')} LIMIT 1`);
+          adminsHealthy = check.rows.length > 0;
+        }
+      } catch {
+        adminsHealthy = false;
+      }
+      if (!adminsHealthy) {
+        try {
+          logger.warn('backup', `Administrators table unavailable after interrupted restoration (${interruptedRestore.opId}); executing automatic startup recovery from safety backup ${interruptedRestore.safetyBackupId}.`);
+          const recovered = await backupService.recoverInterruptedRestore({
+            strategy: 'rollback_to_safety',
+            preserveSessions: false,
+            preserveBackups: true,
+            restoreConfig: true,
+          });
+          maintenance.disable();
+          logger.info('backup', `Automatic startup recovery completed (${recovered.opId}) in ${recovered.durationMs}ms (${recovered.restoredTables.length} tables). Exited maintenance.`);
+          await audit.log({
+            eventType: 'backup.auto_startup_recovery',
+            actorEmail: 'system-auto-recovery',
+            summary: `Auto-recovered torn database (${recovered.opId}) from safety backup ${recovered.restoredBackupId} (${recovered.restoredTables.length} tables, ${recovered.durationMs}ms)`,
+          }).catch(() => {});
+        } catch (autoErr) {
+          logger.error('backup', `Automatic startup recovery failed for ${interruptedRestore.opId}; keeping maintenance protection enabled.`, {
+            error: autoErr instanceof Error ? autoErr.message : String(autoErr),
+          });
+        }
+      }
+    }
   }
   const updateTrustStore = new UpdateTrustStore(paths, () => (dbManager.isConnected() ? dbManager.get() : null));
   const gitReleaseService = new GitReleaseService({

@@ -228,7 +228,7 @@ jobs:
                 } else if (e.name.startsWith('phase5-5b-rec15-sigkill-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
                   console.log('[REC-15-SK]', j.dbEngine, j.passed + '/' + j.total, JSON.stringify(j.killEvidence));
-                  if (j.passed !== 7 || j.total !== 7) throw new Error('[REC-15-SK] ' + j.dbEngine + ' failed');
+                  if (j.passed !== 8 || j.total !== 8) throw new Error('[REC-15-SK] ' + j.dbEngine + ' failed');
                   sk += j.passed;
                   skEngines++;
                 }
@@ -238,6 +238,6 @@ jobs:
             if (plgEngines !== 3 || plg !== 60) throw new Error('Expected 60/60 PW-40, got ' + plg);
             if (rstEngines !== 3 || rst !== 60) throw new Error('Expected 60/60 REC-15, got ' + rst);
             if (brEngines !== 3 || br !== 15) throw new Error('Expected 15/15 PW-40 browser, got ' + br);
-            if (skEngines !== 3 || sk !== 21) throw new Error('Expected 21/21 REC-15 SIGKILL, got ' + sk);
-            console.log('VERIFIED: 60/60 PW-40 + 60/60 REC-15 + 15/15 Chromium + 21/21 SIGKILL = 156/156 PASS!');
+            if (skEngines !== 3 || sk !== 24) throw new Error('Expected 24/24 REC-15 SIGKILL, got ' + sk);
+            console.log('VERIFIED: 60/60 PW-40 + 60/60 REC-15 + 15/15 Chromium + 24/24 SIGKILL = 159/159 PASS!');
           "

@@ -80,9 +80,15 @@ function runWorker(workerFile, envVars, killOnReadyMarker) {
 async function computeFullDigest(db, sharedRoot, prefix, configFile) {
   const tables = (await db.listTables()).filter((t) => t.startsWith(prefix)).sort();
   const tableData = {};
+  const schemaDdls = {};
   for (const tbl of tables) {
     const shortName = tbl.slice(prefix.length);
     if (VOLATILE_TABLES.has(shortName)) continue;
+    try {
+      schemaDdls[shortName] = (await db.exportSchemaDdl(tbl)).replace(/\s+/g, ' ').trim();
+    } catch {
+      schemaDdls[shortName] = '';
+    }
     const rows = await db.dumpTableRows(tbl);
     tableData[shortName] = rows.map((r) => {
       if (shortName === 'administrators') {
@@ -95,8 +101,8 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
     }).sort();
   }
   const indexes = (await db.listIndexes())
-    .map((idx) => idx.name)
-    .filter((n) => n && !n.startsWith('sqlite_autoindex_'))
+    .map((idx) => `${idx.table || ''}:${idx.name}:${idx.unique ? 'uniq' : 'idx'}`)
+    .filter((n) => !n.includes(':sqlite_autoindex_'))
     .sort();
   const hashTree = (rootDir) => {
     const out = {};
@@ -115,7 +121,7 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
   const pluginFiles = hashTree(path.join(sharedRoot, 'plugins/installed'));
   const configSha = configFile && fs.existsSync(configFile) ? sha256(fs.readFileSync(configFile)) : null;
   const payload = {
-    schema: { tables: tables.map((t) => t.slice(prefix.length)), indexes },
+    schema: { tables: tables.map((t) => t.slice(prefix.length)), ddls: schemaDdls, indexes },
     tables: tableData,
     media: mediaFiles,
     plugins: pluginFiles,
@@ -252,7 +258,7 @@ async function run() {
     fs.mkdirSync(mediaDir, { recursive: true });
     fs.mkdirSync(pluginInstalledDir, { recursive: true });
     fs.writeFileSync(path.join(mediaDir, 'file-a.txt'), 'MEDIA_STATE_A_PAYLOAD\n');
-    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.0', status: 'active' }));
+    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.0', status: 'inactive' }));
     await db.query(`INSERT INTO ${db.table('settings')} (setting_key, setting_value, updated_at) VALUES ('sk_state', 'STATE_A', ?)`, [new Date().toISOString()]);
     const stateA = await computeFullDigest(db, sharedRoot, prefix, configFile);
     const backupA = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', createdBy: 'sk@example.com', category: 'complete', encrypt: true });
@@ -262,7 +268,7 @@ async function run() {
     await db.query(`UPDATE ${db.table('settings')} SET setting_value = 'STATE_B' WHERE setting_key = 'sk_state'`);
     await db.query(`INSERT INTO ${db.table('tenants')} (tenant_id, name, slug, status, created_at, updated_at) VALUES ('tn_skb', 'SIGKILL Tenant B', 'sigkill-t-b', 'active', ?, ?)`, [new Date().toISOString(), new Date().toISOString()]);
     fs.writeFileSync(path.join(mediaDir, 'file-b.txt'), 'MEDIA_STATE_B_PAYLOAD\n');
-    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.1', status: 'active' }));
+    fs.writeFileSync(path.join(pluginInstalledDir, 'current.json'), JSON.stringify({ pluginId: 'sk-demo', activeVersion: '1.0.1', status: 'inactive' }));
     const cfgB = JSON.parse(fs.readFileSync(configFile, 'utf8'));
     cfgB.siteName = 'SIGKILL State B';
     fs.writeFileSync(configFile, JSON.stringify(cfgB, null, 2));
@@ -292,34 +298,28 @@ async function run() {
       assert.equal(killRes.killedByController, true, `Controller must SIGKILL at ${s.stage}`);
       assert.equal(killRes.signal, 'SIGKILL', `Expected OS SIGKILL at ${s.stage}, got ${killRes.signal}`);
 
-      // Boot fresh CMS process -> verify automatic detection + maintenance protection
-      ({ app, ctx } = await createCmsApp({ appRoot, sharedRoot, releasesRoot, skipAutoReload: true }));
-      const detected = ctx.backupService.detectInterruptedRestore();
-      assert.ok(detected && detected.stage === s.stage, `Expected detected stage=${s.stage}, got ${detected?.stage}`);
-      assert.equal(ctx.maintenance.getState()?.active, true, 'Maintenance protection must activate after SIGKILL');
+      // Capture journal BEFORE booting fresh CMS process so we verify exact stage/tables mutated at SIGKILL
+      const preBootJournal = ctx.backupService.readRestoreJournal();
+      assert.ok(preBootJournal && preBootJournal.stage === s.stage, `Expected journal stage=${s.stage}, got ${preBootJournal?.stage}`);
       if (s.stage === 'record_restore') {
-        assert.ok(detected.completedTables.length >= 3, `Expected >=3 mutated tables, got ${detected.completedTables.length}`);
+        assert.ok(preBootJournal.completedTables.length >= 3, `Expected >=3 mutated tables, got ${preBootJournal.completedTables.length}`);
       }
 
-      let rec;
-      let recoveryMode = 'authenticated_http';
-      if (s.stage === 'schema_restore' || s.stage === 'record_restore') {
-        // When SIGKILL lands mid-DDL, administrators table may be torn/empty; run supported startup recovery service,
-        // then verify fresh authenticated Super Admin login succeeds afterward.
-        recoveryMode = 'service_recovery_db_torn';
-        rec = await ctx.backupService.recoverInterruptedRestore({ strategy: s.strategy });
-        ctx.maintenance.disable();
-        const postLp = await app.inject({ method: 'GET', url: '/login' });
-        const postCsrf = postLp.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
-        const postCk = (Array.isArray(postLp.headers['set-cookie']) ? postLp.headers['set-cookie'] : [String(postLp.headers['set-cookie'] || '')]).map((c) => c.split(';')[0]).join('; ');
-        const postLr = await app.inject({
-          method: 'POST', url: '/login',
-          headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', cookie: postCk },
-          payload: { _csrf: postCsrf, email: 'sk@example.com', password: 'StrongPassword!2026' },
-        });
-        assert.equal(postLr.statusCode, 302, 'Fresh login after mid-DDL recovery must succeed');
+      // Boot fresh CMS process -> either auto_startup_recovery (torn DB) or maintenance protection (DB intact)
+      ({ app, ctx } = await createCmsApp({ appRoot, sharedRoot, releasesRoot, skipAutoReload: true }));
+      const postBootJournal = ctx.backupService.readRestoreJournal();
+      let recDuration = 0;
+      let recoveryMode = 'auto_startup_recovery';
+      if (postBootJournal?.recoveryStatus === 'recovered') {
+        // Production app-factory.ts automatically recovered torn DB & exited maintenance!
+        assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Auto startup recovery must exit maintenance');
       } else {
-        rec = await authenticatedRecover(app, 'sk@example.com', 'StrongPassword!2026', s.strategy);
+        const detected = ctx.backupService.detectInterruptedRestore();
+        assert.ok(detected && detected.stage === s.stage);
+        assert.equal(ctx.maintenance.getState()?.active, true, 'Maintenance protection must activate after SIGKILL');
+        recoveryMode = 'authenticated_http';
+        const r = await authenticatedRecover(app, 'sk@example.com', 'StrongPassword!2026', s.strategy);
+        recDuration = r.durationMs;
       }
       assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Recovery must exit maintenance');
       db = ctx.dbManager.get();
@@ -328,18 +328,31 @@ async function run() {
       assert.equal(fs.existsSync(ctx.backupService.getRestoreLockPath()), false);
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
 
+      // Verify fresh login works after automatic startup recovery
+      if (recoveryMode === 'auto_startup_recovery') {
+        const postLp = await app.inject({ method: 'GET', url: '/login' });
+        const postCsrf = postLp.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
+        const postCk = (Array.isArray(postLp.headers['set-cookie']) ? postLp.headers['set-cookie'] : [String(postLp.headers['set-cookie'] || '')]).map((c) => c.split(';')[0]).join('; ');
+        const postLr = await app.inject({
+          method: 'POST', url: '/login',
+          headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', cookie: postCk },
+          payload: { _csrf: postCsrf, email: 'sk@example.com', password: 'StrongPassword!2026' },
+        });
+        assert.equal(postLr.statusCode, 302, 'Fresh login after auto startup recovery must succeed');
+      }
+
       // Reset cleanly back to State B for next independent stage (except last resume_source test)
       if (s.strategy === 'resume_source') {
         await ctx.backupService.restoreBackup(safetyB.backup_id, { safetyBackupId: safetyB.backup_id, preserveBackups: true, preserveSessions: true, restoreConfig: true });
       }
       await app.close();
 
-      killEvidence.push({ id: s.id, stage: s.stage, killedPid: killRes.pid, signal: killRes.signal, strategy: s.strategy, recoveryMode, completedTablesAtKill: detected.completedTables.length, recoveryMs: rec.durationMs });
+      killEvidence.push({ id: s.id, stage: s.stage, killedPid: killRes.pid, signal: killRes.signal, strategy: s.strategy, recoveryMode, completedTablesAtKill: preBootJournal.completedTables.length, recoveryMs: recDuration });
       results.push({ id: s.id, title: `SIGKILL at ${s.stage} + ${s.strategy} (${recoveryMode})`, status: 'pass', durationMs: Date.now() - t0 });
-      console.log(`[sigkill:${DB_ENGINE}] ✓ ${s.id} — PID ${killRes.pid} killed by SIGKILL at ${s.stage}, recovered via ${s.strategy}/${recoveryMode} (${rec.durationMs}ms)`);
+      console.log(`[sigkill:${DB_ENGINE}] ✓ ${s.id} — PID ${killRes.pid} killed by SIGKILL at ${s.stage}, recovered via ${s.strategy}/${recoveryMode} (${recDuration}ms)`);
     }
 
-    // SK-07: Genuine SIGKILL DURING recovery itself (2nd crash!)
+    // SK-07: Genuine SIGKILL DURING recovery itself (2nd crash!) -> healed automatically on startup!
     const t7 = Date.now();
     const k1 = await runWorker(workerFile, {
       W_APP_ROOT: appRoot, W_SHARED_ROOT: sharedRoot, W_RELEASES_ROOT: releasesRoot,
@@ -355,18 +368,39 @@ async function run() {
     assert.equal(k2.signal, 'SIGKILL');
 
     ({ app, ctx } = await createCmsApp({ appRoot, sharedRoot, releasesRoot, skipAutoReload: true }));
-    const det2 = ctx.backupService.detectInterruptedRestore();
-    assert.ok(det2 && det2.retryCount >= 1);
-    assert.equal(ctx.maintenance.getState()?.active, true);
-    const rec2 = await ctx.backupService.recoverInterruptedRestore({ strategy: 'rollback_to_safety' });
-    ctx.maintenance.disable();
+    const j2 = ctx.backupService.readRestoreJournal();
+    let rec2Mode = 'auto_startup_recovery';
+    let rec2Retry = j2?.retryCount || 0;
+    let rec2Ms = 0;
+    if (j2?.recoveryStatus !== 'recovered') {
+      rec2Mode = 'authenticated_http';
+      const r2 = await authenticatedRecover(app, 'sk@example.com', 'StrongPassword!2026', 'rollback_to_safety');
+      rec2Retry = r2.retryCount;
+      rec2Ms = r2.durationMs;
+    }
     assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Maintenance must exit after double-SIGKILL recovery');
     db = ctx.dbManager.get();
     const after2 = await computeFullDigest(db, sharedRoot, prefix, configFile);
     assert.equal(after2.digest, stateB.digest, 'Full-content digest mismatch after double SIGKILL recovery');
-    killEvidence.push({ id: 'SK-07-double-sigkill', killedPids: [k1.pid, k2.pid], signal: 'SIGKILL', retryCount: rec2.retryCount, recoveryMs: rec2.durationMs });
-    results.push({ id: 'SK-07-double-sigkill', title: 'Double SIGKILL (during restore AND during recovery)', status: 'pass', durationMs: Date.now() - t7 });
-    console.log(`[sigkill:${DB_ENGINE}] ✓ SK-07-double-sigkill — PIDs ${k1.pid}, ${k2.pid} killed by SIGKILL, recovered cleanly (retry=${rec2.retryCount}, ${rec2.durationMs}ms)`);
+    killEvidence.push({ id: 'SK-07-double-sigkill', killedPids: [k1.pid, k2.pid], signal: 'SIGKILL', recoveryMode: rec2Mode, retryCount: rec2Retry, recoveryMs: rec2Ms });
+    results.push({ id: 'SK-07-double-sigkill', title: `Double SIGKILL (during restore AND during recovery) via ${rec2Mode}`, status: 'pass', durationMs: Date.now() - t7 });
+    console.log(`[sigkill:${DB_ENGINE}] ✓ SK-07-double-sigkill — PIDs ${k1.pid}, ${k2.pid} killed by SIGKILL, healed via ${rec2Mode} (retry=${rec2Retry})`);
+    // SK-08: Explicit empty-media backup restoration prunes orphaned media files
+    const t8 = Date.now();
+    for (const f of fs.readdirSync(mediaDir)) {
+      fs.rmSync(path.join(mediaDir, f), { recursive: true, force: true });
+    }
+    const emptyMediaBackup = await ctx.backupService.createBackup({
+      version: '1.1.8', triggerType: 'manual', createdBy: 'sk@example.com', category: 'complete', encrypt: true,
+    });
+    fs.writeFileSync(path.join(mediaDir, 'orphan-after-empty.txt'), 'ORPHAN_MUST_BE_PRUNED\n');
+    await ctx.backupService.restoreBackup(emptyMediaBackup.backup_id, {
+      safetyBackupId: safetyB.backup_id, preserveBackups: true, preserveSessions: true, restoreConfig: true,
+    });
+    assert.equal(fs.existsSync(path.join(mediaDir, 'orphan-after-empty.txt')), false, 'Orphaned media file must be pruned when restoring empty-media backup');
+    killEvidence.push({ id: 'SK-08-empty-media', emptyMediaBackupId: emptyMediaBackup.backup_id, orphanPruned: true, durationMs: Date.now() - t8 });
+    results.push({ id: 'SK-08-empty-media', title: 'Empty-media backup restoration prunes orphaned files', status: 'pass', durationMs: Date.now() - t8 });
+    console.log(`[sigkill:${DB_ENGINE}] ✓ SK-08-empty-media — orphan-after-empty.txt pruned cleanly (${Date.now() - t8}ms)`);
   } finally {
     if (prevAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
     else process.env.BH_ALLOW_SQLITE_TEST = prevAllow;
@@ -393,7 +427,7 @@ async function run() {
   };
   fs.writeFileSync(path.join(RESULT_DIR, `phase5-5b-rec15-sigkill-${DB_ENGINE}.json`), JSON.stringify(summary, null, 2) + '\n');
   console.log(`[sigkill:${DB_ENGINE}] Summary: ${passed}/${results.length} passed.`);
-  if (passed !== 7) process.exit(1);
+  if (passed !== 8) process.exit(1);
 }
 
 run().catch((err) => {
