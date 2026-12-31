@@ -531,6 +531,15 @@
           <span class="bh-panel-meta tabular">{{ backups.length }} snapshot(s){% if backupStorage %} · {{ backupStorage.totalFormatted }} used · {{ backupStorage.freeFormatted }} free{% endif %}</span>
         </div>
         <div class="bh-panel-body" style="border-bottom:1px solid var(--bh-border, #e2e8f0); padding:12px 16px;">
+          <div x-data="{ p: null, timer: null, async poll() { try { const r = await fetch('/super-admin/updates/backups/progress', { headers: { Accept: 'application/json' } }); if (r.ok) { const j = await r.json(); this.p = j.progress; if (this.p && this.p.status === 'running') { this.timer = setTimeout(() => this.poll(), 1500); } } } catch {} } }" x-init="poll()" x-show="p && p.status === 'running'" style="display:none; margin-bottom:12px; padding:10px 12px; border:1px solid var(--bh-border, #e2e8f0); border-radius:6px; background:var(--bg-subtle, #f8fafc);" data-backup-progress>
+            <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+              <span><strong x-text="p?.phase || 'Working'"></strong><span x-show="p?.currentTable" x-text="' · ' + p?.currentTable"></span></span>
+              <span class="tabular" x-text="(p?.processedRows ?? 0) + (p?.totalRows ? ' / ' + p.totalRows + ' rows' : ' rows') + (p?.percent !== null && p?.percent !== undefined ? ' (' + p.percent + '%)' : '')"></span>
+            </div>
+            <div style="height:6px; background:var(--bh-border, #e2e8f0); border-radius:999px; overflow:hidden;">
+              <div style="height:100%; background:#f97316; transition:width 150ms;" :style="'width:' + (p?.percent !== null && p?.percent !== undefined ? p.percent : 15) + '%'"></div>
+            </div>
+          </div>
           <form method="post" action="/super-admin/updates/backups/create" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
             <select name="category" class="bh-select" style="width:auto; min-width:140px;" aria-label="Backup category">

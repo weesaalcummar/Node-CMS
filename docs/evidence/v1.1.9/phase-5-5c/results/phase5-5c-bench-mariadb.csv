@@ -1,0 +1,4 @@
+dbEngine,targetRows,dbSizeBytes,archiveSizeBytes,compressionRatio,backupMs,restoreMs,verifyMs,backupRowsPerSec,restoreRowsPerSec,peakRssMiB,peakHeapMiB,peakTmpMiB,eventLoopP95Ms,integrityVerified
+mariadb,1000,2867200,36368,78.84,84,3508,1,11905,285,190.3,55.5,0.2,21.53,true
+mariadb,10000,5586944,181661,30.75,141,6414,3,70922,1559,227.9,66.3,1.7,21.54,true
+mariadb,100000,24657920,1714002,14.39,990,7763,22,101010,12882,308.6,137,16.4,21.68,true

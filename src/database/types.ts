@@ -55,6 +55,11 @@ export interface DatabaseAdapter {
   ping(): Promise<{ ok: boolean; latencyMs: number; version: string }>;
   listTables(): Promise<string[]>;
   dumpTableRows(tableName: string): Promise<Record<string, unknown>[]>;
+  streamTableRows?(
+    tableName: string,
+    batchSize: number,
+    onBatch: (rows: Record<string, unknown>[]) => Promise<void> | void
+  ): Promise<number>;
   getTableColumns(tableName: string): Promise<string[]>;
   tableExists(tableName: string, options?: TableLookupOptions): Promise<boolean>;
   columnExists(tableName: string, columnName: string, options?: TableLookupOptions): Promise<boolean>;
@@ -69,6 +74,14 @@ export interface DatabaseAdapter {
   commit(): Promise<void>;
   rollback(): Promise<void>;
   withTransaction<T>(fn: (tx: DatabaseAdapter) => Promise<T>): Promise<T>;
+  /**
+   * Executes `fn` against a dedicated, isolated point-in-time consistent read snapshot connection.
+   * On MariaDB/MySQL (InnoDB), reserves a dedicated pooled connection and runs
+   * `START TRANSACTION WITH CONSISTENT SNAPSHOT`, binding all reads/streams to that connection.
+   * On file-backed SQLite, opens an isolated read-only connection with a read transaction.
+   * Guarantees commit/rollback and connection release on success, error, or cancellation.
+   */
+  withConsistentSnapshot?<T>(fn: (snapDb: DatabaseAdapter) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 

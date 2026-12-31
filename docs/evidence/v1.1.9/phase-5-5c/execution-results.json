@@ -1,0 +1,36 @@
+{
+  "ciRunId": 52949192900,
+  "commit": "5050028",
+  "rerunCommit": "7c50227",
+  "rerunStatus": "EXTERNALLY_BLOCKED_GITHUB_BILLING",
+  "suites": {
+    "bui30": {
+      "mariadb": {
+        "passed": 30,
+        "total": 30
+      },
+      "mysql": {
+        "passed": 30,
+        "total": 30
+      },
+      "sqlite": {
+        "passed": 30,
+        "total": 30
+      }
+    },
+    "str20": {
+      "mariadb": {
+        "passed": 20,
+        "total": 20
+      },
+      "mysql": {
+        "passed": 20,
+        "total": 20
+      },
+      "sqlite": {
+        "passed": 20,
+        "total": 20
+      }
+    }
+  }
+}
