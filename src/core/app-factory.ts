@@ -261,7 +261,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     });
   });
 
-  const vault = new SecretsVaultService(() => dbManager.get(), () => configStore.getSessionSecret());
+  const vault = new SecretsVaultService(() => dbManager.get(), () => configStore.getSessionSecret(), paths.configDir);
   const ipPolicy = new IpPolicyService(() => dbManager.get());
   const jobsCache = new JobsAndCacheService(() => dbManager.get());
   const webhooks = new WebhookService(() => dbManager.get(), vault);

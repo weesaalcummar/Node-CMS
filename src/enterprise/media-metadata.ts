@@ -43,10 +43,7 @@ const POLICY_SETTING_KEY = 'media_optimization_policy';
 const VISION_SECRET_NAME = 'media.vision.api_key';
 
 function getVault(ctx: AppContext): SecretsVaultService {
-  return new SecretsVaultService(
-    () => ctx.dbManager.get(),
-    () => ctx.configStore.get()?.sessionSecret || 'baskethunt-vault-fallback'
-  );
+  return ctx.vault;
 }
 
 export async function getMediaOptimizationPolicy(ctx: AppContext): Promise<MediaOptimizationPolicy> {
