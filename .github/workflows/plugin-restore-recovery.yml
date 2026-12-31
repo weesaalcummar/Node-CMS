@@ -170,7 +170,7 @@ jobs:
           cd /tmp/pw-runner && npm init -y >/dev/null 2>&1 && npm install --no-save playwright-core >/dev/null 2>&1
           /tmp/pw-runner/node_modules/.bin/playwright-core install chromium
           /tmp/pw-runner/node_modules/.bin/playwright-core install-deps chromium
-      - name: Run PW-40 Genuine Chromium + Supervisor Suite (${{ matrix.db }})
+      - name: Run PW-40 Genuine Chromium + Supervisor Suite (2 independent installations on ${{ matrix.db }})
         env:
           DB_ENGINE: ${{ matrix.db }}
           PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
@@ -179,6 +179,14 @@ jobs:
           RESULT_DIR: docs/evidence/v1.1.9/phase-5-5b/results
           SHOT_DIR: docs/evidence/v1.1.9/phase-5-5b/screenshots
         run: node tests/e2e/phase5-5b-pw40-browser.mjs
+      - name: Run REC-15 Real node app.cjs Production Startup Recovery (${{ matrix.db }})
+        env:
+          DB_ENGINE: ${{ matrix.db }}
+          PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
+          TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
+          TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
+          RESULT_DIR: docs/evidence/v1.1.9/phase-5-5b/results
+        run: node tests/e2e/phase5-5b-rec15-appcjs.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -196,12 +204,12 @@ jobs:
         with:
           pattern: 'phase5-5b-*'
           path: all-results
-      - name: Enforce 120/120 integration + 15/15 PW-40 Chromium + 21/21 REC-15 SIGKILL
+      - name: Enforce 120 integration + 30 PW-40 Chromium + 21 REC-15 SIGKILL + 12 app.cjs recovery
         run: |
           node -e "
             const fs = require('node:fs');
             const path = require('node:path');
-            let plg = 0, plgEngines = 0, rst = 0, rstEngines = 0, br = 0, brEngines = 0, sk = 0, skEngines = 0;
+            let plg = 0, plgEngines = 0, rst = 0, rstEngines = 0, br = 0, brEngines = 0, sk = 0, skEngines = 0, ac = 0, acEngines = 0, em = 0;
             const walk = (d) => {
               if (!fs.existsSync(d)) return;
               for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -221,23 +229,32 @@ jobs:
                   rstEngines++;
                 } else if (e.name.startsWith('phase5-5b-pw40-browser-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-                  console.log('[PW-40-BR]', j.dbEngine, j.passed + '/' + j.total, JSON.stringify(j.transitions));
-                  if (j.passed !== 5 || j.total !== 5) throw new Error('[PW-40-BR] ' + j.dbEngine + ' failed');
+                  console.log('[PW-40-BR-2X]', j.dbEngine, j.passed + '/' + j.total, 'installations=' + j.installations);
+                  if (j.passed !== 10 || j.total !== 10 || j.installations !== 2) throw new Error('[PW-40-BR-2X] ' + j.dbEngine + ' failed');
                   br += j.passed;
                   brEngines++;
                 } else if (e.name.startsWith('phase5-5b-rec15-sigkill-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-                  console.log('[REC-15-SK]', j.dbEngine, j.passed + '/' + j.total, JSON.stringify(j.killEvidence));
-                  if (j.passed !== 8 || j.total !== 8) throw new Error('[REC-15-SK] ' + j.dbEngine + ' failed');
+                  console.log('[REC-15-SK]', j.dbEngine, j.passed + '/' + j.total, 'emptyMedia=' + (j.emptyMediaVerification && j.emptyMediaVerification.orphanPruned));
+                  if (j.passed !== 7 || j.total !== 7) throw new Error('[REC-15-SK] ' + j.dbEngine + ' failed');
+                  if (j.emptyMediaVerification && j.emptyMediaVerification.orphanPruned === true) em++;
                   sk += j.passed;
                   skEngines++;
+                } else if (e.name.startsWith('phase5-5b-rec15-appcjs-') && e.name.endsWith('.json')) {
+                  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  console.log('[REC-15-APPCJS]', j.dbEngine, j.passed + '/' + j.total);
+                  if (j.passed !== 4 || j.total !== 4) throw new Error('[REC-15-APPCJS] ' + j.dbEngine + ' failed');
+                  ac += j.passed;
+                  acEngines++;
                 }
               }
             };
             walk('all-results');
             if (plgEngines !== 3 || plg !== 60) throw new Error('Expected 60/60 PW-40, got ' + plg);
             if (rstEngines !== 3 || rst !== 60) throw new Error('Expected 60/60 REC-15, got ' + rst);
-            if (brEngines !== 3 || br !== 15) throw new Error('Expected 15/15 PW-40 browser, got ' + br);
-            if (skEngines !== 3 || sk !== 24) throw new Error('Expected 24/24 REC-15 SIGKILL, got ' + sk);
-            console.log('VERIFIED: 60/60 PW-40 + 60/60 REC-15 + 15/15 Chromium + 24/24 SIGKILL = 159/159 PASS!');
+            if (brEngines !== 3 || br !== 30) throw new Error('Expected 30/30 PW-40 browser (2x), got ' + br);
+            if (skEngines !== 3 || sk !== 21) throw new Error('Expected 21/21 REC-15 SIGKILL, got ' + sk);
+            if (em !== 3) throw new Error('Expected 3/3 empty-media orphan-prune checks, got ' + em);
+            if (acEngines !== 3 || ac !== 12) throw new Error('Expected 12/12 REC-15 app.cjs recovery, got ' + ac);
+            console.log('VERIFIED: 60 PW-40 + 60 REC-15 + 30 Chromium(2x) + 21 SIGKILL + 12 app.cjs + 3 empty-media = ALL PASS!');
           "
