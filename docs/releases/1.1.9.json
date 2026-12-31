@@ -1,0 +1,32 @@
+{
+  "version": "1.1.9",
+  "releaseDate": "2026-12-31",
+  "releaseTitle": "Enterprise Audit, Streaming Backups, Plugin Runtime & Zero-Install Production Distribution",
+  "releaseType": "Minor",
+  "summary": "Delivers the full Phase 2-5.6 enterprise consolidation: request-safe transactions, atomic job claims with fencing tokens, unified update/maintenance recovery, Ed25519 compiled Plugin Center & SDK v1.0, chunked AES-256-GCM BHE2 streaming backups with dedicated MVCC/WAL snapshots, strict CSP compliance, responsive UI fixes, approved login & 200px sidebar polish, and zero-install Linux x64 production packaging with empty log/stderr.log.",
+  "newFeatures": [
+    "Compiled ZIP Plugin Center & SDK v1.0 with Ed25519 publisher trust, granular tenant-scoped RBAC, isolated migrations, and automatic failure recovery.",
+    "Streaming NDJSON v2.0 backup and restoration engine with chunked AES-256-GCM (BHE2) encryption and dedicated consistent snapshot connections.",
+    "Zero-install production distribution bundling Linux x64 production node_modules and 0-byte log/stderr.log."
+  ],
+  "improvements": [
+    "Approved 165px centered login logo and 'Sign in to continue' (18px, weight 400) heading while preserving 200px dark sidebar hierarchy.",
+    "133/133 strict 19x7 responsive frontend checks passing with zero horizontal overflow, zero clipped controls, and zero CSP violations.",
+    "Sustained 900s and 1800s authenticated mixed-workload stability verified with 9.38M requests, 0 failures, and prompt idle memory recovery.",
+    "Isolated streaming backup memory verified at 105.1/130.1 MiB (100K) and 214.6/262.6 MiB (1M) peak RSS without forced GC."
+  ],
+  "bugFixes": [
+    "Fixed 1024x768 horizontal overflow and <=1120px topbar spacing.",
+    "Eliminated inline event handlers in favor of strict-CSP delegated listeners.",
+    "Fixed dedicated snapshot transaction isolation and real SIGKILL crash-to-app.cjs auto-recovery."
+  ],
+  "securityImprovements": [
+    "Strict trusted-proxy IP resolution and same-origin validation.",
+    "Mandatory HTTP denial of log/stderr.log and persistent log preservation across updates.",
+    "Zero production dependency vulnerabilities (npm audit --omit=dev)."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": true
+}

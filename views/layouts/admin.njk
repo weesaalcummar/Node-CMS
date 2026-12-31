@@ -430,7 +430,7 @@
   {# Slide-Over Account Drawer #}
   {% if session %}
   <div class="bh-drawer-backdrop" x-show="accountDrawerOpen" x-cloak x-transition.opacity.duration.150ms @click="accountDrawerOpen = false"></div>
-  <aside class="bh-account-drawer" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" aria-label="Account drawer">
+  <aside class="bh-account-drawer" role="dialog" aria-modal="true" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" @keydown.escape.window="accountDrawerOpen = false" aria-label="Account menu">
     <div class="bh-drawer-head">
       <div class="bh-drawer-user">
         <div class="bh-drawer-avatar">
