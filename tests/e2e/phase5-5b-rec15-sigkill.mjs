@@ -137,6 +137,7 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
     mediaCount: Object.keys(mediaFiles).length,
     pluginFileCount: Object.keys(pluginFiles).length,
     configSha,
+    raw: payload,
   };
 }
 
@@ -327,7 +328,25 @@ async function run() {
       assert.equal(Boolean(ctx.maintenance.getState()?.active), false, 'Recovery must exit maintenance');
       db = ctx.dbManager.get();
       const after = await computeFullDigest(db, sharedRoot, prefix, configFile);
-      assert.equal(after.digest, s.expected.digest, `Full-content digest mismatch after ${s.id} (${s.strategy})`);
+      if (after.digest !== s.expected.digest) {
+        const diffs = [];
+        for (const k of ['media', 'plugins', 'configSha']) {
+          if (JSON.stringify(after.raw[k]) !== JSON.stringify(s.expected.raw[k])) diffs.push(k);
+        }
+        if (JSON.stringify(after.raw.schema.tables) !== JSON.stringify(s.expected.raw.schema.tables)) diffs.push('schema.tables');
+        if (JSON.stringify(after.raw.schema.indexes) !== JSON.stringify(s.expected.raw.schema.indexes)) diffs.push('schema.indexes');
+        for (const t of new Set([...Object.keys(after.raw.schema.ddls), ...Object.keys(s.expected.raw.schema.ddls)])) {
+          if (after.raw.schema.ddls[t] !== s.expected.raw.schema.ddls[t]) {
+            diffs.push(`ddl:${t}:[${String(after.raw.schema.ddls[t]).slice(0, 120)}]<>[${String(s.expected.raw.schema.ddls[t]).slice(0, 120)}]`);
+          }
+        }
+        for (const t of new Set([...Object.keys(after.raw.tables), ...Object.keys(s.expected.raw.tables)])) {
+          if (JSON.stringify(after.raw.tables[t]) !== JSON.stringify(s.expected.raw.tables[t])) {
+            diffs.push(`rows:${t}`);
+          }
+        }
+        assert.fail(`Full-content digest mismatch after ${s.id} (${s.strategy}): ${diffs.join(' | ')}`);
+      }
       assert.equal(fs.existsSync(ctx.backupService.getRestoreLockPath()), false);
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
 
