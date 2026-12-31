@@ -478,6 +478,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       maintState?.reason === 'restoration_interrupted' &&
       (urlPath === '/login' ||
         urlPath === '/super-admin/updates' ||
+        urlPath === '/super-admin/updates/backups/progress' ||
         urlPath === '/super-admin/updates/backups/recover-restore');
     if (
       maintState &&

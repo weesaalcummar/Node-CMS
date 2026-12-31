@@ -273,7 +273,32 @@ export class BackupService {
     const p = this.getProgressPath();
     if (!fs.existsSync(p)) return null;
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf8')) as BackupProgressState;
+      const state = JSON.parse(fs.readFileSync(p, 'utf8')) as BackupProgressState;
+      if (state.status === 'running' && !this.activeBackupLock) {
+        let lockLive = false;
+        const lockPath = this.getRestoreLockPath();
+        if (fs.existsSync(lockPath)) {
+          try {
+            const lk = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: number };
+            if (lk.pid) {
+              process.kill(lk.pid, 0);
+              lockLive = true;
+            }
+          } catch {
+            lockLive = false;
+          }
+        }
+        if (!lockLive) {
+          return {
+            ...state,
+            status: 'failed',
+            phase: 'Failed',
+            error: 'Previous operation was interrupted before completion.',
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+      return state;
     } catch {
       return null;
     }
