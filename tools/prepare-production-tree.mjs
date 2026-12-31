@@ -75,6 +75,10 @@ function scanTreeForViolations(treeDir, allowBundledNodeModules = false) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        violations.push(`Forbidden symlink in production tree: ${nextRel}`);
+        continue;
+      }
       if (entry.isDirectory()) {
         if (allowBundledNodeModules && nextRel === 'node_modules') {
           continue;
@@ -213,12 +217,19 @@ function pruneNonLinuxPrebuilds(nodeModulesDir) {
   const walk = (dir) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
+      // Remove ALL symlinks (e.g., node_modules/.bin/*) because extractTarGzSecure()
+      // strictly rejects symlinks inside downloaded production release archives.
+      if (entry.isSymbolicLink()) {
+        fs.rmSync(full, { force: true });
+        removed += 1;
+        continue;
+      }
       if (entry.isDirectory()) {
-        // Remove non-Linux prebuilds AND third-party test fixture dirs containing non-ASCII/symlink filenames
-        // that break `unzip` on GitHub branch archives (e.g., @fastify/send/test/fixtures).
+        // Remove non-Linux prebuilds AND third-party test fixture dirs containing spaces/non-ASCII/symlinks
+        // that break `unzip` or checksum tools on GitHub branch archives.
         if (
+          entry.name === '.bin' ||
           /^(win32|darwin|android|ios)-/i.test(entry.name) ||
           /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name) ||
           (entry.name === 'fixtures' && /\/test\/fixtures$/.test(full.replace(/\\/g, '/')))

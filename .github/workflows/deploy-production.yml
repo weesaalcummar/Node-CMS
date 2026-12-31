@@ -174,7 +174,9 @@ jobs:
           test -d "$RUNNER_TEMP/bh-prod-stage/node_modules" || { echo "ERROR: bundled node_modules missing"; exit 1; }
           test -f "$RUNNER_TEMP/bh-prod-stage/log/stderr.log" || { echo "ERROR: log/stderr.log missing"; exit 1; }
           test "$(wc -c < "$RUNNER_TEMP/bh-prod-stage/log/stderr.log")" -eq 0 || { echo "ERROR: log/stderr.log must be 0 bytes"; exit 1; }
-          (cd "$RUNNER_TEMP/bh-prod-stage" && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' | sort | xargs sha256sum > RELEASE-CHECKSUMS.sha256)
+          (cd "$RUNNER_TEMP/bh-prod-stage" && find . -type f ! -name 'RELEASE-CHECKSUMS.sha256' -print0 | sort -z | xargs -0 sha256sum > RELEASE-CHECKSUMS.sha256)
+          SYMLINKS=$(find "$RUNNER_TEMP/bh-prod-stage" -type l | wc -l)
+          test "$SYMLINKS" -eq 0 || { echo "ERROR: Found $SYMLINKS symlink(s) in production stage"; exit 1; }
 
       - name: Validate zero-install boot on Node.js 26 (no npm install)
         run: |
@@ -249,7 +251,7 @@ jobs:
           else
             VERSION="${{ needs.validate-release-gate.outputs.version }}"
             SHA="${{ needs.validate-release-gate.outputs.commit_sha }}"
-            git commit -m "chore(production): publish stable v${VERSION} from ${SHA} [skip ci]"
+            git commit -m "chore(production): publish v${VERSION} from ${SHA} [skip ci]"
             git push origin production
           fi
 
