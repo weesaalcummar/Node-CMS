@@ -956,7 +956,8 @@
 
   // Accessible Show/Hide toggle for password and secret inputs (CSP-compliant, never prepopulates secrets)
   function enhanceSecretInputs(root) {
-    var scope = root && root.querySelectorAll ? root : document;
+    var scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' && document ? document : null);
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
     var inputs = scope.querySelectorAll('input[type="password"]');
     for (var i = 0; i < inputs.length; i++) {
       var input = inputs[i];

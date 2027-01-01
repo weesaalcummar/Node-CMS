@@ -422,7 +422,7 @@
     </div>
 
     <footer class="bh-footer">
-      <span>BasketHunt Enterprise CMS · Version&nbsp;<span class="tabular">{{ cmsVersion }}</span> · {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}</span>
+      <span>BasketHunt Enterprise CMS · Version <span class="tabular">{{ cmsVersion }}</span> · {{ 'Multi-Tenant Mode' if operatingMode == 'multi_tenant' else 'Single-Tenant Mode' }}</span>
       <span>Org: <strong>{{ activeTenant.name if activeTenant else siteName }}</strong> · Signed in as {{ session.email }}</span>
     </footer>
   </div>
