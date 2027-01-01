@@ -19,11 +19,17 @@ const MIME_BY_EXT = {
     '.eot': 'application/vnd.ms-fontobject',
     '.json': 'application/json; charset=utf-8',
 };
+const MAX_ASSET_META_CACHE_ENTRIES = 256;
 const fingerprintCache = new Map();
 const checksumCache = new Map();
+const assetMetaCache = new Map();
 export function clearReleaseAssetCaches() {
     fingerprintCache.clear();
     checksumCache.clear();
+    assetMetaCache.clear();
+}
+export function getReleaseAssetMetaCacheSize() {
+    return assetMetaCache.size;
 }
 function collectAssetFilesSorted(assetsDir) {
     const results = [];
@@ -157,6 +163,11 @@ export function resolveSafeReleaseAsset(paths, rawSubpath) {
         return null;
     }
     const assetsRoot = path.resolve(paths.publicDir, 'assets');
+    const cacheKey = `${assetsRoot}\0${normalized}`;
+    const cached = assetMetaCache.get(cacheKey);
+    if (cached) {
+        return cached;
+    }
     const resolved = path.resolve(assetsRoot, normalized);
     if (!resolved.startsWith(assetsRoot + path.sep)) {
         return null;
@@ -167,11 +178,22 @@ export function resolveSafeReleaseAsset(paths, rawSubpath) {
         return null;
     }
     try {
-        const stat = fs.statSync(resolved);
-        if (!stat.isFile())
+        const stat = fs.lstatSync(resolved);
+        if (!stat.isFile() || stat.isSymbolicLink())
+            return null;
+        const realRoot = fs.realpathSync(assetsRoot);
+        const realFile = fs.realpathSync(resolved);
+        if (!realFile.startsWith(realRoot + path.sep))
             return null;
         const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
-        return { filePath: resolved, mimeType, etag };
+        const meta = { filePath: realFile, mimeType, etag, size: stat.size };
+        if (assetMetaCache.size >= MAX_ASSET_META_CACHE_ENTRIES) {
+            const oldestKey = assetMetaCache.keys().next().value;
+            if (oldestKey !== undefined)
+                assetMetaCache.delete(oldestKey);
+        }
+        assetMetaCache.set(cacheKey, meta);
+        return meta;
     }
     catch {
         return null;

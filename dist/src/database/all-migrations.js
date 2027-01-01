@@ -10,6 +10,7 @@ import { commOutboxIdempotencyAndStorageConfigsMigration } from '../../migration
 import { phase2bIndexesAndPerfMigration } from '../../migrations/0010_phase2b_indexes_and_perf.js';
 import { pluginCenterFoundationMigration } from '../../migrations/0011_plugin_center_foundation.js';
 import { pluginHardeningMigration } from '../../migrations/0012_plugin_hardening.js';
+import { auditEventCreatedIndexMigration } from '../../migrations/0013_audit_event_created_index.js';
 export const ALL_CMS_MIGRATIONS = [
     initialSchemaMigration,
     enterpriseCmsSchemaMigration,
@@ -23,6 +24,7 @@ export const ALL_CMS_MIGRATIONS = [
     phase2bIndexesAndPerfMigration,
     pluginCenterFoundationMigration,
     pluginHardeningMigration,
+    auditEventCreatedIndexMigration,
 ];
 export const RUNTIME_ADDITIVE_MIGRATIONS = [
     enterpriseCmsSchemaMigration,
@@ -36,4 +38,5 @@ export const RUNTIME_ADDITIVE_MIGRATIONS = [
     phase2bIndexesAndPerfMigration,
     pluginCenterFoundationMigration,
     pluginHardeningMigration,
+    auditEventCreatedIndexMigration,
 ];

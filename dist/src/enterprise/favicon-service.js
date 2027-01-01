@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sanitizeSvgContent } from './media-service.js';
-export const FAVICON_SIZES = [16, 32, 48, 180, 192, 512];
+export const FAVICON_SIZES = [16, 32, 48, 64, 128, 180, 192, 512];
 const MAX_FAVICON_INPUT_PIXELS = 4096 * 4096;
 const MAX_FAVICON_BYTES = 2 * 1024 * 1024;
 function faviconsTenantRoot(ctx, tenantId) {
