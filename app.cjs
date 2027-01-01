@@ -27,6 +27,7 @@ const REQUIRED_RUNTIME_PACKAGES = [
   'archiver',
   'yauzl',
   'semver',
+  'qrcode',
 ];
 
 function sanitizeStartupError(input) {
