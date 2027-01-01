@@ -11,12 +11,26 @@ export function getInstallSessionPath(paths) {
     return path.join(paths.configDir, 'install-session.json');
 }
 /**
- * Ownership verification is mandatory in production by default, or whenever
- * BH_REQUIRE_INSTALL_TOKEN=true is set. In non-production dev/unit-test runs
- * without that flag, direct installer access remains compatible with legacy tests.
+ * Automatic first-owner session locking is enabled by default in production
+ * (and whenever BH_REQUIRE_INSTALL_SESSION=true) so customers never have to
+ * copy or paste a manual 64-character token. The first browser to open /install
+ * atomically claims an exclusive, signed HttpOnly session lock; any other
+ * browser session is blocked with HTTP 403 until completion or expiry.
+ *
+ * Explicit hosting-controlled token mode (BH_REQUIRE_INSTALL_TOKEN=true)
+ * remains available solely for operators who opt into it via environment variable.
  */
 export function isInstallOwnershipRequired() {
     if (process.env.BH_REQUIRE_INSTALL_TOKEN === 'true')
+        return true;
+    if (process.env.BH_REQUIRE_INSTALL_TOKEN === 'false')
+        return false;
+    return false;
+}
+export function isAutoInstallSessionLockEnabled() {
+    if (process.env.BH_REQUIRE_INSTALL_SESSION === 'false')
+        return false;
+    if (process.env.BH_REQUIRE_INSTALL_SESSION === 'true')
         return true;
     if (process.env.BH_REQUIRE_INSTALL_TOKEN === 'false')
         return false;
@@ -24,8 +38,7 @@ export function isInstallOwnershipRequired() {
 }
 /**
  * Ensures a unique 256-bit installation ownership token exists for an uninstalled
- * instance. Compatible with browser-based hosting panels (File Manager / logs) —
- * requires no SSH, no terminal, no external account, and no universal password.
+ * instance. Only used when an operator explicitly enables BH_REQUIRE_INSTALL_TOKEN=true.
  */
 export function ensureInstallToken(paths) {
     ensurePrivateDirectories(paths);
@@ -132,6 +145,61 @@ export function isValidInstallOwnershipSession(paths, secret, cookieValue) {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b))
         return false;
     return hashSessionId(sid) === current.sessionIdHash;
+}
+/**
+ * Atomically claims the exclusive setup session for the first visitor to open
+ * /install, or verifies that the caller already holds the active session cookie.
+ * Uses exclusive file creation (`wx`) when claiming so concurrent first-time
+ * requests cannot both succeed.
+ */
+export function claimOrVerifyInstallSession(paths, secret, existingCookie) {
+    ensurePrivateDirectories(paths);
+    const now = Date.now();
+    const file = getInstallSessionPath(paths);
+    // Fast path: caller already has the valid active cookie
+    if (typeof existingCookie === 'string' && isValidInstallOwnershipSession(paths, secret, existingCookie)) {
+        return { allowed: true, cookieValue: existingCookie, claimedNow: false };
+    }
+    // Check if an unexpired session lock already belongs to another browser
+    const current = readStoredSession(paths);
+    if (current && current.expiresAt > now) {
+        return { allowed: false, claimedNow: false };
+    }
+    // Expired or absent lock: try to atomically claim with exclusive creation.
+    // If an expired file exists, remove it first and race safely with `wx`.
+    if (current && current.expiresAt <= now) {
+        try {
+            fs.unlinkSync(file);
+        }
+        catch {
+            // Another process may have already replaced or removed it
+        }
+    }
+    const sessionId = crypto.randomBytes(24).toString('hex');
+    const record = {
+        sessionIdHash: hashSessionId(sessionId),
+        createdAt: now,
+        expiresAt: now + INSTALL_SESSION_TTL_MS,
+    };
+    try {
+        const fd = fs.openSync(file, 'wx', 0o600);
+        try {
+            fs.writeFileSync(fd, JSON.stringify(record, null, 2) + '\n', 'utf8');
+            fs.fsyncSync(fd);
+        }
+        finally {
+            fs.closeSync(fd);
+        }
+        return { allowed: true, cookieValue: signSessionId(sessionId, secret), claimedNow: true };
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code === 'EEXIST') {
+            // Lost the atomic race to another concurrent visitor
+            return { allowed: false, claimedNow: false };
+        }
+        throw err;
+    }
 }
 export function clearInstallOwnershipArtifacts(paths) {
     for (const file of [getInstallTokenPath(paths), getInstallSessionPath(paths)]) {

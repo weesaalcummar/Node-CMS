@@ -2,7 +2,7 @@ import { CMS_VERSION, CSRF_COOKIE_NAME, PRODUCT_NAME, SUPPORTED_LANGUAGES, SUPPO
 import { runSystemChecks } from '../installer/checks.js';
 import { generateSignedCsrfToken, verifySignedCsrfToken, resolveCookieOptions, isSameOriginRequest, } from '../middleware/security.js';
 import { InstallerDiagnosticError } from './installer-service.js';
-import { INSTALL_SESSION_COOKIE_NAME, claimInstallOwnershipSession, ensureInstallToken, getInstallTokenPath, isInstallOwnershipRequired, isValidInstallOwnershipSession, verifyInstallTokenValue, } from './ownership.js';
+import { INSTALL_SESSION_COOKIE_NAME, claimInstallOwnershipSession, claimOrVerifyInstallSession, ensureInstallToken, isAutoInstallSessionLockEnabled, isInstallOwnershipRequired, isValidInstallOwnershipSession, verifyInstallTokenValue, } from './ownership.js';
 import { formatFingerprint, parseAndValidateEd25519PublicKey } from '../updater/crypto.js';
 import path from 'node:path';
 export function registerInstallerRoutes(app, ctx) {
@@ -16,7 +16,7 @@ export function registerInstallerRoutes(app, ctx) {
         }
     }
     function hasValidOwnership(req) {
-        if (!isInstallOwnershipRequired())
+        if (!isAutoInstallSessionLockEnabled() && !isInstallOwnershipRequired())
             return true;
         const cookieVal = req.cookies?.[INSTALL_SESSION_COOKIE_NAME];
         return isValidInstallOwnershipSession(ctx.paths, ctx.configStore.getSessionSecret(), cookieVal);
@@ -42,7 +42,9 @@ export function registerInstallerRoutes(app, ctx) {
         if (requireOwnership && !hasValidOwnership(req)) {
             return {
                 code: 'INSTALL_OWNERSHIP_REQUIRED',
-                error: 'Installation ownership verification required. Enter the unique setup token from private/config/install-token.txt.',
+                error: isInstallOwnershipRequired()
+                    ? 'Installation ownership verification required via the configured hosting token.'
+                    : 'This installation is currently locked to another active setup session. Open it from the original browser window or wait for the session lock to expire.',
             };
         }
         return null;
@@ -50,6 +52,9 @@ export function registerInstallerRoutes(app, ctx) {
     app.post('/install/verify-ownership', async (req, reply) => {
         if (ctx.configStore.isInstalled())
             return reply.code(403).send({ ok: false, error: 'Installer is permanently disabled.' });
+        if (!isInstallOwnershipRequired()) {
+            return reply.code(404).send({ ok: false, error: 'Manual token verification is disabled. Open /install directly to begin setup.' });
+        }
         const failure = checkInstaller(req, false);
         if (failure)
             return reply.code(403).send({ ok: false, ...failure });
@@ -61,7 +66,7 @@ export function registerInstallerRoutes(app, ctx) {
             return reply.code(403).send({
                 ok: false,
                 code: 'INSTALL_OWNERSHIP_INVALID',
-                error: 'Invalid setup token. Check private/config/install-token.txt in your hosting File Manager and try again.',
+                error: 'Invalid setup token. Check your hosting-configured installation token and try again.',
             });
         }
         const existingCookie = req.cookies?.[INSTALL_SESSION_COOKIE_NAME];
@@ -75,20 +80,34 @@ export function registerInstallerRoutes(app, ctx) {
             return reply.code(403).send({ ok: false, error: 'Installer is disabled.' });
         if (!originAllowed(req))
             return reply.code(403).send({ ok: false, code: 'INSTALL_ORIGIN', error: originError });
+        if (!hasValidOwnership(req)) {
+            return reply.code(403).send({
+                ok: false,
+                code: 'INSTALL_OWNERSHIP_REQUIRED',
+                error: 'This installation is currently locked to another active setup session.',
+            });
+        }
         return reply.header('Cache-Control', 'private, no-store').send({ csrf: issueToken(req, reply) });
     });
     app.get('/install', async (req, reply) => {
         if (ctx.configStore.isInstalled()) {
             return reply.redirect('/login');
         }
-        const ownershipRequired = isInstallOwnershipRequired();
-        let tokenFileRelative = 'private/config/install-token.txt';
-        if (ownershipRequired) {
-            const ensured = ensureInstallToken(ctx.paths);
-            tokenFileRelative = path.relative(ctx.paths.appRoot, ensured.tokenFile) || tokenFileRelative;
-        }
-        else {
-            tokenFileRelative = path.relative(ctx.paths.appRoot, getInstallTokenPath(ctx.paths)) || tokenFileRelative;
+        if (isAutoInstallSessionLockEnabled() && !isInstallOwnershipRequired()) {
+            const existingCookie = req.cookies?.[INSTALL_SESSION_COOKIE_NAME];
+            const claim = claimOrVerifyInstallSession(ctx.paths, ctx.configStore.getSessionSecret(), existingCookie);
+            if (!claim.allowed) {
+                ctx.logger.warn('installer', 'Blocked concurrent or unauthorized access to active setup session');
+                return reply
+                    .code(403)
+                    .type('text/html; charset=utf-8')
+                    .header('Cache-Control', 'private, no-store')
+                    .send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup Locked · ${PRODUCT_NAME}</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;"><div style="max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;box-shadow:0 8px 24px rgba(15,23,42,.06);"><h1 style="margin:0 0 8px;font-size:20px;">Setup Session Locked</h1><p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:#475569;">An installation is already in progress in another browser session. To prevent unauthorized takeover, this installer is temporarily locked to the first active session.</p><p style="margin:0;font-size:13px;line-height:1.5;color:#64748b;">Continue setup in your original browser window. If the session was abandoned, the lock expires automatically after 2 hours.</p></div></body></html>`);
+            }
+            if (claim.claimedNow && claim.cookieValue) {
+                reply.setCookie(INSTALL_SESSION_COOKIE_NAME, claim.cookieValue, resolveCookieOptions(req, 2 * 3600));
+                ctx.logger.info('installer', 'Automatically claimed exclusive installation session');
+            }
         }
         const csrfToken = issueToken(req, reply);
         const sysChecks = runSystemChecks(ctx.paths);
@@ -106,14 +125,14 @@ export function registerInstallerRoutes(app, ctx) {
             languages: SUPPORTED_LANGUAGES,
             suggestedUrl: `${proto}://${host}`,
             allowSqlitePreview: allowSqliteDriver(),
-            ownershipRequired,
-            ownershipVerified: hasValidOwnership(req),
-            installTokenPath: tokenFileRelative,
         });
     });
     app.get('/install/checks', async (req, reply) => {
         if (ctx.configStore.isInstalled()) {
             return reply.code(403).send('Installer is disabled.');
+        }
+        if (!hasValidOwnership(req)) {
+            return reply.code(403).send('Installation session is locked to another browser.');
         }
         const sysChecks = runSystemChecks(ctx.paths);
         return reply.view('installer/partials/req-checks.njk', {

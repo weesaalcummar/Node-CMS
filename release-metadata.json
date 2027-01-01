@@ -1,25 +1,23 @@
 {
-  "version": "1.1.13",
+  "version": "1.1.14",
   "releaseDate": "2027-01-01",
-  "releaseTitle": "Single-File Bootstrap Installer with Automated Ed25519 Manifest Signing",
+  "releaseTitle": "Automatic First-Owner Installer Lock & OLSPanel Startup Hardening",
   "releaseType": "Patch",
-  "summary": "Introduces the standalone single-file app.cjs Bootstrap Installer (~41 KB, built-in Node.js modules only) enabling zero-terminal fresh installations on Ubuntu Linux x64 / OpenLiteSpeed / OLSPanel with automated GitHub Actions Ed25519 manifest signing (BH_BOOTSTRAP_SIGNING_KEY, key ID b347a3fb2b502c2c), signed tar.gz release publishing alongside existing ZIP packages, and zero impact on existing v1.1.12 Update Center installations.",
+  "summary": "Removes the manual 64-character installation token entry and Verify Ownership UI from the browser installation wizard, replacing it with automatic exclusive first-owner session locking (bh_install_session + atomic wx lock). Also hardens OpenLiteSpeed / OLSPanel log/stderr.log initialization and bootstrap keep-alive socket handoff to eliminate initial 503 issues.",
   "newFeatures": [
-    "Standalone single-file app.cjs Bootstrap Installer (~41 KB, zero npm dependencies) published permanently at releases/latest/download/app.cjs with embedded Ed25519 public verification key (b347a3fb2b502c2c).",
-    "Automated CI signing of schema v1 bootstrap-manifest.json (+ detached .sig) using dedicated GitHub Actions secret BH_BOOTSTRAP_SIGNING_KEY.",
-    "GitHub Release now publishes both complete zero-install ZIP and bootstrap tar.gz + app.cjs assets together."
+    "Automatic exclusive first-owner installation session lock: the first browser to open /install claims ownership automatically via an HMAC-signed HttpOnly cookie and atomic wx lockfile (private/config/install-session.json).",
+    "Unauthorized or concurrent browser sessions attempting to access /install, /install/csrf, or /install/execute while setup is in progress are blocked with HTTP 403."
   ],
   "improvements": [
-    "Hardened bootstrap manifest verification (schemaVersion, semver version, Linux arch, signingKeyId, and archiveBytes limits) before download/extraction.",
-    "Added documentation for customer OLSPanel installation (docs/BOOTSTRAP-INSTALLER.md) and Ed25519 key rotation (docs/BOOTSTRAP-KEY-ROTATION.md)."
+    "Customer installation flow is now strictly: Upload app.cjs -> Restart Node.js -> Open website -> Complete installation, with zero manual token copying.",
+    "Added forceClose() / closeAllConnections() in the bootstrap status server so browser polling keep-alive sockets never delay or stall the handoff to Fastify."
   ],
   "bugFixes": [
-    "Resolved tar.gz vs ZIP distribution mismatch so the standalone app.cjs downloads a signed tar.gz package directly from GitHub Releases without requiring a GitHub PAT."
+    "Removed the manual 64-character setup token input and Verify Ownership button from the installation wizard.",
+    "Added synchronous early append-only log/stderr.log creation (mode 0755 dir / 0644 file, never truncating existing logs) in app.cjs and the standalone bootstrap installer."
   ],
   "securityImprovements": [
-    "Bootstrap signing key (BH_BOOTSTRAP_SIGNING_KEY) is strictly isolated from production update signing (BH_RELEASE_SIGNING_KEY).",
-    "Unsigned bootstrap manifests are blocked by the CI publication gate if BH_BOOTSTRAP_SIGNING_KEY is absent.",
-    "Zero production dependency vulnerabilities (npm audit --omit=dev)."
+    "Preserved signed CSRF verification, same-origin checks, atomic exclusive session claiming, permanent installer lockout on completion, and Ed25519 bootstrap manifest verification."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
