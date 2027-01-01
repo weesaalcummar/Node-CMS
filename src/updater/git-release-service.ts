@@ -488,7 +488,9 @@ export class GitReleaseService {
 
     const hasCustomRemoteEnv = Boolean(process.env.BH_GIT_REMOTE_URL?.trim());
     const useDeployKey = authSaved?.authMethod === 'deploy_key';
-    const useGitHubHttpsApi = !hasCustomRemoteEnv && !useDeployKey;
+    const useLocalGitRemote =
+      authSaved?.authMethod === 'git_remote' && fs.existsSync(path.join(this.opts.paths.appRoot, '.git'));
+    const useGitHubHttpsApi = !hasCustomRemoteEnv && !useDeployKey && !useLocalGitRemote;
 
     if (!remoteUrl) {
       if (useGitHubHttpsApi || authSaved?.authMethod === 'pat') {
