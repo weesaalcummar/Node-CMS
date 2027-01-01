@@ -100,7 +100,7 @@ test('v1.1.5 Favicon converts real JPEG, PNG, WEBP, ICO, and SVG fixtures and re
         mimeType: mime,
         fitMode: 'contain',
       });
-      assert.equal(res.sizes.length, 6, `Expected 6 sizes for ${label}`);
+      assert.equal(res.sizes.length, 8, `Expected 8 sizes for ${label}`);
       if (res.format === 'png') {
         for (const size of res.sizes) {
           const stored = await readFaviconVariant(ctx, 'ten_primary', fileId, size);
