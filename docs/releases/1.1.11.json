@@ -1,0 +1,28 @@
+{
+  "version": "1.1.11",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Official Optimized Branding, Prefixed FK Constraints & CI Release Hardening",
+  "releaseType": "Patch",
+  "summary": "Bundles official optimized BasketHunt PNG branding and favicon assets with zero external runtime requests, prefixes database foreign key constraints for multi-prefix MariaDB/MySQL safety, fixes backup index integrity verification, introduces version-independent regression fixtures, isolates CI artifacts, and aligns GitHub Release publication with the checksum-based Git release policy (excluding unsigned manual update ZIPs when no production signing key is configured).",
+  "newFeatures": [
+    "Bundled official optimized BasketHunt horizontal logo (165px/200px/330px/400px) and square site icon/favicon assets (16px–512px) locally under public/assets/images/brand/, with embedded official logo data URI on maintenance, supervisor, and bootstrap installer screens."
+  ],
+  "improvements": [
+    "Version-independent E2E regression fixtures deriving baseline and candidate versions dynamically from package.json via semver.inc().",
+    "Isolated streaming backup, browser restoration, and benchmark CI artifacts in dedicated temporary directories with unique Set-based per-engine validation gates.",
+    "Updated production publication workflow to preserve checksum-based Git releases when BH_RELEASE_SIGNING_KEY is absent and exclude unsigned manual update ZIPs from public GitHub Release assets."
+  ],
+  "bugFixes": [
+    "Prefixed fk_sessions_admin foreign key constraint in migrations/0001_initial_schema.ts to prevent MariaDB errno 121 and MySQL ER_FK_DUP_NAME (1826) collisions when multiple installations share a database with distinct table prefixes.",
+    "Scoped listIndexes() verification by table prefix in backup/restoration integrity tests (SK-01-safety).",
+    "Updated branding and FK unit test assertions across installer, UI audit, release asset, and MariaDB compatibility suites."
+  ],
+  "securityImprovements": [
+    "Unsigned manual update ZIPs are excluded from public GitHub Release assets when no production signing key is configured; strict Ed25519 signature verification remains available when BH_RELEASE_SIGNING_KEY is configured.",
+    "Maintains zero external runtime asset dependencies for default branding under strict CSP."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}

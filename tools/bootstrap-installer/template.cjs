@@ -277,7 +277,7 @@ function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress, stripAuth
       return reject(err);
     }
     const client = parsed.protocol === 'https:' ? https : http;
-    const headers = { 'user-agent': 'BasketHunt-Bootstrap/1.1.10' };
+    const headers = { 'user-agent': 'BasketHunt-Bootstrap/1.1.11' };
     if (cfg.authToken && !stripAuth) {
       headers.authorization = `Bearer ${cfg.authToken}`;
     }
