@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "purpose": "standalone-bootstrap-installer",
+  "keys": [
+    {
+      "keyId": "b347a3fb2b502c2c",
+      "algorithm": "ed25519",
+      "fingerprintSha256": "b347a3fb2b502c2c24c4d8743db5ed1d20007b4586337a69009b357eaeaeca72",
+      "status": "active",
+      "createdAt": "2027-01-01T14:27:44.612Z",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAHX5X5O4COSAx7hnsrnDpLTdHB7L69p9IVoch892rTI8=\n-----END PUBLIC KEY-----"
+    }
+  ]
+}
