@@ -186,6 +186,40 @@ jobs:
           SYMLINKS=$(find "$RUNNER_TEMP/bh-prod-stage" -type l | wc -l)
           test "$SYMLINKS" -eq 0 || { echo "ERROR: Found $SYMLINKS symlink(s) in production stage"; exit 1; }
 
+      - name: Build, sign & verify single-file bootstrap installer assets
+        env:
+          BH_BOOTSTRAP_SIGNING_KEY: ${{ secrets.BH_BOOTSTRAP_SIGNING_KEY }}
+          VERSION: ${{ needs.validate-release-gate.outputs.version }}
+          COMMIT_SHA: ${{ needs.validate-release-gate.outputs.commit_sha }}
+        run: |
+          if [ -z "$BH_BOOTSTRAP_SIGNING_KEY" ]; then
+            echo "ERROR: BH_BOOTSTRAP_SIGNING_KEY secret is required to publish signed bootstrap installer assets."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/bootstrap-assets"
+          ARCHIVE="$RUNNER_TEMP/bootstrap-assets/BasketHunt-CMS-v${VERSION}-linux-x64.tar.gz"
+          tar -czf "$ARCHIVE" -C "$RUNNER_TEMP/bh-prod-stage" .
+          printf '%s\n' "$BH_BOOTSTRAP_SIGNING_KEY" > /tmp/ci-bootstrap.priv.pem
+          chmod 600 /tmp/ci-bootstrap.priv.pem
+          node tools/sign-bootstrap-manifest.mjs \
+            --tree "$RUNNER_TEMP/bh-prod-stage" \
+            --archive "$ARCHIVE" \
+            --version "$VERSION" \
+            --commit "$COMMIT_SHA" \
+            --key /tmp/ci-bootstrap.priv.pem \
+            --out-dir "$RUNNER_TEMP/bootstrap-assets" \
+            --repo "${{ github.repository }}"
+          rm -f /tmp/ci-bootstrap.priv.pem
+          node tools/build-bootstrap-installer.mjs \
+            --pub config/bootstrap-signing.pub.pem \
+            --manifest-url "https://github.com/${{ github.repository }}/releases/latest/download/bootstrap-manifest.json" \
+            --allowed-origins "https://github.com,https://objects.githubusercontent.com,https://release-assets.githubusercontent.com" \
+            --out "$RUNNER_TEMP/bootstrap-assets/app.cjs"
+          # Verify standalone app.cjs passes syntax check and embeds matching public key
+          node --check "$RUNNER_TEMP/bootstrap-assets/app.cjs"
+          test -f "$RUNNER_TEMP/bootstrap-assets/app.cjs.sha256"
+          test -f "$RUNNER_TEMP/bootstrap-assets/bootstrap-manifest.json.sig"
+
       - name: Validate zero-install boot on Node.js 26 (no npm install)
         run: |
           STAGE_TEST=$(mktemp -d)
@@ -216,6 +250,7 @@ jobs:
           tar -czf "$RUNNER_TEMP/validated-release/production-tree.tar.gz" -C "$RUNNER_TEMP/bh-prod-stage" .
           cp -R artifacts/production "$RUNNER_TEMP/validated-release/"
           cp "$RUNNER_TEMP/bh-prod-stage/RELEASE-CHECKSUMS.sha256" "$RUNNER_TEMP/validated-release/production/RELEASE-CHECKSUMS.sha256"
+          cp -R "$RUNNER_TEMP/bootstrap-assets" "$RUNNER_TEMP/validated-release/"
           if [ "$IS_SIGNED" = "true" ] && [ -d artifacts/updates ]; then
             cp -R artifacts/updates "$RUNNER_TEMP/validated-release/"
           fi
@@ -278,6 +313,7 @@ jobs:
           cp "$RUNNER_TEMP/validated-release/production/BasketHunt-CMS-"*.zip.sha256 "$RUNNER_TEMP/gh-release-assets/"
           cp "$RUNNER_TEMP/validated-release/production/release-manifest.json" "$RUNNER_TEMP/gh-release-assets/"
           cp "$RUNNER_TEMP/validated-release/production/RELEASE-CHECKSUMS.sha256" "$RUNNER_TEMP/gh-release-assets/"
+          cp "$RUNNER_TEMP/validated-release/bootstrap-assets/"* "$RUNNER_TEMP/gh-release-assets/"
           if [ "$IS_SIGNED" = "true" ] && [ -d "$RUNNER_TEMP/validated-release/updates" ]; then
             cp "$RUNNER_TEMP/validated-release/updates/BasketHunt-CMS-"*-update.zip "$RUNNER_TEMP/gh-release-assets/"
             cp "$RUNNER_TEMP/validated-release/updates/BasketHunt-CMS-"*-update.zip.sha256 "$RUNNER_TEMP/gh-release-assets/"

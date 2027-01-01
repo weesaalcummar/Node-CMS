@@ -35,10 +35,14 @@ const zlib = require('node:zlib');
 const EMBEDDED_CONFIG = {
   "product": "baskethunt-cms",
   "channel": "stable",
-  "manifestUrl": "",
-  "allowedOrigins": [],
-  "publicKeyPem": "",
-  "publicKeyId": "",
+  "manifestUrl": "https://github.com/weesaalcummar/Node-CMS/releases/latest/download/bootstrap-manifest.json",
+  "allowedOrigins": [
+    "https://github.com",
+    "https://objects.githubusercontent.com",
+    "https://release-assets.githubusercontent.com"
+  ],
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAHX5X5O4COSAx7hnsrnDpLTdHB7L69p9IVoch892rTI8=\n-----END PUBLIC KEY-----",
+  "publicKeyId": "b347a3fb2b502c2c",
   "maxArchiveBytes": 262144000,
   "maxExtractedBytes": 943718400,
   "maxEntryCount": 50000,
@@ -634,8 +638,23 @@ async function performFreshInstall(cfg) {
   if (manifest.channel !== 'stable') {
     throw new Error('Only stable releases may be installed automatically.');
   }
+  if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 1) {
+    throw new Error('Unsupported release manifest schema version.');
+  }
+  if (manifest.version && !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(String(manifest.version))) {
+    throw new Error('Release manifest contains an invalid version.');
+  }
+  if (manifest.os && manifest.os === 'linux' && process.platform === 'linux' && manifest.arch && manifest.arch !== process.arch) {
+    throw new Error(`Release archive architecture (${manifest.arch}) does not match server (${process.arch}).`);
+  }
+  if (manifest.signingKeyId && EMBEDDED_CONFIG.publicKeyId && manifest.signingKeyId !== EMBEDDED_CONFIG.publicKeyId) {
+    throw new Error('Release manifest signing key identifier mismatch.');
+  }
   if (manifest.format !== 'tar.gz' || !manifest.archiveUrl || !/^[a-f0-9]{64}$/.test(manifest.archiveSha256 || '')) {
     throw new Error('Release manifest format or integrity metadata is invalid.');
+  }
+  if (manifest.archiveBytes && manifest.archiveBytes > cfg.maxArchiveBytes) {
+    throw new Error('Release archive size exceeds maximum permitted limit.');
   }
 
   // 5. Download release archive into isolated temp file

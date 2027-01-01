@@ -24,10 +24,15 @@ function getArg(flag, fallback = '') {
 
 const repoRoot = process.cwd();
 const templatePath = path.join(repoRoot, 'tools', 'bootstrap-installer', 'template.cjs');
+const defaultPubPath = path.join(repoRoot, 'config', 'bootstrap-signing.pub.pem');
 const outPath = path.resolve(getArg('--out', path.join(repoRoot, 'artifacts', 'bootstrap', 'app.cjs')));
-const pubPath = getArg('--pub', '');
-const manifestUrl = getArg('--manifest-url', '');
-const allowedOrigins = getArg('--allowed-origins', '').split(',').map((s) => s.trim()).filter(Boolean);
+const pubPath = getArg('--pub', fs.existsSync(defaultPubPath) ? defaultPubPath : '');
+const manifestUrl = getArg(
+  '--manifest-url',
+  'https://github.com/weesaalcummar/Node-CMS/releases/latest/download/bootstrap-manifest.json'
+);
+const defaultOrigins = 'https://github.com,https://objects.githubusercontent.com,https://release-assets.githubusercontent.com';
+const allowedOrigins = getArg('--allowed-origins', defaultOrigins).split(',').map((s) => s.trim()).filter(Boolean);
 const allowLoopbackHttp = args.includes('--allow-loopback-http');
 
 let publicKeyPem = '';
