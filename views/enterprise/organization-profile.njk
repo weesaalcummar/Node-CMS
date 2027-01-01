@@ -32,7 +32,6 @@
       </div>
       <div class="bh-actions-row">
         <span class="mono bh-chip-subtle">ID: {{ activeTenant.tenant_id }}</span>
-        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" x-show="!editing" @click="editing = true">Edit</button>
       </div>
     </div>
 
@@ -101,7 +100,6 @@
         {% endif %}
       </div>
       <div class="bh-actions-row" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-hairline);">
-        <button type="button" class="bh-btn bh-btn-primary" @click="editing = true">{{ icon('edit') }}<span>Edit Organization Profile</span></button>
         <a href="/super-admin/operating-mode" class="bh-btn bh-btn-secondary">Operating Mode Settings</a>
       </div>
     </div>

@@ -1112,7 +1112,12 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 }
 
 .bh-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
-.bh-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.bh-btn:disabled,
+.bh-btn[aria-disabled="true"] {
+  opacity: 0.72;
+  filter: saturate(0.6);
+  cursor: not-allowed;
+}
 
 .bh-btn-primary {
   background: var(--accent);
