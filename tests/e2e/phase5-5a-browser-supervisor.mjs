@@ -191,7 +191,7 @@ function buildSignedCoreUpdateZip(workDir, { version, privPem }) {
     packageType: 'core-update',
     version,
     minimumVersion: '1.0.0',
-    maximumVersion: '1.9.9',
+    maximumVersion: '9.9.9',
     minimumNodeVersion: '20.0.0',
     supportedDrivers: ['mariadb', 'sqlite'],
     requiresBackup: true,
@@ -657,7 +657,7 @@ async function run() {
       // Upgrade plugin to compatible v1.0.1 (>=1.1.10 <=1.9.9) via real UI upload
       const plg101 = buildSignedPluginZip(workDir, {
         pluginId: 'bh-compat-browser', version: '1.0.1', publisherId: 'bh-pw-compat-pub',
-        keyId: plgKeyId, minCmsVersion: BASE_VER, maxCmsVersion: '1.9.9', privPem: pluginKey.privateKeyPem,
+        keyId: plgKeyId, minCmsVersion: BASE_VER, maxCmsVersion: '9.9.9', privPem: pluginKey.privateKeyPem,
       });
       await uploadPluginAndInstall(plg101);
       await page.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
