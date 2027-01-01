@@ -10,7 +10,7 @@ import { buildEnterpriseViewData, getPublicPrimaryBranding, resolveActiveTenant,
 import { DEFAULT_APP_ID, PRIMARY_TENANT_ID } from '../enterprise/bootstrap.js';
 import { createAuthorizationRequest, getOidcBannerState, getOidcState, handleOidcCallback, } from '../enterprise/oidc-service.js';
 import { buildSamlMetadataXml, createSamlAuthnRequestUrl, getSamlState, handleSamlAcsPost, resolveSamlUrls, } from '../enterprise/saml-service.js';
-import { buildOtpAuthUri, consumeRecoveryCode, generateBase32Secret, generateRecoveryCodes, hashRecoveryCode, verifyTotpCode, } from './totp.js';
+import { buildOtpAuthUri, consumeRecoveryCode, generateBase32Secret, generateQrCodeDataUrl, generateRecoveryCodes, hashRecoveryCode, verifyTotpCode, } from './totp.js';
 const OIDC_TX_COOKIE = 'bh_cms_oidc_tx';
 const SAML_TX_COOKIE = 'bh_cms_saml_tx';
 const MFA_TX_COOKIE = 'bh_cms_mfa_tx';
@@ -595,12 +595,12 @@ export function registerProfileRoutes(app, ctx) {
                 // default
             }
         }
-        const pendingMfaSetup = readEncryptedCookie(req, ctx, MFA_SETUP_COOKIE);
-        const activePendingMfa = pendingMfaSetup &&
-            pendingMfaSetup.adminId === session.adminId &&
-            Date.now() - pendingMfaSetup.createdAt < 15 * 60 * 1000
-            ? pendingMfaSetup
-            : null;
+        // Clear any abandoned pending TOTP setup on page load so refreshing always returns
+        // cleanly to "Not Configured" rather than leaving the card stuck awaiting verification.
+        const existingPendingMfa = readEncryptedCookie(req, ctx, MFA_SETUP_COOKIE);
+        if (existingPendingMfa) {
+            clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+        }
         const newRecoveryCodes = readEncryptedCookie(req, ctx, MFA_RECOVERY_FLASH_COOKIE);
         if (newRecoveryCodes) {
             clearTempCookie(req, reply, MFA_RECOVERY_FLASH_COOKIE);
@@ -613,9 +613,9 @@ export function registerProfileRoutes(app, ctx) {
             avatar_saved: 'Profile photo updated.',
             avatar_reset: 'Profile photo removed; initials badge restored.',
             security_saved: 'Security & privacy preferences saved.',
-            mfa_started: 'Authenticator secret generated. Enter the 6-digit code below to activate TOTP MFA.',
             mfa_enabled: 'TOTP Two-Factor Authentication is now enabled. Store your recovery codes safely.',
             mfa_disabled: 'TOTP Two-Factor Authentication has been disabled.',
+            mfa_cancelled: 'TOTP setup was cancelled. Your account remains unchanged.',
         };
         return reply.view('dashboard/profile.njk', {
             title: `My Account · ${PRODUCT_NAME}`,
@@ -625,7 +625,6 @@ export function registerProfileRoutes(app, ctx) {
             ...enterprise,
             adminProfile: adminRow,
             securityPrefs,
-            pendingMfa: activePendingMfa,
             newRecoveryCodes,
             csrfToken: session.csrfToken,
             siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
@@ -817,27 +816,59 @@ export function registerProfileRoutes(app, ctx) {
             accountEmail: session.email,
             secretBase32,
         });
+        const qrDataUrl = await generateQrCodeDataUrl(otpAuthUri);
         setEncryptedCookie(req, reply, MFA_SETUP_COOKIE, ctx, {
             adminId: session.adminId,
             secretBase32,
             otpAuthUri,
             createdAt: Date.now(),
         }, 900);
-        return reply.redirect(`${profileBase(req)}?` + 'status=mfa_started#mfa');
+        const wantsJson = String(req.headers.accept || '').includes('application/json') ||
+            req.headers['x-requested-with'] === 'fetch';
+        if (wantsJson) {
+            return reply.header('Cache-Control', 'no-store').send({
+                ok: true,
+                secretBase32,
+                otpAuthUri,
+                qrDataUrl,
+            });
+        }
+        return reply.redirect(`${profileBase(req)}#mfa`);
+    });
+    app.post('/profile/mfa/cancel', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+        const wantsJson = String(req.headers.accept || '').includes('application/json') ||
+            req.headers['x-requested-with'] === 'fetch';
+        if (wantsJson) {
+            return reply.header('Cache-Control', 'no-store').send({ ok: true });
+        }
+        return reply.redirect(`${profileBase(req)}?status=mfa_cancelled#mfa`);
     });
     app.post('/profile/mfa/confirm', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))
             return;
         const session = req.cmsSession;
         requireValidCsrf(req, session.csrfToken);
+        const wantsJson = String(req.headers.accept || '').includes('application/json') ||
+            req.headers['x-requested-with'] === 'fetch';
         const pending = readEncryptedCookie(req, ctx, MFA_SETUP_COOKIE);
         if (!pending || pending.adminId !== session.adminId || Date.now() - pending.createdAt > 15 * 60 * 1000) {
-            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('MFA setup session expired. Click Start MFA Setup again.') + '#mfa');
+            const msg = 'MFA setup session expired. Click Configure TOTP to start again.';
+            if (wantsJson)
+                return reply.code(400).send({ ok: false, error: msg, expired: true });
+            return reply.redirect(`${profileBase(req)}?error=${encodeURIComponent(msg)}#mfa`);
         }
         const body = (req.body || {});
         const code = String(body.totp_code || '').trim();
         if (!verifyTotpCode(pending.secretBase32, code)) {
-            return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('The 6-digit authenticator code did not match. Check device clock and try again.') + '#mfa');
+            const msg = 'The 6-digit authenticator code did not match. Check your device clock and try again.';
+            if (wantsJson)
+                return reply.code(400).send({ ok: false, error: msg });
+            return reply.redirect(`${profileBase(req)}?error=${encodeURIComponent(msg)}#mfa`);
         }
         const secretId = await ctx.vault.store({
             name: `mfa_totp_admin_${session.adminId}`,
@@ -860,7 +891,11 @@ export function registerProfileRoutes(app, ctx) {
             ipAddress: getClientIp(req),
             summary: 'Enabled TOTP Two-Factor Authentication with 8 recovery codes',
         });
-        return reply.redirect(`${profileBase(req)}?` + 'status=mfa_enabled#mfa');
+        const redirectUrl = `${profileBase(req)}?status=mfa_enabled#mfa`;
+        if (wantsJson) {
+            return reply.header('Cache-Control', 'no-store').send({ ok: true, redirectUrl });
+        }
+        return reply.redirect(redirectUrl);
     });
     app.post('/profile/mfa/disable', async (req, reply) => {
         if (!requireAuth(req, reply, ctx))

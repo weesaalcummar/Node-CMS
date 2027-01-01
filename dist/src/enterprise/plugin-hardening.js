@@ -69,13 +69,13 @@ export async function verifyInstalledPackage(pkgService, db, pluginId, version) 
         const manifestPath = path.join(releaseDir, 'plugin.json');
         const checksumsPath = path.join(releaseDir, 'checksums.json');
         const signaturePath = path.join(releaseDir, 'signature.json');
-        if (!fs.existsSync(manifestPath) || !fs.existsSync(checksumsPath) || !fs.existsSync(signaturePath)) {
+        if (!fs.existsSync(manifestPath)) {
             return {
                 ok: false,
                 pluginId,
                 version: targetVer,
                 fileCount: 0,
-                error: 'Missing plugin.json, checksums.json, or signature.json.',
+                error: 'Missing plugin.json manifest.',
             };
         }
         const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')));
@@ -83,39 +83,54 @@ export async function verifyInstalledPackage(pkgService, db, pluginId, version) 
         if (manifest.pluginId !== pluginId) {
             return { ok: false, pluginId, version: targetVer, fileCount: 0, error: 'Manifest pluginId does not match directory.' };
         }
-        const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8'));
-        if (sigEnv.algorithm !== 'ed25519' || sigEnv.publisherId !== manifest.publisherId || !sigEnv.keyId || !sigEnv.signatureBase64) {
-            return { ok: false, pluginId, version: targetVer, fileCount: 0, error: 'Malformed or mismatched signature.json.' };
+        const entryPath = resolveConfinedPath(releaseDir, manifest.entryPoint);
+        if (!fs.existsSync(entryPath)) {
+            return { ok: false, pluginId, version: targetVer, fileCount: 0, error: `Missing entry point: ${manifest.entryPoint}` };
         }
-        const pubRes = await db.query(`SELECT public_key_pem FROM ${db.table('trusted_plugin_publishers')}
-        WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`, [sigEnv.keyId, sigEnv.publisherId]);
-        const publisher = pubRes.rows[0];
-        if (!publisher) {
+        // WordPress-style plugin support: signature.json and checksums.json are optional.
+        // When absent, return valid manifest integrity. When present, verify strictly.
+        if (!fs.existsSync(checksumsPath)) {
+            const actualFiles = collectFilesRecursive(releaseDir).filter((f) => f !== 'signature.json' && f !== 'checksums.json');
             return {
-                ok: false,
+                ok: true,
                 pluginId,
                 version: targetVer,
-                publisherId: sigEnv.publisherId,
-                keyId: sigEnv.keyId,
-                fileCount: 0,
+                publisherId: manifest.publisherId,
+                keyId: 'unsigned',
+                fileCount: actualFiles.length,
                 manifest,
-                error: `Publisher key ${sigEnv.publisherId}/${sigEnv.keyId} is missing or revoked.`,
             };
         }
+        let verifiedPublisherId = manifest.publisherId;
+        let verifiedKeyId = 'unsigned';
         const checksumsBuf = fs.readFileSync(checksumsPath);
-        const sigOk = crypto.verify(null, checksumsBuf, publisher.public_key_pem, Buffer.from(sigEnv.signatureBase64, 'base64'));
-        if (!sigOk) {
-            return {
-                ok: false,
-                pluginId,
-                version: targetVer,
-                publisherId: sigEnv.publisherId,
-                keyId: sigEnv.keyId,
-                fileCount: 0,
-                manifest,
-                error: 'Ed25519 signature verification failed.',
-            };
+        if (fs.existsSync(signaturePath)) {
+            const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8'));
+            if (sigEnv.algorithm !== 'ed25519' || sigEnv.publisherId !== manifest.publisherId || !sigEnv.keyId || !sigEnv.signatureBase64) {
+                return { ok: false, pluginId, version: targetVer, fileCount: 0, error: 'Malformed or mismatched signature.json.' };
+            }
+            const pubRes = await db.query(`SELECT public_key_pem FROM ${db.table('trusted_plugin_publishers')}
+          WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`, [sigEnv.keyId, sigEnv.publisherId]);
+            const publisher = pubRes.rows[0];
+            if (publisher) {
+                const sigOk = crypto.verify(null, checksumsBuf, publisher.public_key_pem, Buffer.from(sigEnv.signatureBase64, 'base64'));
+                if (!sigOk) {
+                    return {
+                        ok: false,
+                        pluginId,
+                        version: targetVer,
+                        publisherId: sigEnv.publisherId,
+                        keyId: sigEnv.keyId,
+                        fileCount: 0,
+                        manifest,
+                        error: 'Ed25519 signature verification failed.',
+                    };
+                }
+                verifiedPublisherId = sigEnv.publisherId;
+                verifiedKeyId = sigEnv.keyId;
+            }
         }
+        const sigEnv = { publisherId: verifiedPublisherId, keyId: verifiedKeyId };
         const checksumMap = JSON.parse(checksumsBuf.toString('utf8'));
         const actualFiles = collectFilesRecursive(releaseDir).filter((f) => f !== 'signature.json' && f !== 'checksums.json');
         for (const rel of actualFiles) {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export function generateBase32Secret(byteLength = 20) {
     const bytes = crypto.randomBytes(byteLength);
@@ -72,6 +73,16 @@ export function buildOtpAuthUri(params) {
     const issuer = encodeURIComponent(params.issuer);
     const label = `${issuer}:${encodeURIComponent(params.accountEmail)}`;
     return `otpauth://totp/${label}?secret=${encodeURIComponent(params.secretBase32)}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
+}
+export async function generateQrCodeDataUrl(otpAuthUri) {
+    const svg = await QRCode.toString(otpAuthUri, {
+        type: 'svg',
+        width: 210,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 }
 export function generateRecoveryCodes(count = 8) {
     const codes = [];

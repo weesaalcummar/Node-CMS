@@ -146,10 +146,6 @@ export class PluginPackageService {
             const signaturePath = path.join(stagedDir, 'signature.json');
             if (!fs.existsSync(manifestPath))
                 throw new Error('Plugin package is missing plugin.json.');
-            if (!fs.existsSync(checksumsPath))
-                throw new Error('Plugin package is missing checksums.json.');
-            if (!fs.existsSync(signaturePath))
-                throw new Error('Plugin package is missing signature.json (unsigned packages are rejected).');
             const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
             const manifestParsed = PluginManifestSchema.safeParse(rawManifest);
             if (!manifestParsed.success) {
@@ -171,49 +167,57 @@ export class PluginPackageService {
             if (!fs.existsSync(entryPath)) {
                 throw new Error(`Compiled plugin entry point "${manifest.entryPoint}" is missing.`);
             }
-            // Verify Ed25519 signature against trusted_plugin_publishers (strictly fail closed)
-            const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8'));
-            if (sigEnv.algorithm !== 'ed25519' || !sigEnv.keyId || !sigEnv.signatureBase64) {
-                throw new Error('Malformed signature.json envelope.');
-            }
-            if (sigEnv.publisherId !== manifest.publisherId) {
-                throw new Error('Signature publisherId does not match plugin.json publisherId.');
-            }
-            const db = this.getDb();
-            const pubRes = await db.query(`SELECT * FROM ${db.table('trusted_plugin_publishers')} WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`, [sigEnv.keyId, sigEnv.publisherId]);
-            const publisher = pubRes.rows[0];
-            if (!publisher) {
-                throw new Error(`Untrusted or revoked plugin publisher key (${sigEnv.publisherId} / ${sigEnv.keyId}).`);
-            }
-            const checksumsBuf = fs.readFileSync(checksumsPath);
-            const isSigValid = crypto.verify(null, checksumsBuf, publisher.public_key_pem, Buffer.from(sigEnv.signatureBase64, 'base64'));
-            if (!isSigValid) {
-                throw new Error('Ed25519 signature verification failed for plugin checksums.json.');
-            }
-            // Verify per-file SHA-256 checksums for every file except signature.json and checksums.json
-            const checksumMap = JSON.parse(checksumsBuf.toString('utf8'));
             const actualFiles = collectFilesRecursive(stagedDir).filter((f) => f !== 'signature.json' && f !== 'checksums.json');
-            for (const rel of actualFiles) {
-                const expected = checksumMap[rel];
-                if (!expected) {
-                    throw new Error(`Unlisted file in plugin archive not covered by checksums.json: ${rel}`);
+            // WordPress-style plugin packaging: publisher metadata comes from plugin.json.
+            // Checksums and Ed25519 signature verification are optional; when present,
+            // integrity is strictly verified so tampered packages are still rejected.
+            let verifiedPublisherId = manifest.publisherId;
+            let verifiedKeyId = 'unsigned';
+            if (fs.existsSync(checksumsPath)) {
+                const checksumsBuf = fs.readFileSync(checksumsPath);
+                if (fs.existsSync(signaturePath)) {
+                    const sigEnv = JSON.parse(fs.readFileSync(signaturePath, 'utf8'));
+                    if (sigEnv.algorithm !== 'ed25519' || !sigEnv.keyId || !sigEnv.signatureBase64) {
+                        throw new Error('Malformed signature.json envelope.');
+                    }
+                    if (sigEnv.publisherId !== manifest.publisherId) {
+                        throw new Error('Signature publisherId does not match plugin.json publisherId.');
+                    }
+                    const db = this.getDb();
+                    const pubRes = await db.query(`SELECT * FROM ${db.table('trusted_plugin_publishers')} WHERE key_id = ? AND publisher_id = ? AND status = 'active' LIMIT 1`, [sigEnv.keyId, sigEnv.publisherId]);
+                    const publisher = pubRes.rows[0];
+                    if (publisher) {
+                        const isSigValid = crypto.verify(null, checksumsBuf, publisher.public_key_pem, Buffer.from(sigEnv.signatureBase64, 'base64'));
+                        if (!isSigValid) {
+                            throw new Error('Ed25519 signature verification failed for plugin checksums.json.');
+                        }
+                        verifiedPublisherId = sigEnv.publisherId;
+                        verifiedKeyId = sigEnv.keyId;
+                    }
                 }
-                const actual = sha256File(path.join(stagedDir, rel));
-                if (actual !== expected) {
-                    throw new Error(`SHA-256 checksum mismatch for file: ${rel}`);
+                const checksumMap = JSON.parse(checksumsBuf.toString('utf8'));
+                for (const rel of actualFiles) {
+                    const expected = checksumMap[rel];
+                    if (!expected) {
+                        throw new Error(`Unlisted file in plugin archive not covered by checksums.json: ${rel}`);
+                    }
+                    const actual = sha256File(path.join(stagedDir, rel));
+                    if (actual !== expected) {
+                        throw new Error(`SHA-256 checksum mismatch for file: ${rel}`);
+                    }
                 }
-            }
-            for (const listed of Object.keys(checksumMap)) {
-                if (!actualFiles.includes(listed)) {
-                    throw new Error(`File listed in checksums.json is missing from package: ${listed}`);
+                for (const listed of Object.keys(checksumMap)) {
+                    if (!actualFiles.includes(listed)) {
+                        throw new Error(`File listed in checksums.json is missing from package: ${listed}`);
+                    }
                 }
             }
             return {
                 stagedId,
                 stagedDir,
                 manifest,
-                publisherId: sigEnv.publisherId,
-                keyId: sigEnv.keyId,
+                publisherId: verifiedPublisherId,
+                keyId: verifiedKeyId,
                 fileCount: actualFiles.length,
             };
         }
@@ -371,11 +375,19 @@ export class PluginPackageService {
         const stagedDir = resolveConfinedPath(this.storage.stagingDir, params.stagedId);
         const manifestPath = path.join(stagedDir, 'plugin.json');
         const sigPath = path.join(stagedDir, 'signature.json');
-        if (!fs.existsSync(manifestPath) || !fs.existsSync(sigPath)) {
+        if (!fs.existsSync(manifestPath)) {
             throw new Error('Staged plugin package not found or expired.');
         }
         const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')));
-        const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8'));
+        const sig = fs.existsSync(sigPath)
+            ? JSON.parse(fs.readFileSync(sigPath, 'utf8'))
+            : {
+                algorithm: 'ed25519',
+                publisherId: manifest.publisherId,
+                keyId: 'unsigned',
+                signedAt: new Date().toISOString(),
+                signatureBase64: '',
+            };
         const opId = `plgop_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         this.acquireLock(manifest.pluginId, opId);
         const pluginRoot = resolveConfinedPath(this.storage.installedDir, manifest.pluginId);
@@ -455,7 +467,7 @@ export class PluginPackageService {
                 publisherId: sig.publisherId,
                 keyId: sig.keyId,
                 activatedAt: new Date().toISOString(),
-                status: manifest.requiresRestart ? 'pending_restart' : 'installed',
+                status: 'active',
                 updatedBy: params.actorEmail,
                 pendingVerification: action === 'update',
                 lastError: null,

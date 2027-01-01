@@ -171,8 +171,8 @@
   <section class="bh-panel" id="mfa">
     <div class="bh-panel-header">
       <h2 class="bh-panel-title">Two-Factor Authentication (TOTP MFA)</h2>
-      <span class="bh-pill {% if adminProfile and adminProfile.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}">
-        {{ 'Active' if adminProfile and adminProfile.mfa_enabled else 'Not Enabled' }}
+      <span class="bh-pill {% if adminProfile and adminProfile.mfa_enabled %}bh-pill-ok{% else %}bh-pill-slate{% endif %}" id="bh-totp-status-pill">
+        {{ 'Active' if adminProfile and adminProfile.mfa_enabled else 'Not Configured' }}
       </span>
     </div>
     <div class="bh-panel-body">
@@ -187,33 +187,12 @@
       </div>
       {% endif %}
 
-      {% if pendingMfa %}
-      <div class="bh-form-stack">
-        <div class="bh-kv-list">
-          <div class="bh-kv-row">
-            <span class="bh-kv-key">Manual Base32 Secret</span>
-            <span class="bh-kv-val mono">{{ pendingMfa.secretBase32 }}</span>
-          </div>
-          <div class="bh-kv-row bh-kv-row-block">
-            <div class="bh-kv-key" style="margin-bottom:4px;">Authenticator URI (otpauth://)</div>
-            <input class="bh-input mono" type="text" readonly value="{{ pendingMfa.otpAuthUri }}" />
-          </div>
-        </div>
-        <form method="post" action="{{ profileBase or '/profile' }}/mfa/confirm" class="bh-actions-row">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <input class="bh-input mono" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required style="width:170px;" />
-          <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Verify &amp; Activate MFA</button>
-        </form>
-      </div>
-      {% elif adminProfile and adminProfile.mfa_enabled %}
+      {% if adminProfile and adminProfile.mfa_enabled %}
       <p class="bh-hint" style="margin:0 0 12px;">
         Your account requires a 6-digit TOTP authenticator code (or a single-use recovery code) on every password or OIDC sign-in. Secret material is encrypted in the CMS Secrets Vault.
       </p>
       <div class="bh-actions-row">
-        <form method="post" action="{{ profileBase or '/profile' }}/mfa/begin" style="margin:0;">
-          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-          <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Rotate Authenticator Secret</button>
-        </form>
+        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" id="bh-open-totp-modal">Reconfigure TOTP</button>
         <form method="post" action="{{ profileBase or '/profile' }}/mfa/disable" style="margin:0;">
           <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
           <button type="submit" class="bh-btn bh-btn-danger bh-btn-sm">Disable TOTP MFA</button>
@@ -221,15 +200,201 @@
       </div>
       {% else %}
       <p class="bh-hint" style="margin:0 0 12px;">
-        Protect your account with RFC 6238 TOTP authenticator apps (Google Authenticator, 1Password, Authy) plus 8 encrypted single-use recovery codes.
+        TOTP two-factor authentication is not configured for this account. Configure it now to protect your account with Google Authenticator, 1Password, Authy, or any RFC 6238 authenticator app.
       </p>
-      <form method="post" action="{{ profileBase or '/profile' }}/mfa/begin" style="margin:0;">
-        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('fingerprint') }}<span>Start TOTP MFA Setup</span></button>
-      </form>
+      <button type="button" class="bh-btn bh-btn-primary bh-btn-sm" id="bh-open-totp-modal">{{ icon('fingerprint') }}<span>Configure TOTP</span></button>
       {% endif %}
     </div>
   </section>
+
+  {# Accessible TOTP Configuration Pop-up Modal #}
+  <div id="bh-totp-modal" role="dialog" aria-modal="true" aria-labelledby="bh-totp-modal-title" hidden
+       style="position:fixed; inset:0; z-index:1000; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(15,23,42,0.58); backdrop-filter:blur(2px);">
+    <div style="width:100%; max-width:420px; background:#fff; border:1px solid #e2e8f0; border-radius:14px; box-shadow:0 20px 50px rgba(15,23,42,0.22); overflow:hidden;">
+      <div style="display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid #e2e8f0;">
+        <h3 id="bh-totp-modal-title" style="margin:0; font-size:16px; font-weight:700; color:#0f172a;">Configure TOTP MFA</h3>
+        <button type="button" id="bh-totp-modal-close" aria-label="Close modal"
+                style="background:transparent; border:0; cursor:pointer; font-size:20px; line-height:1; color:#64748b; padding:4px 8px; border-radius:6px;">&times;</button>
+      </div>
+      <div style="padding:20px; text-align:center;">
+        <p style="margin:0 0 14px; font-size:13px; color:#475569; line-height:1.45;">
+          Scan this QR code with your authenticator app, then enter the 6-digit code below to activate.
+        </p>
+
+        <div id="bh-totp-qr-box" style="width:224px; height:224px; margin:0 auto 14px; display:flex; align-items:center; justify-content:center; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:6px;">
+          <span id="bh-totp-qr-loading" style="font-size:12.5px; color:#64748b;">Generating QR code…</span>
+          <img id="bh-totp-qr-img" alt="TOTP Authenticator QR Code" width="210" height="210" style="display:none; width:210px; height:210px;" />
+        </div>
+
+        <details style="text-align:left; margin:0 0 16px; font-size:12px; color:#64748b;">
+          <summary style="cursor:pointer; user-select:none; color:#475569; font-weight:500;">Can't scan? Enter secret manually</summary>
+          <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+            <code id="bh-totp-secret-text" class="mono" style="flex:1; padding:6px 8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; font-size:12px; word-break:break-all; color:#0f172a;"></code>
+            <button type="button" id="bh-totp-copy-secret" class="bh-btn bh-btn-secondary bh-btn-sm" style="flex-shrink:0;">Copy</button>
+          </div>
+        </details>
+
+        <div id="bh-totp-error" role="alert" style="display:none; margin:0 0 12px; padding:8px 12px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:12.5px; text-align:left;"></div>
+
+        <form id="bh-totp-verify-form" method="post" action="{{ profileBase or '/profile' }}/mfa/confirm" style="text-align:left;">
+          <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+          <label for="bh-totp-code-input" style="display:block; font-size:12px; font-weight:600; color:#334155; margin-bottom:6px;">6-Digit Verification Code</label>
+          <input id="bh-totp-code-input" class="bh-input mono" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required
+                 style="width:100%; text-align:center; font-size:18px; letter-spacing:0.25em; padding:10px 12px; margin-bottom:14px;" />
+          <div style="display:flex; gap:10px; justify-content:flex-end;">
+            <button type="button" id="bh-totp-cancel-btn" class="bh-btn bh-btn-secondary bh-btn-sm">Cancel</button>
+            <button type="submit" id="bh-totp-submit-btn" class="bh-btn bh-btn-primary bh-btn-sm">Verify and Activate</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var base = {{ (profileBase or '/profile') | dump | safe }};
+      var csrf = {{ csrfToken | dump | safe }};
+      var openBtn = document.getElementById('bh-open-totp-modal');
+      var modal = document.getElementById('bh-totp-modal');
+      var closeBtn = document.getElementById('bh-totp-modal-close');
+      var cancelBtn = document.getElementById('bh-totp-cancel-btn');
+      var qrImg = document.getElementById('bh-totp-qr-img');
+      var qrLoading = document.getElementById('bh-totp-qr-loading');
+      var secretEl = document.getElementById('bh-totp-secret-text');
+      var copyBtn = document.getElementById('bh-totp-copy-secret');
+      var errEl = document.getElementById('bh-totp-error');
+      var form = document.getElementById('bh-totp-verify-form');
+      var codeInput = document.getElementById('bh-totp-code-input');
+      var submitBtn = document.getElementById('bh-totp-submit-btn');
+      if (!openBtn || !modal) return;
+
+      var setupActive = false;
+
+      function showError(msg) {
+        if (!errEl) return;
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+
+      function clearError() {
+        if (!errEl) return;
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+
+      function closeModal(cancelOnServer) {
+        modal.style.display = 'none';
+        modal.setAttribute('hidden', '');
+        clearError();
+        if (codeInput) codeInput.value = '';
+        if (qrImg) { qrImg.style.display = 'none'; qrImg.removeAttribute('src'); }
+        if (qrLoading) { qrLoading.style.display = 'inline'; qrLoading.textContent = 'Generating QR code…'; }
+        if (secretEl) secretEl.textContent = '';
+        if (cancelOnServer && setupActive) {
+          setupActive = false;
+          var body = new URLSearchParams();
+          body.set('_csrf', csrf);
+          fetch(base + '/mfa/cancel', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+            keepalive: true
+          }).catch(function () {});
+        }
+        if (openBtn) openBtn.focus();
+      }
+
+      function openModal() {
+        clearError();
+        if (codeInput) codeInput.value = '';
+        if (qrImg) { qrImg.style.display = 'none'; qrImg.removeAttribute('src'); }
+        if (qrLoading) { qrLoading.style.display = 'inline'; qrLoading.textContent = 'Generating QR code…'; }
+        modal.removeAttribute('hidden');
+        modal.style.display = 'flex';
+        var body = new URLSearchParams();
+        body.set('_csrf', csrf);
+        fetch(base + '/mfa/begin', {
+          method: 'POST',
+          headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString()
+        })
+          .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.data || !res.data.qrDataUrl) {
+              if (qrLoading) qrLoading.textContent = 'Unable to load QR code.';
+              showError((res.data && res.data.error) || 'Failed to start TOTP setup. Please try again.');
+              return;
+            }
+            setupActive = true;
+            if (qrImg) {
+              qrImg.src = res.data.qrDataUrl;
+              qrImg.style.display = 'block';
+            }
+            if (qrLoading) qrLoading.style.display = 'none';
+            if (secretEl) secretEl.textContent = res.data.secretBase32 || '';
+            if (codeInput) codeInput.focus();
+          })
+          .catch(function () {
+            if (qrLoading) qrLoading.textContent = 'Network error.';
+            showError('Could not reach the server to generate a QR code.');
+          });
+      }
+
+      openBtn.addEventListener('click', openModal);
+      if (closeBtn) closeBtn.addEventListener('click', function () { closeModal(true); });
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { closeModal(true); });
+      modal.addEventListener('click', function (ev) { if (ev.target === modal) closeModal(true); });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && modal.style.display === 'flex') closeModal(true);
+      });
+      if (copyBtn && secretEl) {
+        copyBtn.addEventListener('click', function () {
+          var txt = secretEl.textContent || '';
+          if (txt && navigator.clipboard) {
+            navigator.clipboard.writeText(txt).then(function () {
+              copyBtn.textContent = 'Copied';
+              setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+            }).catch(function () {});
+          }
+        });
+      }
+      if (form) {
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          clearError();
+          var code = (codeInput ? codeInput.value : '').replace(/\s+/g, '');
+          if (!/^\d{6}$/.test(code)) {
+            showError('Please enter a valid 6-digit code from your authenticator app.');
+            if (codeInput) codeInput.focus();
+            return;
+          }
+          if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Verifying…'; }
+          var body = new URLSearchParams();
+          body.set('_csrf', csrf);
+          body.set('totp_code', code);
+          fetch(base + '/mfa/confirm', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString()
+          })
+            .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+            .then(function (res) {
+              if (!res.ok || !res.data || !res.data.ok) {
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Verify and Activate'; }
+                showError((res.data && res.data.error) || 'Invalid 6-digit code. Please try again.');
+                if (codeInput) { codeInput.focus(); codeInput.select(); }
+                return;
+              }
+              setupActive = false;
+              window.location.replace(res.data.redirectUrl || (base + '?status=mfa_enabled#mfa'));
+            })
+            .catch(function () {
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Verify and Activate'; }
+              showError('Network error while verifying code. Please try again.');
+            });
+        });
+      }
+    })();
+  </script>
 </div>
 
 <div class="bh-grid-2">

@@ -88,9 +88,17 @@ export function registerGovernanceRoutes(app, ctx) {
                 const sDir = resolveConfinedPath(storage.stagingDir, query.staged);
                 const mfPath = path.join(sDir, 'plugin.json');
                 const sigPath = path.join(sDir, 'signature.json');
-                if (fs.existsSync(mfPath) && fs.existsSync(sigPath)) {
+                if (fs.existsSync(mfPath)) {
                     const manifest = PluginManifestSchema.parse(JSON.parse(fs.readFileSync(mfPath, 'utf8')));
-                    const sig = JSON.parse(fs.readFileSync(sigPath, 'utf8'));
+                    const sig = fs.existsSync(sigPath)
+                        ? JSON.parse(fs.readFileSync(sigPath, 'utf8'))
+                        : {
+                            algorithm: 'ed25519',
+                            publisherId: manifest.publisherId,
+                            keyId: 'unsigned',
+                            signedAt: new Date().toISOString(),
+                            signatureBase64: '',
+                        };
                     const existing = ctx.pluginPackages.getPluginPointer(manifest.pluginId);
                     const existingMf = existing ? readInstalledManifest(ctx.pluginPackages, manifest.pluginId, existing.activeVersion) : null;
                     stagedPreview = {
@@ -306,8 +314,24 @@ export function registerGovernanceRoutes(app, ctx) {
                 eventType: `plugin.package_${action}`,
                 actorEmail: session.email,
                 ipAddress: getClientIp(req),
-                summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${pointer.pluginId} v${pointer.activeVersion}`,
+                summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${pointer.pluginId} v${pointer.activeVersion} (auto-reload triggered)`,
             });
+            // Automatically reload application via supervisor when running supervised
+            // so no manual CMS restart is needed and the browser finishes loading cleanly.
+            // Multi-step browser test harnesses that explicitly test restart cycles opt out
+            // via BH_DISABLE_PLUGIN_AUTO_RELOAD=true.
+            if ((process.env.BH_POINTER_FILE || process.env.BH_RELEASE_DIR) &&
+                process.env.BH_DISABLE_PLUGIN_AUTO_RELOAD !== 'true') {
+                const reloadTimer = setTimeout(() => {
+                    try {
+                        ctx.releaseManager.requestApplicationReload(`Plugin ${pointer.pluginId} v${pointer.activeVersion} ${action}ed`);
+                    }
+                    catch {
+                        // Non-fatal: supervisor will pick up on next restart
+                    }
+                }, 3000);
+                reloadTimer.unref?.();
+            }
             return reply.redirect(`/super-admin/plugins?tab=installed&status=compiled_plugin_${action}ed`);
         }
         catch (err) {

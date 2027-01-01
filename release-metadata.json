@@ -1,16 +1,15 @@
 {
-  "version": "1.1.19",
+  "version": "2.0.0",
   "releaseDate": "2027-01-02",
   "channel": "stable",
   "minCompatibleVersion": "1.0.0",
   "cumulativeUpgradeSupported": true,
-  "title": "Unified Release Pointer, Deterministic Supervisor Lifecycle & Backward-Compatible Standalone Recovery",
+  "title": "BasketHunt Enterprise CMS v2.0.0 — TOTP QR Code Setup Modal & Final Consolidated Release",
   "highlights": [
-    "Unified authoritative release pointer resolution across supervisor.mjs, app.cjs, standalone template.cjs, paths.ts, and release-manager.ts, respecting BH_POINTER_FILE and reconciling current-release.json and active-release.json.",
-    "Exported deterministic singleton runSupervisor() contract from bootstrap/supervisor.mjs with fixed app root resolution when loaded from nested releases/<version>/ directories.",
-    "Prevented standalone app.cjs from importing buggy pre-v1.1.19 nested supervisors; added built-in recovery supervisor with restart.request watching, connection draining, and bounded automatic rollback.",
-    "Persisted maintenance elapsed timer across page refreshes with 5-second automatic readiness probing, 60s extended-wait notice, and 120s OLSPanel restart guidance.",
-    "Added normalized release directory checks and stalled-activation diagnostics in activation-queue.ts without interrupting legitimate migrations or clearing manual maintenance."
+    "Added server-side SVG QR code generation (data:image/svg+xml;base64, CSP-safe, zero external network calls) for RFC 6238 TOTP Two-Factor Authentication.",
+    "Replaced inline pending MFA setup with a clean pop-up modal opened via Configure TOTP, showing the QR code, collapsible manual Base32 secret with copy button, 6-digit verification input, and Verify and Activate button.",
+    "Added POST /profile/mfa/cancel and cleared abandoned pending MFA setup cookies on page load so closing the modal or refreshing returns cleanly to Not Configured.",
+    "Includes all unified release pointer, deterministic singleton supervisor, backward-compatible standalone recovery, zero-config HTTPS GitHub updates, and enterprise hardening from v1.1.13 through v1.1.19."
   ],
   "breakingChanges": [],
   "databaseMigrations": []

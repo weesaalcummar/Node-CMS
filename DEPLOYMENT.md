@@ -1,4 +1,4 @@
-# BasketHunt Enterprise CMS v1.1.19 — Zero-Install Production Deployment Guide
+# BasketHunt Enterprise CMS v2.0.0 — Zero-Install Production Deployment Guide
 
 This `production` branch contains the precompiled application, compiled database migrations, runtime templates/assets, empty `log/stderr.log`, and pre-bundled Linux x64 production `node_modules/`.
 
