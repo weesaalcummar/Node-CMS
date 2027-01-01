@@ -163,9 +163,26 @@ function resolveActiveRelease() {
   if (fs.existsSync(POINTER_FILE)) {
     try {
       const ptr = JSON.parse(fs.readFileSync(POINTER_FILE, 'utf8'));
-      const releaseDir = ptr.releaseDir ? path.resolve(ptr.releaseDir) : (ptr.releaseId ? path.join(RELEASES_ROOT, ptr.releaseId) : null);
+      const releaseKey = ptr.activeVersion || ptr.releaseId || ptr.version || null;
+      let releaseDir = null;
+      if (typeof ptr.releaseDir === 'string' && ptr.releaseDir.trim()) {
+        releaseDir = path.resolve(ptr.releaseDir.trim());
+      } else if (typeof releaseKey === 'string' && releaseKey.trim()) {
+        const safeKey = path.basename(releaseKey.trim());
+        if (safeKey && safeKey !== '.' && safeKey !== '..') {
+          const candidate = path.resolve(RELEASES_ROOT, safeKey);
+          if (candidate.startsWith(path.resolve(RELEASES_ROOT) + path.sep)) {
+            releaseDir = candidate;
+          }
+        }
+      }
       if (releaseDir && fs.existsSync(path.join(releaseDir, 'dist', 'src', 'server.js'))) {
-        return { kind: 'versioned', releaseDir, version: ptr.version || ptr.releaseId || 'unknown', entryFile: path.join(releaseDir, 'dist', 'src', 'server.js') };
+        return {
+          kind: 'versioned',
+          releaseDir,
+          version: String(ptr.activeVersion || ptr.version || ptr.releaseId || 'unknown'),
+          entryFile: path.join(releaseDir, 'dist', 'src', 'server.js'),
+        };
       }
       return { kind: 'damaged', reason: 'Active release pointer exists, but the referenced release runtime files are missing.' };
     } catch {
@@ -990,7 +1007,26 @@ async function launchInstalledCms(release) {
   process.env.BH_RELEASES_ROOT = RELEASES_ROOT;
   process.env.BH_POINTER_FILE = POINTER_FILE;
 
-  logEvent('info', 'Launching installed BasketHunt CMS', { version: release.version });
+  // Prefer the full release supervisor so restart markers, update activations,
+  // automatic rollback, and maintenance clearing work identically to regular installs.
+  const supervisorCandidates = [
+    path.join(release.releaseDir, 'bootstrap', 'supervisor.mjs'),
+    path.join(APP_ROOT, 'bootstrap', 'supervisor.mjs'),
+  ];
+  const supervisorFile = supervisorCandidates.find((p) => fs.existsSync(p));
+  if (supervisorFile) {
+    logEvent('info', 'Launching installed BasketHunt CMS via supervisor', {
+      version: release.version,
+      supervisor: supervisorFile,
+    });
+    const sup = await import(pathToFileURL(supervisorFile).href);
+    if (sup && typeof sup.runSupervisor === 'function') {
+      await sup.runSupervisor();
+    }
+    return;
+  }
+
+  logEvent('info', 'Launching installed BasketHunt CMS (direct)', { version: release.version });
   const mod = await import(pathToFileURL(release.entryFile).href);
   if (typeof mod.startServer === 'function') {
     await mod.startServer();

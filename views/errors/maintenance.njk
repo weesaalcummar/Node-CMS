@@ -139,22 +139,40 @@
     </svg>
 
     <h1>We're making BasketHunt better.</h1>
-    <p>We're performing a system update. We'll be back shortly.</p>
+    <p id="bh-maint-msg">We're performing a system update. We'll be back shortly.</p>
 
-    <div class="bh-progress-track" aria-hidden="true">
+    <div class="bh-progress-track" id="bh-maint-track" aria-hidden="true">
       <div class="bh-progress-bar"></div>
     </div>
 
+    <div id="bh-maint-guidance" style="display:none; margin:0 0 18px; padding:12px 14px; border-radius:8px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; font-size:13px; line-height:1.5; text-align:left;">
+      <strong>Update restart taking longer than expected</strong>
+      <div style="margin-top:4px;">If your hosting panel has not automatically restarted Node.js, open your hosting panel (e.g., OLSPanel) and click <strong>Restart</strong> on this application. Your database, uploads, plugins, and configuration remain safe.</div>
+    </div>
+
     <div class="bh-maint-actions">
-      <button type="button" class="bh-refresh-btn" data-action="reload">Refresh Now</button>
-      <div class="bh-countdown">Checking automatically in <span id="bh-cd">10</span>s…</div>
+      <button type="button" class="bh-refresh-btn" id="bh-refresh-btn" data-action="reload">Refresh Now</button>
+      <div class="bh-countdown">Elapsed: <span id="bh-elapsed">0s</span> · Checking again in <span id="bh-cd">10</span>s…</div>
     </div>
   </main>
 
   <script>
     (function () {
       var remaining = 10;
-      var el = document.getElementById('bh-cd');
+      var elapsed = 0;
+      var cdEl = document.getElementById('bh-cd');
+      var elapEl = document.getElementById('bh-elapsed');
+      var msgEl = document.getElementById('bh-maint-msg');
+      var guideEl = document.getElementById('bh-maint-guidance');
+      var btnEl = document.getElementById('bh-refresh-btn');
+      var trackEl = document.getElementById('bh-maint-track');
+
+      if (btnEl) {
+        btnEl.addEventListener('click', function () {
+          location.replace(location.href);
+        });
+      }
+
       async function probe() {
         try {
           var res = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
@@ -164,14 +182,32 @@
           }
         } catch (e) {}
       }
+
+      function formatElapsed(s) {
+        if (s < 60) return s + 's';
+        var m = Math.floor(s / 60);
+        var r = s % 60;
+        return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+      }
+
       setInterval(function () {
+        elapsed += 1;
         remaining -= 1;
+        if (elapEl) elapEl.textContent = formatElapsed(elapsed);
+        if (elapsed === 60 && msgEl) {
+          msgEl.textContent = 'This update is taking longer than usual. Still waiting for the updated application to come back online…';
+        }
+        if (elapsed === 120) {
+          if (msgEl) msgEl.textContent = 'The update restart appears stalled.';
+          if (guideEl) guideEl.style.display = 'block';
+          if (trackEl) trackEl.style.display = 'none';
+        }
         if (remaining <= 0) {
           remaining = 10;
-          if (el) el.textContent = '10';
+          if (cdEl) cdEl.textContent = '10';
           probe();
-        } else if (el) {
-          el.textContent = String(remaining);
+        } else if (cdEl) {
+          cdEl.textContent = String(remaining);
         }
       }, 1000);
     })();
