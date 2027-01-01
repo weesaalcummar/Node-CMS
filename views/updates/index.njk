@@ -395,11 +395,20 @@
         {% endif %}
       </div>
 
-      <form method="post" action="/super-admin/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(148,163,184,0.2)); display:flex; flex-wrap:wrap; align-items:center; gap:16px;">
+      <form method="post" action="/super-admin/updates/git/auto-install" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, rgba(148,163,184,0.2)); display:flex; flex-wrap:wrap; align-items:center; gap:14px;">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_check" value="yes" {% if autoPolicy.autoCheckEnabled %}checked{% endif %} />
-          <span>Automatically check for updates every 5 minutes</span>
+          <span>Automatically check for updates</span>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary);">
+          <span>Interval:</span>
+          <select name="auto_check_interval_hours" class="bh-input" style="height:30px; padding:0 8px; font-size:12px; width:auto;">
+            {% set curH = autoPolicy.autoCheckIntervalHours or 24 %}
+            {% for opt in [[1,'Every 1 hour'],[2,'Every 2 hours'],[4,'Every 4 hours'],[6,'Every 6 hours'],[8,'Every 8 hours'],[10,'Every 10 hours'],[12,'Every 12 hours'],[24,'Every 24 hours'],[48,'Every 48 hours'],[72,'Every 72 hours'],[168,'Every 7 days']] %}
+            <option value="{{ opt[0] }}" {% if curH == opt[0] %}selected{% endif %}>{{ opt[1] }}</option>
+            {% endfor %}
+          </select>
         </label>
         <label class="bh-checkbox-row">
           <input type="checkbox" name="auto_download" value="yes" {% if autoPolicy.autoDownloadEnabled %}checked{% endif %} />
@@ -410,6 +419,12 @@
           <span>Enable automatic installation (safe updates only)</span>
         </label>
         <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm" style="margin-left:auto;">Save Update Policy</button>
+        <div style="width:100%; font-size:11.5px; color:var(--text-muted); display:flex; flex-wrap:wrap; gap:14px;">
+          <span>Status: <strong>{{ 'Enabled' if autoPolicy.autoCheckEnabled else 'Disabled' }}</strong></span>
+          <span>Current interval: <strong>{{ autoPolicy.autoCheckIntervalHours or 24 }}h</strong> (rolling)</span>
+          <span>Last checked: <strong>{{ (gitState.lastCheckAt | datefmt(timezone)) if gitState.lastCheckAt else 'Never' }}</strong></span>
+          <span>Next automatic check: <strong>{{ (autoPolicy.nextAutoCheckAt | datefmt(timezone)) if (autoPolicy.autoCheckEnabled and autoPolicy.nextAutoCheckAt) else 'Disabled' }}</strong></span>
+        </div>
       </form>
     </div>
   </section>

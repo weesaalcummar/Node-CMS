@@ -1,0 +1,26 @@
+{
+  "generatedAt": "2027-01-01T12:04:23Z",
+  "defaultIntervalHours": 24,
+  "presetHours": [1, 2, 4, 6, 8, 10, 12, 24, 48, 72, 168],
+  "customRangeHours": { "min": 1, "max": 720, "integerOnly": true },
+  "verifiedInAutomatedTest": "tests/v112-phase2-perf-and-scheduler.test.ts",
+  "scenarios": {
+    "defaultRolling24h": "PASS",
+    "allPresetIntervals": "PASS",
+    "customIntervalValidation": "PASS",
+    "disabledSchedulingZeroCalls": "PASS",
+    "noUnsolicitedStartupCheck": "PASS",
+    "singleOverdueCatchUp": "PASS",
+    "concurrentLivePidLockBlocksDuplicate": "PASS",
+    "staleDeadPidLockRecovery": "PASS",
+    "failureBackoffNoRetryInsideInterval": "PASS",
+    "backwardClockJumpClamp": "PASS",
+    "legacyPolicyMigrationTo24h": "PASS",
+    "autoInstallNeverSilentlyEnabled": "PASS"
+  },
+  "uiUpdated": {
+    "file": "views/updates/index.njk",
+    "replacedText": "Automatically check for updates every 5 minutes",
+    "newText": "Automatically check for updates + interval selector + status/last/next summary"
+  }
+}

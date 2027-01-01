@@ -1,0 +1,239 @@
+{
+  "generatedAt": "2027-01-01T11:56:32.363Z",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin arm64",
+  "scryptParams": {
+    "algorithm": "scrypt",
+    "N": 16384,
+    "r": 8,
+    "p": 1,
+    "keylen": 64,
+    "maxmemBytes": 67108864,
+    "memoryPerOpMiB": 16
+  },
+  "targetAuthP95Ms": 20,
+  "feasibleBelow20msWithCurrentScrypt": false,
+  "stagesMs": {
+    "rateLimitCheck": {
+      "count": 100,
+      "minMs": 0.023,
+      "avgMs": 0.03,
+      "p50Ms": 0.029,
+      "p95Ms": 0.043,
+      "p99Ms": 0.048,
+      "maxMs": 0.048
+    },
+    "userLookup": {
+      "count": 100,
+      "minMs": 0.009,
+      "avgMs": 0.011,
+      "p50Ms": 0.011,
+      "p95Ms": 0.015,
+      "p99Ms": 0.025,
+      "maxMs": 0.025
+    },
+    "scryptVerifyValid": {
+      "count": 100,
+      "minMs": 17.28,
+      "avgMs": 17.799,
+      "p50Ms": 17.692,
+      "p95Ms": 18.943,
+      "p99Ms": 19.517,
+      "maxMs": 19.517
+    },
+    "scryptVerifyWrong": {
+      "count": 30,
+      "minMs": 17.277,
+      "avgMs": 17.535,
+      "p50Ms": 17.572,
+      "p95Ms": 17.804,
+      "p99Ms": 17.841,
+      "maxMs": 17.841
+    },
+    "scryptVerifyDummy": {
+      "count": 30,
+      "minMs": 17.297,
+      "avgMs": 17.559,
+      "p50Ms": 17.527,
+      "p95Ms": 17.96,
+      "p99Ms": 18.011,
+      "maxMs": 18.011
+    },
+    "sessionCreate": {
+      "count": 100,
+      "minMs": 0.269,
+      "avgMs": 0.339,
+      "p50Ms": 0.333,
+      "p95Ms": 0.377,
+      "p99Ms": 1.093,
+      "maxMs": 1.093
+    },
+    "lastLoginUpdate": {
+      "count": 100,
+      "minMs": 0.157,
+      "avgMs": 0.201,
+      "p50Ms": 0.199,
+      "p95Ms": 0.224,
+      "p99Ms": 0.494,
+      "maxMs": 0.494
+    },
+    "auditLog": {
+      "count": 100,
+      "minMs": 0.256,
+      "avgMs": 0.326,
+      "p50Ms": 0.32,
+      "p95Ms": 0.439,
+      "p99Ms": 0.696,
+      "maxMs": 0.696
+    },
+    "rateLimitRecordSuccess": {
+      "count": 100,
+      "minMs": 0.331,
+      "avgMs": 0.441,
+      "p50Ms": 0.428,
+      "p95Ms": 0.519,
+      "p99Ms": 1.526,
+      "maxMs": 1.526
+    },
+    "sessionValidate": {
+      "count": 100,
+      "minMs": 0.042,
+      "avgMs": 0.056,
+      "p50Ms": 0.053,
+      "p95Ms": 0.074,
+      "p99Ms": 0.121,
+      "maxMs": 0.121
+    },
+    "sessionRevoke": {
+      "count": 30,
+      "minMs": 0.167,
+      "avgMs": 0.211,
+      "p50Ms": 0.216,
+      "p95Ms": 0.26,
+      "p99Ms": 0.325,
+      "maxMs": 0.325
+    },
+    "totalValidSuperAdmin": {
+      "count": 100,
+      "minMs": 18.53,
+      "avgMs": 19.149,
+      "p50Ms": 19.036,
+      "p95Ms": 20.206,
+      "p99Ms": 21.605,
+      "maxMs": 21.605
+    },
+    "totalValidAppAdmin": {
+      "count": 30,
+      "minMs": 18.542,
+      "avgMs": 19.792,
+      "p50Ms": 18.84,
+      "p95Ms": 31.161,
+      "p99Ms": 33.306,
+      "maxMs": 33.306
+    },
+    "totalWrongPassword": {
+      "count": 30,
+      "minMs": 17.588,
+      "avgMs": 17.966,
+      "p50Ms": 17.998,
+      "p95Ms": 18.382,
+      "p99Ms": 18.388,
+      "maxMs": 18.388
+    },
+    "totalUnknownEmail": {
+      "count": 30,
+      "minMs": 17.656,
+      "avgMs": 17.974,
+      "p50Ms": 17.945,
+      "p95Ms": 18.417,
+      "p99Ms": 18.479,
+      "maxMs": 18.479
+    }
+  },
+  "scryptThreadpoolMatrix": [
+    {
+      "uvThreadpoolSize": 4,
+      "concurrency": 1,
+      "totalOps": 16,
+      "wallMs": 282.02,
+      "rps": 56.73,
+      "count": 16,
+      "minMs": 17.331,
+      "avgMs": 17.617,
+      "p50Ms": 17.572,
+      "p95Ms": 17.957,
+      "p99Ms": 17.957,
+      "maxMs": 17.957
+    },
+    {
+      "uvThreadpoolSize": 4,
+      "concurrency": 4,
+      "totalOps": 16,
+      "wallMs": 81.36,
+      "rps": 196.66,
+      "count": 16,
+      "minMs": 19.389,
+      "avgMs": 20.002,
+      "p50Ms": 19.804,
+      "p95Ms": 21.56,
+      "p99Ms": 21.56,
+      "maxMs": 21.56
+    },
+    {
+      "uvThreadpoolSize": 4,
+      "concurrency": 8,
+      "totalOps": 16,
+      "wallMs": 79.94,
+      "rps": 200.16,
+      "count": 16,
+      "minMs": 19.479,
+      "avgMs": 29.733,
+      "p50Ms": 38.697,
+      "p95Ms": 40.378,
+      "p99Ms": 40.378,
+      "maxMs": 40.378
+    },
+    {
+      "uvThreadpoolSize": 4,
+      "concurrency": 16,
+      "totalOps": 16,
+      "wallMs": 80.35,
+      "rps": 199.13,
+      "count": 16,
+      "minMs": 19.741,
+      "avgMs": 49.94,
+      "p50Ms": 58.477,
+      "p95Ms": 80.219,
+      "p99Ms": 80.219,
+      "maxMs": 80.219
+    },
+    {
+      "uvThreadpoolSize": 8,
+      "concurrency": 8,
+      "totalOps": 16,
+      "wallMs": 59.78,
+      "rps": 267.66,
+      "count": 16,
+      "minMs": 19.63,
+      "avgMs": 25.853,
+      "p50Ms": 27.005,
+      "p95Ms": 30.757,
+      "p99Ms": 30.757,
+      "maxMs": 30.757
+    },
+    {
+      "uvThreadpoolSize": 10,
+      "concurrency": 10,
+      "totalOps": 20,
+      "wallMs": 61.99,
+      "rps": 322.66,
+      "count": 20,
+      "minMs": 24.211,
+      "avgMs": 28.049,
+      "p50Ms": 27.888,
+      "p95Ms": 31.184,
+      "p99Ms": 31.184,
+      "maxMs": 31.184
+    }
+  ]
+}
