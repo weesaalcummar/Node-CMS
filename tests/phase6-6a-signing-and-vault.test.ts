@@ -200,7 +200,7 @@ test('AUD-01 (Runtime): GitReleaseService verifies RELEASE-CHECKSUMS.sig & rejec
   const { ConfigStore } = await import('../src/config/config-store.js');
   const { createAppPaths } = await import('../src/core/paths.js');
   const { CMS_VERSION, PRODUCT_ID } = await import('../src/core/constants.js');
-  const [maj, min, pat] = CMS_VERSION.split('.').map(Number);
+  const [maj = 1, min = 1, pat = 0] = CMS_VERSION.split('.').map(Number);
   const nextVer = `${maj}.${min}.${pat + 1}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-p66a-grs-'));
   const bareRepo = path.join(tmpDir, 'remote.git');
