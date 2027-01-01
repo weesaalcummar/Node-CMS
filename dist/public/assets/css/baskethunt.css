@@ -1357,16 +1357,29 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   display: flex;
   flex-direction: column;
   gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .bh-dropzone {
-  border: 1.5px dashed var(--border-strong);
-  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--border-strong, #cbd5e1);
+  border-radius: var(--radius-md, 10px);
   padding: 24px 18px;
   text-align: center;
-  background: var(--bg-subtle);
+  background: var(--bg-subtle, #f8fafc);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .bh-dropzone-compact {
@@ -1374,15 +1387,28 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 }
 
 .bh-dropzone.dragover,
+.bh-dropzone.is-dragover,
 .bh-dropzone:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--accent, #ff6b00);
+  background: var(--accent-soft, rgba(255, 107, 0, 0.04));
+}
+
+.bh-dropzone:focus-visible,
+.bh-dropzone:focus-within {
+  border-color: var(--accent, #ff6b00);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.16);
+}
+
+.bh-dropzone.is-dragover {
+  box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.14);
 }
 
 .bh-dropzone.has-file {
+  align-items: stretch;
   border-style: solid;
-  border-color: var(--accent-border);
-  background: var(--bg-surface);
+  border-color: var(--accent-border, rgba(16, 185, 129, 0.55));
+  background: var(--bg-surface, #ffffff);
   text-align: left;
   padding: 10px 12px;
 }
@@ -1406,12 +1432,19 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-primary);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .bh-dropzone-selected {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
 }
 
 .bh-dropzone-thumb {
@@ -1421,22 +1454,60 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   border: 1px solid var(--border-hairline);
   background: #ffffff;
   object-fit: contain;
-  flex-shrink: 0;
+  flex: 0 0 38px;
   padding: 2px;
+  box-sizing: border-box;
 }
 
 .bh-dropzone-filemeta {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .bh-dropzone-filename {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-primary);
-  white-space: nowrap;
+}
+
+.bh-dropzone-filename-base {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bh-dropzone-filename-ext {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.bh-dropzone-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 520px) {
+  .bh-dropzone-selected {
+    flex-wrap: wrap;
+  }
+
+  .bh-dropzone-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 2px;
+  }
 }
 
 .bh-upload-actions {
@@ -1444,6 +1515,7 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Branding Slot Cards */
@@ -3808,39 +3880,6 @@ svg {
   align-items: start;
 }
 
-.bh-dropzone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 36px 24px;
-  border: 2px dashed var(--border-strong, #cbd5e1);
-  border-radius: var(--radius-md, 10px);
-  background: var(--bg-canvas, #f8fafc);
-  cursor: pointer;
-  text-align: center;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-
-.bh-dropzone:hover,
-.bh-dropzone:focus-within {
-  border-color: var(--accent, #ff6b00);
-  background: rgba(255, 107, 0, 0.03);
-}
-
-.bh-dropzone.is-dragover {
-  border-color: var(--accent, #ff6b00);
-  background: rgba(255, 107, 0, 0.07);
-  box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.14);
-}
-
-.bh-dropzone.has-file {
-  border-style: solid;
-  border-color: rgba(16, 185, 129, 0.55);
-  background: rgba(16, 185, 129, 0.04);
-}
-
 .bh-dropzone-icon {
   display: inline-flex;
   align-items: center;
@@ -3860,12 +3899,7 @@ svg {
 .bh-dropzone-icon svg {
   width: 22px;
   height: 22px;
-}
-
-.bh-dropzone-title {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--text-primary);
+  margin: 0;
 }
 
 .bh-dropzone-sub {
@@ -3878,6 +3912,9 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--bg-surface);
@@ -3888,6 +3925,19 @@ svg {
   margin-top: 2px;
 }
 
+.bh-dropzone-file .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bh-dropzone-file .bh-hint {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .bh-dropzone-clear {
   background: transparent;
   border: none;
@@ -3896,6 +3946,7 @@ svg {
   padding: 0 2px;
   font-size: 14px;
   line-height: 1;
+  flex: 0 0 auto;
 }
 
 .bh-dropzone-clear:hover {

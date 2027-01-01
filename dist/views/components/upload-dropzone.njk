@@ -37,11 +37,15 @@
           <img :src="previewUrl" alt="Selected file preview" class="bh-dropzone-thumb" />
         </template>
         <div class="bh-dropzone-filemeta">
-          <div class="bh-dropzone-filename mono" x-text="fileName"></div>
+          <div class="bh-dropzone-filename mono" :title="fileName" :aria-label="'Selected file: ' + fileName">
+            <span class="bh-dropzone-filename-base" x-text="fileBase"></span><span class="bh-dropzone-filename-ext" x-show="fileExt" x-text="fileExt"></span>
+          </div>
           <div class="bh-hint tabular" x-text="fileSize"></div>
         </div>
-        <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="pick()">Change</button>
-        <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="clearFile()" aria-label="Remove selected file">{{ icon('x') }}</button>
+        <div class="bh-dropzone-actions">
+          <button type="button" class="bh-btn bh-btn-secondary bh-btn-sm" @click="pick()">Change</button>
+          <button type="button" class="bh-btn bh-btn-soft bh-btn-sm" @click="clearFile()" aria-label="Remove selected file" title="Remove selected file">{{ icon('x') }}</button>
+        </div>
       </div>
     </template>
   </div>

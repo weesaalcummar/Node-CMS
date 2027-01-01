@@ -1,8 +1,8 @@
 bc3b72bfcab3ae2ca0f85f4eacc214819729d2ad609bb4037417d40dd9f08176  ./.env.example
 fc69068495254e6b21ed69db59398e13c3319ee45766205aaf23ca65281fbabc  ./.gitignore
-655c3810574e2d99d73abd3805b765dc5d5bc022f189e8179f6a308038950733  ./BUILD-INFO.json
-0ac781ef86cd045fce13b7e76f2f1d72356fa3314ff080d0a9c66d4bc41f8b7f  ./DEPLOYMENT.md
-0586123600ce6a745f0312d81d20d7d694fe8778dfff129f20e6aa374ae0d200  ./VERSION
+71ed07e0bdc5113415d87b55d8b6060168e7ba829d9f34df7a023deff3f5cbc1  ./BUILD-INFO.json
+82753a76c68569ba71dd1e8b3776bf1b326956ea66e8929e08f2c64c34bcc032  ./DEPLOYMENT.md
+17cc15d1cae95587e959b03abb6dd755c48fefcbff0f3a5f7a06c70aab87cc2e  ./VERSION
 cabb0f3f7dc7c0bd4d1e7e94e2c3fc47276a69a1590511f93f6b4fda1c87cacd  ./app.cjs
 1c6294e7e9f61d66217c2d9f622fe13fe8ce3a201f798273a3e8614341f90b74  ./bootstrap/supervisor.mjs
 7515a9be0faa3a60343a4c9bc2613222c21394e0599fd7a86278d2edf9bb8f41  ./deploy/systemd/baskethunt-updater.service
@@ -20,7 +20,7 @@ d3fca1a8299ba80a9e90665907f632258ea99c95bf37a6706c006711a4c9a7e2  ./dist/migrati
 85e0e8c0684559ba211a32eb8214b727411a776e62658401af3876674f9666fb  ./dist/migrations/0011_plugin_center_foundation.js
 770d1d2f2870fb60054d565076920f5f6011f757731b54ef18c4b27e6ecdddfc  ./dist/migrations/0012_plugin_hardening.js
 7673b10c4f0377d296e822e99531a2d58044de7ff5ba16988fc088608395dabb  ./dist/migrations/0013_audit_event_created_index.js
-729196c377c1c337a3deb9fda23f114eff1ac1a0b38fba47cd2dc7b5d5f4bac0  ./dist/public/assets/css/baskethunt.css
+849dc90c7bd078d0a7bb34890f8df0b60e761e734c5ba507daaa22bd66daf241  ./dist/public/assets/css/baskethunt.css
 0c1ed748c5981ccb7747a2e3e68da804ae1af03a5da16f62ed857af6b9fa6bde  ./dist/public/assets/images/brand/site-icon-128.png
 717dc2e536dbb164bf5adafbec6aa0ea9b9200afc9ed6954b1e0b0c1e96514b6  ./dist/public/assets/images/brand/site-icon-128.webp
 dd5fc086fac8505ec657d309c04eda055f8f5b4b078bc313ae8f4eaca14c1299  ./dist/public/assets/images/brand/site-icon-16.png
@@ -44,7 +44,7 @@ ee2d3bd37fc2b8900cbb5e478002950d256f30733a571ecb12d16a38233ad424  ./dist/public/
 dc3d6cc2365016f19116ee91616ac805db77f34bd5de51a0fc5f1e6874ce1b82  ./dist/public/assets/images/brand/web-logo.png
 1996970f13c68b8810eb9464a211f6acf3dfd5d5f72463737f414fc20decae80  ./dist/public/assets/images/brand/web-logo.webp
 ec12bbfe1107631b4947819a300ba3a10d648ce440902b66e791f97c044c23fe  ./dist/public/assets/js/alpine.min.js
-30877936d7186965ebfa9824b657b8206662ff37757afcaa08987b72f1738ecc  ./dist/public/assets/js/cms.js
+cf068e6fae1a3a0595558d1b4bc200e9f1790ff3f1f9ff253400950f77344c3f  ./dist/public/assets/js/cms.js
 d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  ./dist/public/assets/js/htmx.min.js
 78235b308273e1a02f60c9ec4d013ff85e4657d895ea9e612d44137b3626889c  ./dist/src/auth/auth-routes.js
 fe2c8b5a2e820cffadd6273124686ae63ae0fe2ae2cece9b09ce358b4af772da  ./dist/src/auth/password.js
@@ -56,7 +56,7 @@ f8dbc92ebf722729de98738c8652086cff618ff430401009d10b6bde0f3c2056  ./dist/src/con
 8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881  ./dist/src/core/app-context.js
 c41eaf7542bc1539dba648bf71f05d725353f6355df2819329e468026b76374a  ./dist/src/core/app-factory.js
 10a5e0bcb09ca32412212e41f21b9f68c38396e5c266e3b5832c2388a462c225  ./dist/src/core/bounded-cache.js
-d9f7ffb9906d69eba64270ce0501f14230733da3bffe835aad8423bc601baddd  ./dist/src/core/constants.js
+42a5a000c5cb094491096dc8a3c847254a5287d0f7fa3bc9e070c1ae9a2d00d0  ./dist/src/core/constants.js
 8bd2fcf6dffcb379eed1cfbda4b6e57808f06c9f224f2eedf2b5bb59b55ccef9  ./dist/src/core/errors.js
 f81da73b83d8cccd854cf90c19cae68fa9b1537dc99f3905f901d24edfd92950  ./dist/src/core/health-service.js
 cc54d859861218f5390658ac6112c07db56be8bb98dd74a1ab9ee6dffa02ba9f  ./dist/src/core/logger.js
@@ -135,7 +135,7 @@ ee332a238129095981c34d66c69487508d66b2dc3c7740c73571d4663773519b  ./dist/src/uti
 c2fe7039cbdf14b6143d8e11e58492ba3777bc022d0e74e897faf16fd9497500  ./dist/views/auth/login.njk
 6779efbb4f2d3ec452094d4cb530867f732e4a160cac21bd2b2d9fc4cf461eec  ./dist/views/auth/mfa.njk
 06825e420cbbad7a5766225e4d90928d84f1c39243e39ed50efe66d400457cb0  ./dist/views/components/icons.njk
-162aa4a8bf2b1ac147c0d9ed43343d6e3ed5191686fe4e4da8295bb5ba11c840  ./dist/views/components/upload-dropzone.njk
+a7876f88c60ae2e94b902433cb0dd1c8e4710542662e323375aceb034d3fe506  ./dist/views/components/upload-dropzone.njk
 2a6b885142cde8464aa56f7762a4464314db0e9d99f30a05a4cb7017f96deab2  ./dist/views/dashboard/index.njk
 a48f060d6914d0200ea3affd9320b9a048c11d2cba1f83b5cde3fe5f3b394d89  ./dist/views/dashboard/profile.njk
 35c66d3bc9cd921445cd71238b985f13f5146b494adba62f36413299e8fe5568  ./dist/views/dashboard/settings.njk
@@ -146,7 +146,7 @@ fd0fcdcd181767264b3fbefe42fe192c965d4319a2303fe2ed72d4be25f3caf3  ./dist/views/e
 7b00d227ec5e1ebebad1bc197183c688fd6a3ca9a801d7abf8a2c433268c8ec5  ./dist/views/enterprise/migrations.njk
 d6d64b17858ad5f223bfb171ddd2a9d0311034e4a37119de82b0dd4a21be5b0f  ./dist/views/enterprise/operating-mode.njk
 205a179fccf25d860d4cad8ce31f1c3a51cfbe38b7f428d2f47fb34efcf11eab  ./dist/views/enterprise/organization-profile.njk
-356d2a7f5bd9d85c142cc9fb1987d11301c07460f13d944aed8aba3416d6393d  ./dist/views/enterprise/plugins.njk
+776debf57e0e34eb553d57a5e14d89177d0bf43efb6c2f0a71ff6aa27aa82467  ./dist/views/enterprise/plugins.njk
 7ab8da24a90375887328a30046d73366f7a4463f34602a6159ba8f6dd45127ad  ./dist/views/enterprise/secrets.njk
 0fc1b31eadbe50e98ced291094cba5a9d1cec73e509b625b5caa193c0b968dc4  ./dist/views/enterprise/security.njk
 687de91de82de1d904da1b6b68194928bd9b60893fad8e5f2c995e397fa162b7  ./dist/views/enterprise/tenant-panel.njk
@@ -166,14 +166,14 @@ d576c3b2faadd6d4a0cbb444bd5c6489a01855a981542a99e4aa3ffa4aa6387e  ./dist/views/m
 50e560909272d2e5112ea37bdeaf52dc56bd1cd12784d90700724dcf856b1a26  ./dist/views/modules/detail.njk
 40768e58d1ad6204c64ff6d026bf90d7318329e58e0ada25e01c68b04d50f1f3  ./dist/views/modules/index.njk
 270ca54b5b1c88219b637d1528aff21f47b53dc026c23026daa85d5324381147  ./dist/views/public/gateway.njk
-6712b0befcf73a069e5e7cd954f9d1932ed3770f16ffd8d62ebf9c65eff6d0b2  ./dist/views/updates/index.njk
+cf925169c1f4548e0d4b9618648f3eaa04df330dcb1abe6a6c87b96185d0f440  ./dist/views/updates/index.njk
 43bf899a13514fa28120902453af0dbf3c43f46d9b1f3da96fd32ca4bec9371b  ./dist/views/updates/partials/job-progress.njk
 70113ea946dddabb30b062a066d790431216243adeffa95cbd45b9ebe994c481  ./dist/views/updates/partials/package-error.njk
 c18f55e60304d1bcf60ef3523bd4a205373d8c97bc237b6c02546ff49c46e7b2  ./dist/views/updates/partials/staged-package.njk
 c63391d963859085a238636527f4ee1b8f5974dcf0e4d4c5cba7890d4daf34c5  ./dist/views/updates/security.njk
 9fb9864f0691a64dea76c9bb69211b74e4bf62b5f458a8acd414734471e621cb  ./ecosystem.config.cjs
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./log/stderr.log
-fb10560b7efc606880b64dd8d33c227f2038371af0c78c4a49949e96c471927f  ./node_modules/.package-lock.json
+2314c356ac73bfd4b8e6f0e22503356da057f6ef73a83fc413bb242143517b2b  ./node_modules/.package-lock.json
 e173bffc6cde613d3e6d06e49f2b1d05385cb02aa68c4931656b5b051ab649dd  ./node_modules/@fastify/accept-negotiator/.gitattributes
 fed0703d37709ec385b507e8e826709f94c3d72c8804487f918d16b862a265bb  ./node_modules/@fastify/accept-negotiator/.github/dependabot.yml
 ce408e754858b6cc2ed3ba2066f1dcf7b0cd499ffbf2352c3d4b01c1ac6d22e7  ./node_modules/@fastify/accept-negotiator/.github/workflows/ci.yml
@@ -4784,9 +4784,9 @@ e954d72f6cb37823e76f2d38fb3a754ad5f7ee8848911c6503d797c3479ccc8a  ./node_modules
 47deebf947c136a77a88afb2e1d45b538c1050d12299c2860bd93178eb074a68  ./node_modules/zod/v4/mini/schemas.d.ts
 5614339bbec6b9be13ed1809e1215fe44d78e99f5f0eee848c0bb3b25dc1c9b6  ./node_modules/zod/v4/mini/schemas.js
 3e3125b5a537a24c3632c1c5c09640ce7bcb3935901b127ad8ae3c37a27f133f  ./node_modules/zod/v4/package.json
-41e19dcf027ac5fbcf662e595b266a66b3a2038f0e95292b019864a47f4ae0c1  ./package-lock.json
-5b09362dfa819d69a3fa9078898f0e6ef3530171df3c62442114433e2597aca2  ./package.json
-d6d209605d4814c67a8665ced29eaad6518c4d975aece6e342434cbcaf60ce6a  ./release-metadata.json
+a7f7084d36e739d2b9f4976a14259a12ca116b8fc951e8dc3eae617e7effacc1  ./package-lock.json
+40d6a1d6274e3d783532cd21e8350fba785c37f6771dfbad19f1a61a3ac829f9  ./package.json
+eac1437a62580900825f87a1aff668875fe0d3aa9b0dbc85422abda3ed012f71  ./release-metadata.json
 47b836b163825932d112f7a3f29df43a6f88b7397d41f562521c1642ac4d201b  ./scripts/bhcms
 f9869671df56f09c5bdd155d592d945e0d711af54e47b9f36d523b0dad97b126  ./scripts/migrate-private-to-shared.mjs
 ea41095e45b0e8e3363c858536e18b7a1372bda0e217c44442520ea480f755f4  ./scripts/setup-server.sh
