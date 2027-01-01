@@ -36,7 +36,11 @@ const EMBEDDED_CONFIG = {
   "product": "baskethunt-cms",
   "channel": "stable",
   "manifestUrl": "",
-  "allowedOrigins": [],
+  "allowedOrigins": [
+    "https://api.github.com",
+    "https://github.com",
+    "https://objects.githubusercontent.com"
+  ],
   "publicKeyPem": "",
   "publicKeyId": "",
   "maxArchiveBytes": 262144000,
@@ -214,6 +218,20 @@ function releaseLock() {
 // ---------------------------------------------------------------------------
 // Effective configuration (embedded defaults + optional safe env overrides)
 // ---------------------------------------------------------------------------
+function readProtectedAuthToken() {
+  const envToken = (process.env.BH_BOOTSTRAP_AUTH_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  if (envToken) return envToken;
+  const authFile = path.join(CONFIG_DIR, 'bootstrap-auth.json');
+  if (fs.existsSync(authFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+      const tok = String(parsed.githubToken || parsed.authToken || parsed.token || '').trim();
+      if (tok) return tok;
+    } catch {}
+  }
+  return '';
+}
+
 function getEffectiveConfig() {
   const manifestUrl = (process.env.BH_BOOTSTRAP_MANIFEST_URL || EMBEDDED_CONFIG.manifestUrl || '').trim();
   const envOrigins = (process.env.BH_BOOTSTRAP_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -235,7 +253,7 @@ function getEffectiveConfig() {
     minFreeDiskBytes,
     maxRetries: EMBEDDED_CONFIG.maxRetries,
     allowLoopbackHttp,
-    authToken: (process.env.BH_BOOTSTRAP_AUTH_TOKEN || '').trim(),
+    authToken: readProtectedAuthToken(),
   };
 }
 
@@ -254,7 +272,7 @@ function assertAllowedUrl(rawUrl, cfg) {
 // ---------------------------------------------------------------------------
 // Network fetch with bounded retries, redirect allowlist check & progress
 // ---------------------------------------------------------------------------
-function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress } = {}, redirectsLeft = 5) {
+function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress, stripAuth = false } = {}, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -264,7 +282,7 @@ function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress } = {}, re
     }
     const client = parsed.protocol === 'https:' ? https : http;
     const headers = { 'user-agent': 'BasketHunt-Bootstrap/1.1.10' };
-    if (cfg.authToken) {
+    if (cfg.authToken && !stripAuth) {
       headers.authorization = `Bearer ${cfg.authToken}`;
     }
     const req = client.get(parsed, { headers, timeout: 30000 }, (res) => {
@@ -273,7 +291,9 @@ function downloadToFile(urlStr, destPath, cfg, { maxBytes, onProgress } = {}, re
         res.resume();
         if (redirectsLeft <= 0) return reject(new Error('Too many redirects while downloading release.'));
         const nextUrl = new URL(res.headers.location, parsed).toString();
-        return downloadToFile(nextUrl, destPath, cfg, { maxBytes, onProgress }, redirectsLeft - 1).then(resolve, reject);
+        const crossOrigin = new URL(nextUrl).origin !== parsed.origin;
+        // Strip Authorization on cross-origin redirects (e.g. GitHub -> objects.githubusercontent.com pre-signed URLs)
+        return downloadToFile(nextUrl, destPath, cfg, { maxBytes, onProgress, stripAuth: stripAuth || crossOrigin }, redirectsLeft - 1).then(resolve, reject);
       }
       if (code !== 200) {
         res.resume();

@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "treeDir": "/tmp/bh-v1110-val-wowGow/prod",
+  "filesHashed": 4772,
+  "symlinks": 0,
+  "keyId": "8bbd62b1781bcbf7",
+  "signatureFile": "RELEASE-SIGNATURE.sig",
+  "checksumsFile": "RELEASE-CHECKSUMS.sha256",
+  "checksumsSignatureFile": "RELEASE-CHECKSUMS.sig"
+}

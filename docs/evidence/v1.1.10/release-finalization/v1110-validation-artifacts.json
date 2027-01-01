@@ -1,0 +1,22 @@
+{
+  "generatedAt": "2027-01-01T08:32:55.714Z",
+  "version": "1.1.10",
+  "note": "Signed with ephemeral test keypair deleted immediately after verification. NOT for customer distribution.",
+  "productionTree": {
+    "totalFiles": 4775,
+    "signedChecksums": 4772,
+    "symlinks": 0,
+    "stderrBytes": 0,
+    "privateKeys": 0
+  },
+  "freshInstallZip": {
+    "name": "BasketHunt-CMS-v1.1.10-linux-x64.zip",
+    "sizeBytes": 18239240,
+    "sha256": "6c1792a724dd9d04ab1b0a71a84cd42ca120df5d3ac15fc2f5532ea33064592e"
+  },
+  "updateZip": {
+    "name": "BasketHunt-CMS-v1.1.10-update.zip",
+    "sizeBytes": 18333695,
+    "sha256": "2f2e268f284d3d9b806ca593617df7dc5b832629108b86babb104ab5c4f86564"
+  }
+}

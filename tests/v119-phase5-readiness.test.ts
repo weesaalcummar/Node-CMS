@@ -74,12 +74,12 @@ test('Phase 5 Readiness: CMS update compatibility gate blocks incompatible insta
       return z;
     };
 
-    const z1 = await makeZip('bh-compat-only', '1.1.9');
+    const z1 = await makeZip('bh-compat-only', CMS_VERSION);
     const st1 = await svc.verifyAndStageZip(z1);
     await svc.installStagedPackage({ stagedId: st1.stagedId, actorEmail: 'admin@baskethunt.local' });
 
     assert.equal(CMS_VERSION, JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version);
-    assert.equal(checkCmsCompatibility(svc, '1.1.9').compatible, true);
+    assert.equal(checkCmsCompatibility(svc, CMS_VERSION).compatible, true);
     const blocked = checkCmsCompatibility(svc, '2.0.0');
     assert.equal(blocked.compatible, false);
     assert.equal(blocked.incompatible.length, 1);

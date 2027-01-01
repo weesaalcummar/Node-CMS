@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "privateKeyPath": "/tmp/bh-v1110-keys-dOeFgo/release-signing.priv.pem",
+  "publicKeyPath": "/tmp/bh-v1110-keys-dOeFgo/release-signing.pub.pem",
+  "keyId": "8bbd62b1781bcbf7",
+  "fingerprintSha256": "8bbd62b1781bcbf70987addb0f4006cb9a1fa6e81e08da049f146a891d2fe1b6"
+}
