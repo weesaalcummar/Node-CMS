@@ -6,16 +6,16 @@
 
   <!-- Horizontal Tab Bar with Orange Active Underline -->
   <div class="bh-tabs-bar" role="tablist" aria-label="Update Center Sections">
-    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'install' }" @click="activeTab = 'install'">
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'install'" :class="{ active: activeTab === 'install' }" @click="activeTab = 'install'">
       {{ icon('upload') }}
       <span>Overview &amp; Available Updates</span>
     </button>
-    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'history'" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
       {{ icon('clock') }}
       <span>Update History &amp; Rollback</span>
       <span class="bh-tab-count">{{ history.length + backups.length }}</span>
     </button>
-    <button type="button" role="tab" class="bh-tab-btn" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'recovery'" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
       {{ icon('database') }}
       <span>Diagnostics &amp; Logs</span>
     </button>
@@ -596,7 +596,7 @@
                   </div>
                   <div class="bh-hint">{{ b.created_at | datefmt(timezone) }}</div>
                 </td>
-                <td class="mono">v{{ b.version }}</td>
+                <td class="mono">{% if b.version %}v{{ b.version }}{% else %}<span class="bh-hint">Unknown</span>{% endif %}</td>
                 <td class="num">{{ b.sizeFormatted }}</td>
                 <td class="num">
                   <div style="display:inline-flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
@@ -616,7 +616,7 @@
                       <span>Restore</span>
                     </button>
                     {% if not b.isProtected %}
-                    <form method="post" action="/super-admin/updates/backups/{{ b.backup_id }}/delete" style="margin:0;">
+                    <form method="post" action="/super-admin/updates/backups/{{ b.backup_id }}/delete" style="margin:0;" data-confirm-title="Delete Backup Snapshot" data-confirm="Delete backup {{ b.backup_id }} ({{ ('v' + b.version) if b.version else 'Unknown version' }})? This cannot be undone." data-confirm-label="Delete Backup">
                       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
                       <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Delete</button>
                     </form>

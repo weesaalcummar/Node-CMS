@@ -241,6 +241,8 @@
                 {% if item.width and item.height %}width="{{ item.width }}" height="{{ item.height }}"{% endif %}
                 loading="lazy"
                 decoding="async"
+                data-fallback-src="/assets/img/brand/favicon-32.png"
+                style="{% if item.source_context == 'branding' or item.source_context == 'logo' %}object-fit:contain; padding:8px;{% else %}object-fit:cover;{% endif %}"
               />
               {% elif item.isVideo %}
               <div class="bh-media-thumb-icon">{{ icon('video') }}<span>VIDEO</span></div>
@@ -270,7 +272,11 @@
       {% else %}
       <section class="bh-panel">
         <div class="bh-empty">
-          No media files matched your filter for <strong>{{ activeTenant.name }}</strong>. Click <strong>Add Media File</strong> to upload images, videos, documents, or archives.
+          {% if searchQuery or typeFilter or sourceFilter %}
+            No media files matched your current filter for <strong>{{ activeTenant.name }}</strong>. <a href="/media" class="bh-link-orange">Clear filters</a>.
+          {% else %}
+            No media files uploaded yet for <strong>{{ activeTenant.name }}</strong>. Click <strong>Add Media File</strong> above to upload images, videos, documents, or archives.
+          {% endif %}
         </div>
       </section>
       {% endif %}

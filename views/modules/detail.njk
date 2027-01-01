@@ -593,7 +593,8 @@
           <form method="post" action="/super-admin/modules/storage/migration/rollback" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Roll Back Migration</button></form>
           {% endif %}
           <form method="post" action="/super-admin/modules/storage/reconcile" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Reconcile Storage</button></form>
-          <form method="post" action="/super-admin/modules/storage/lifecycle" style="margin:0;"><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm">{{ icon('lock') }}<span>Remove Local</span></button></form>
+          <form method="post" action="/super-admin/modules/storage/lifecycle" style="margin:0;" {% if mod.removal_unlocked %}data-confirm-title="Remove Local Storage Provider" data-confirm="Remove the local storage provider? Ensure all tenant files are migrated and verified on the active provider first." data-confirm-label="Remove Local"{% endif %}><input type="hidden" name="_csrf" value="{{ csrfToken }}" /><button type="submit" name="action" value="remove" class="bh-btn bh-btn-danger bh-btn-sm" {% if not mod.removal_unlocked %}disabled aria-disabled="true" title="Removal locked until all prerequisites and cloud migration checks pass."{% endif %}>{{ icon('lock') }}<span>Remove Local</span></button></form>
+          {% if not mod.removal_unlocked %}<span class="bh-hint" style="margin:0;">Removal is locked until all prerequisite checks pass and central/cloud storage is verified.</span>{% endif %}
         </div>
       </div>
     </section>

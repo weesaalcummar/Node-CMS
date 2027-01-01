@@ -946,14 +946,15 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 .bh-kv-key { color: var(--text-muted); }
 .bh-kv-val { color: var(--text-primary); font-weight: 600; text-align: right; word-break: break-word; }
 
-/* Horizontal Tabs Bar (Update Center — Reference Screenshot 3) */
+/* Horizontal Tabs Bar (Update Center & Plugin Center) */
 .bh-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 6px 20px;
   border-bottom: 1px solid var(--border-hairline);
   margin-bottom: 18px;
-  overflow-x: auto;
+  overflow-x: visible;
 }
 
 .bh-tab-btn {
@@ -1111,7 +1112,12 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 }
 
 .bh-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
-.bh-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.bh-btn:disabled,
+.bh-btn[aria-disabled="true"] {
+  opacity: 0.72;
+  filter: saturate(0.6);
+  cursor: not-allowed;
+}
 
 .bh-btn-primary {
   background: var(--accent);
@@ -1516,6 +1522,91 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Accessible Show/Hide wrapper for secret & password inputs */
+.bh-secret-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.bh-secret-wrap > input.bh-input,
+.bh-secret-wrap > input[type="password"],
+.bh-secret-wrap > input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  padding-right: 58px;
+}
+
+.bh-secret-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 1px solid var(--border-hairline, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+  color: var(--text-secondary, #475569);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.bh-secret-toggle:hover {
+  color: var(--text-primary, #0f172a);
+  border-color: var(--border-strong, #cbd5e1);
+}
+
+.bh-secret-toggle:focus-visible {
+  outline: 2px solid var(--accent, #ff6b00);
+  outline-offset: 1px;
+}
+
+/* Centralized accessible confirmation modal */
+.bh-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.bh-confirm-dialog {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  border: 1px solid var(--border-strong, #cbd5e1);
+  border-radius: var(--radius-md, 10px);
+  padding: 22px 24px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.bh-confirm-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.bh-confirm-body {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary, #475569);
+}
+
+.bh-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* Branding Slot Cards */

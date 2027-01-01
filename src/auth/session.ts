@@ -26,10 +26,29 @@ export interface ActiveSession {
   adminUpdatedAt?: string;
 }
 
+export function parseUserAgentSummary(ua: string | null | undefined): string {
+  const s = String(ua || '').trim();
+  if (!s) return 'Unknown device';
+  let browser = 'Browser';
+  if (/Edg\//i.test(s)) browser = 'Edge';
+  else if (/Chrome\//i.test(s) && !/Chromium/i.test(s)) browser = 'Chrome';
+  else if (/Firefox\//i.test(s)) browser = 'Firefox';
+  else if (/Safari\//i.test(s) && !/Chrome/i.test(s)) browser = 'Safari';
+  else if (/curl/i.test(s)) browser = 'curl';
+  let osName = 'Unknown OS';
+  if (/iPhone|iPad|iOS/i.test(s)) osName = 'iOS';
+  else if (/Android/i.test(s)) osName = 'Android';
+  else if (/Windows/i.test(s)) osName = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(s)) osName = 'macOS';
+  else if (/Linux/i.test(s)) osName = 'Linux';
+  return `${browser} · ${osName}`;
+}
+
 export interface SessionSummary {
   idHashPrefix: string;
   ipAddress: string;
   userAgent: string;
+  deviceSummary: string;
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
@@ -275,6 +294,7 @@ export class SessionService {
       idHashPrefix: r.id.slice(0, 10),
       ipAddress: r.ip_address,
       userAgent: r.user_agent,
+      deviceSummary: parseUserAgentSummary(r.user_agent),
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,
       expiresAt: r.expires_at,

@@ -18,6 +18,12 @@
   </div>
 </div>
 
+{% if session.role == 'super_admin' and not (adminProfile and adminProfile.mfa_enabled) %}
+<div class="bh-alert bh-alert-warn" role="alert" style="margin-bottom:14px;">
+  {{ icon('shield') }}
+  <span><strong>Security recommendation:</strong> Your Super Administrator account does not have Two-Factor Authentication (MFA) enabled. <a href="#mfa" style="font-weight:600; text-decoration:underline;">Enable TOTP MFA now</a>.</span>
+</div>
+{% endif %}
 {% if notice %}
 <div class="bh-alert bh-alert-ok" role="status">
   {{ icon('check-circle') }}
@@ -245,22 +251,35 @@
       <table class="bh-table">
         <thead>
           <tr>
-            <th>Session</th>
+            <th>Device</th>
             <th>IP Address</th>
+            <th>Signed In</th>
             <th>Last Active</th>
-            <th class="num">Expires</th>
+            <th>Expires</th>
+            <th class="num">Action</th>
           </tr>
         </thead>
         <tbody>
           {% for s in activeSessions %}
           <tr>
             <td>
-              <span class="mono">{{ s.idHashPrefix }}</span>
-              {% if s.isCurrent %}<span class="bh-pill bh-pill-ok" style="margin-left:6px;">Current</span>{% endif %}
+              <div style="font-weight:600;">{{ s.deviceSummary or 'Browser' }} {% if s.isCurrent %}<span class="bh-pill bh-pill-ok" style="margin-left:6px;">Current</span>{% endif %}</div>
+              <div class="bh-hint mono" style="margin:0;">{{ s.idHashPrefix }}</div>
             </td>
             <td class="mono">{{ s.ipAddress }}</td>
+            <td style="color:var(--text-secondary);">{{ s.createdAt | datefmt(timezone) }}</td>
             <td style="color:var(--text-secondary);">{{ s.lastSeenAt | datefmt(timezone) }}</td>
-            <td class="num" style="color:var(--text-muted);">{{ s.expiresAt | datefmt(timezone) }}</td>
+            <td style="color:var(--text-muted);">{{ s.expiresAt | datefmt(timezone) }}</td>
+            <td class="num">
+              {% if not s.isCurrent %}
+              <form method="post" action="{{ profileBase or '/profile' }}/sessions/{{ s.idHashPrefix }}/revoke" style="margin:0;">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">Revoke</button>
+              </form>
+              {% else %}
+              <span class="bh-hint">—</span>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>

@@ -300,7 +300,13 @@ async function run() {
       await openBackupsTab(page, baseUrl);
       const dForm = page.locator(`form[action="/super-admin/updates/backups/${plgBkpId}/delete"]`);
       if ((await dForm.count()) > 0) {
-        await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), dForm.locator('button[type="submit"]').click()]);
+        await dForm.locator('button[type="submit"]').click();
+        const confirmBtn = page.locator('.bh-confirm-dialog .bh-btn-danger');
+        if ((await confirmBtn.count()) > 0) {
+          await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), confirmBtn.click()]);
+        } else {
+          await page.waitForLoadState('domcontentloaded');
+        }
       } else {
         const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
         await page.request.post(`${baseUrl}/super-admin/updates/backups/${plgBkpId}/delete`, { headers: { Origin: baseUrl }, form: { _csrf: csrf } });

@@ -16,7 +16,54 @@
 </div>
 
 <section class="bh-panel">
-  <div class="bh-panel-header"><h2 class="bh-panel-title">Immutable Security &amp; Governance Audit Trail</h2><span class="bh-panel-meta tabular">{{ auditLogs.length }} recent event(s)</span></div>
+  <div class="bh-panel-header" style="flex-wrap:wrap; gap:10px;">
+    <h2 class="bh-panel-title">Immutable Security &amp; Governance Audit Trail</h2>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span class="bh-panel-meta tabular">{{ pagination.totalItems if pagination else auditLogs.length }} event(s)</span>
+      <a href="/super-admin/audit/export?q={{ (filters.q if filters else '') | urlencode }}&amp;event_type={{ (filters.event_type if filters else '') | urlencode }}&amp;actor={{ (filters.actor if filters else '') | urlencode }}&amp;from={{ (filters.from if filters else '') | urlencode }}&amp;to={{ (filters.to if filters else '') | urlencode }}" class="bh-btn bh-btn-secondary bh-btn-sm">Export CSV</a>
+    </div>
+  </div>
+  <div class="bh-panel-body" style="border-bottom:1px solid var(--border-hairline); padding-bottom:12px;">
+    <form method="get" action="/super-admin/audit" class="bh-form-grid" style="grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; align-items:end;">
+      <div class="bh-field">
+        <label class="bh-label" for="audit_q">Search</label>
+        <input id="audit_q" name="q" value="{{ filters.q if filters else '' }}" class="bh-input" placeholder="Summary, event, actor..." />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="audit_event">Event Type</label>
+        <select id="audit_event" name="event_type" class="bh-select">
+          <option value="">All events</option>
+          {% for et in eventTypes %}
+          <option value="{{ et }}" {% if filters and filters.event_type == et %}selected{% endif %}>{{ et }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="audit_actor">Actor</label>
+        <input id="audit_actor" name="actor" value="{{ filters.actor if filters else '' }}" class="bh-input mono" placeholder="user@domain" />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="audit_from">From</label>
+        <input id="audit_from" type="date" name="from" value="{{ filters.from if filters else '' }}" class="bh-input" />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="audit_to">To</label>
+        <input id="audit_to" type="date" name="to" value="{{ filters.to if filters else '' }}" class="bh-input" />
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="audit_per_page">Per Page</label>
+        <select id="audit_per_page" name="per_page" class="bh-select">
+          {% for sz in [10, 25, 50, 100] %}
+          <option value="{{ sz }}" {% if pagination and pagination.perPage == sz %}selected{% endif %}>{{ sz }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div style="display:flex; gap:6px;">
+        <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">Filter</button>
+        <a href="/super-admin/audit" class="bh-btn bh-btn-soft bh-btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
   {% if auditLogs and auditLogs.length %}
   <div class="bh-table-wrap">
     <table class="bh-table">
@@ -42,8 +89,17 @@
       </tbody>
     </table>
   </div>
+  {% if pagination and pagination.totalPages > 1 %}
+  <div class="bh-panel-body" style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; padding-bottom:10px;">
+    <span class="bh-hint" style="margin:0;">Page {{ pagination.page }} of {{ pagination.totalPages }} ({{ pagination.totalItems }} total)</span>
+    <div style="display:flex; gap:6px;">
+      {% if pagination.hasPrev %}<a href="/super-admin/audit?page={{ pagination.page - 1 }}&amp;per_page={{ pagination.perPage }}&amp;q={{ filters.q | urlencode }}&amp;event_type={{ filters.event_type | urlencode }}&amp;actor={{ filters.actor | urlencode }}&amp;from={{ filters.from | urlencode }}&amp;to={{ filters.to | urlencode }}" class="bh-btn bh-btn-soft bh-btn-sm">Previous</a>{% endif %}
+      {% if pagination.hasNext %}<a href="/super-admin/audit?page={{ pagination.page + 1 }}&amp;per_page={{ pagination.perPage }}&amp;q={{ filters.q | urlencode }}&amp;event_type={{ filters.event_type | urlencode }}&amp;actor={{ filters.actor | urlencode }}&amp;from={{ filters.from | urlencode }}&amp;to={{ filters.to | urlencode }}" class="bh-btn bh-btn-soft bh-btn-sm">Next</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
   {% else %}
-  <div class="bh-empty">No audit records found.</div>
+  <div class="bh-empty">No audit records match your current filters. <a href="/super-admin/audit" class="bh-link-orange">Clear filters</a>.</div>
   {% endif %}
 </section>
 {% endblock %}
