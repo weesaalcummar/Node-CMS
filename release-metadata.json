@@ -1,28 +1,25 @@
 {
-  "version": "1.1.12",
+  "version": "1.1.13",
   "releaseDate": "2027-01-01",
-  "releaseTitle": "Performance Optimization, Configurable 24h Update Scheduler, Favicon & Cloudflare Compatibility",
+  "releaseTitle": "Single-File Bootstrap Installer with Automated Ed25519 Manifest Signing",
   "releaseType": "Patch",
-  "summary": "Delivers 8.4x faster Update Center rendering (10.36ms -> 1.24ms p95), 140x faster filtered audit queries at 100K rows via composite index migration 0013, a configurable rolling 24-hour automatic update scheduler with cross-process lock safety, refined compact application switcher UI, direct /favicon.ico delivery, optimized 8-size PNG favicon generation (fixing complex SVG favicons), bounded static asset metadata caching, and Cloudflare Rocket Loader compatibility (data-cfasync='false').",
+  "summary": "Introduces the standalone single-file app.cjs Bootstrap Installer (~41 KB, built-in Node.js modules only) enabling zero-terminal fresh installations on Ubuntu Linux x64 / OpenLiteSpeed / OLSPanel with automated GitHub Actions Ed25519 manifest signing (BH_BOOTSTRAP_SIGNING_KEY, key ID b347a3fb2b502c2c), signed tar.gz release publishing alongside existing ZIP packages, and zero impact on existing v1.1.12 Update Center installations.",
   "newFeatures": [
-    "Configurable rolling automatic update check scheduler (1h, 2h, 4h, 6h, 8h, 10h, 12h, 24h default, 48h, 72h, 7d, or custom 1–720h) with persisted nextAutoCheckAt, atomic PID/TTL lock file, clock-drift clamp, and failure backoff.",
-    "Opt-in Server-Timing diagnostic header (BH_PERF_TRACE=true, disabled by default, never emitted on /login or /auth/*)."
+    "Standalone single-file app.cjs Bootstrap Installer (~41 KB, zero npm dependencies) published permanently at releases/latest/download/app.cjs with embedded Ed25519 public verification key (b347a3fb2b502c2c).",
+    "Automated CI signing of schema v1 bootstrap-manifest.json (+ detached .sig) using dedicated GitHub Actions secret BH_BOOTSTRAP_SIGNING_KEY.",
+    "GitHub Release now publishes both complete zero-install ZIP and bootstrap tar.gz + app.cjs assets together."
   ],
   "improvements": [
-    "Update Center rendering dropped from 10.36 ms to 1.24 ms p95 (-88.0%, 8.4x faster) by caching the origin git remote URL instead of spawning execFileSync per request and adding freshness-keyed display metadata caching.",
-    "node app.cjs cold startup dropped from 311 ms to 210 ms (-32.5%).",
-    "Added bounded 256-entry static asset metadata cache with symlink/traversal safety and direct 200 image/png /favicon.ico delivery (eliminating 302 redirect RTT).",
-    "Refined Administration Panels switcher dropdown (200px min-width, 12px/500-600 text, 10px/600 heading, 14px icons, 32px desktop / 40px mobile rows) and synchronized Organization Switcher, Quick Controls, and Application Launcher.",
-    "Added data-cfasync='false' before src on critical scripts (htmx.min.js, cms.js, alpine.min.js) and inline preloader script for Cloudflare Rocket Loader compatibility."
+    "Hardened bootstrap manifest verification (schemaVersion, semver version, Linux arch, signingKeyId, and archiveBytes limits) before download/extraction.",
+    "Added documentation for customer OLSPanel installation (docs/BOOTSTRAP-INSTALLER.md) and Ed25519 key rotation (docs/BOOTSTRAP-KEY-ROTATION.md)."
   ],
   "bugFixes": [
-    "Migration 0013_audit_event_created_index adds composite index (event_type, created_at) on audit_logs, eliminating USE TEMP B-TREE FOR ORDER BY (3.361 ms -> 0.024 ms p95 at 100K rows, 140x faster).",
-    "Fixed activeBranding.faviconRef -> favicon_ref mismatch in views/layouts/base.njk so custom favicons request sized PNG derivatives (118 KB 381-path SVG -> 802 B 32px PNG, 99.32% smaller) and added 64px/128px favicon sizes."
+    "Resolved tar.gz vs ZIP distribution mismatch so the standalone app.cjs downloads a signed tar.gz package directly from GitHub Releases without requiring a GitHub PAT."
   ],
   "securityImprovements": [
-    "Preserved full scrypt(N=16384, r=8, p=1) password hashing strength, dummy verification, CSRF, MFA, RBAC, tenant isolation, and strict CSP.",
-    "Zero production dependency vulnerabilities (npm audit --omit=dev).",
-    "Genuine 900-second sustained authenticated stability verified: 46,474 requests, 0 errors (0.0000%), 6.26 ms p95."
+    "Bootstrap signing key (BH_BOOTSTRAP_SIGNING_KEY) is strictly isolated from production update signing (BH_RELEASE_SIGNING_KEY).",
+    "Unsigned bootstrap manifests are blocked by the CI publication gate if BH_BOOTSTRAP_SIGNING_KEY is absent.",
+    "Zero production dependency vulnerabilities (npm audit --omit=dev)."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
