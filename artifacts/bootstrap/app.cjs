@@ -56,8 +56,31 @@ const SHARED_ROOT = process.env.BH_SHARED_ROOT ? path.resolve(process.env.BH_SHA
 const CONFIG_DIR = path.join(SHARED_ROOT, 'config');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'app.json');
 const RELEASES_ROOT = process.env.BH_RELEASES_ROOT ? path.resolve(process.env.BH_RELEASES_ROOT) : path.join(APP_ROOT, 'releases');
-const POINTER_FILE = process.env.BH_POINTER_FILE ? path.resolve(process.env.BH_POINTER_FILE) : path.join(SHARED_ROOT, 'update-state', 'active-release.json');
+const POINTER_FILE = resolveAuthoritativePointerFile();
 const BOOTSTRAP_DIR = path.join(SHARED_ROOT, 'bootstrap');
+
+function resolveAuthoritativePointerFile() {
+  if (process.env.BH_POINTER_FILE && process.env.BH_POINTER_FILE.trim()) {
+    return path.resolve(process.env.BH_POINTER_FILE.trim());
+  }
+  const standalonePath = path.join(SHARED_ROOT, 'update-state', 'active-release.json');
+  const standardPath = path.join(APP_ROOT, 'current-release.json');
+  const hasStandalone = fs.existsSync(standalonePath);
+  const hasStandard = fs.existsSync(standardPath);
+  if (hasStandard && !hasStandalone) return standardPath;
+  if (hasStandalone && !hasStandard) return standalonePath;
+  if (hasStandalone && hasStandard) {
+    try {
+      const a = JSON.parse(fs.readFileSync(standalonePath, 'utf8'));
+      const b = JSON.parse(fs.readFileSync(standardPath, 'utf8'));
+      const tsA = Date.parse(a && a.activatedAt || '') || 0;
+      const tsB = Date.parse(b && b.activatedAt || '') || 0;
+      if (tsB > tsA) return standardPath;
+    } catch {}
+    return standalonePath;
+  }
+  return standalonePath;
+}
 const LOCK_FILE = path.join(BOOTSTRAP_DIR, 'install.lock');
 const STATE_FILE = path.join(BOOTSTRAP_DIR, 'state.json');
 const LOG_DIR = path.join(APP_ROOT, 'log');
@@ -163,28 +186,42 @@ function isPidAlive(pid) {
 // ---------------------------------------------------------------------------
 // Existing installation detection (never misclassify damaged install as fresh)
 // ---------------------------------------------------------------------------
+function isRealDirInside(baseDir, candidate) {
+  const base = path.resolve(baseDir);
+  const target = path.resolve(candidate);
+  if (!target.startsWith(base + path.sep)) return false;
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) return false;
+    return fs.realpathSync(target).startsWith(fs.realpathSync(base) + path.sep);
+  } catch {
+    return false;
+  }
+}
+
 function resolveActiveRelease() {
   if (fs.existsSync(POINTER_FILE)) {
     try {
       const ptr = JSON.parse(fs.readFileSync(POINTER_FILE, 'utf8'));
+      const versionRe = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/;
       const releaseKey = ptr.activeVersion || ptr.releaseId || ptr.version || null;
       let releaseDir = null;
-      if (typeof ptr.releaseDir === 'string' && ptr.releaseDir.trim()) {
-        releaseDir = path.resolve(ptr.releaseDir.trim());
-      } else if (typeof releaseKey === 'string' && releaseKey.trim()) {
-        const safeKey = path.basename(releaseKey.trim());
-        if (safeKey && safeKey !== '.' && safeKey !== '..') {
-          const candidate = path.resolve(RELEASES_ROOT, safeKey);
-          if (candidate.startsWith(path.resolve(RELEASES_ROOT) + path.sep)) {
-            releaseDir = candidate;
-          }
+      if (typeof releaseKey === 'string' && versionRe.test(releaseKey.trim())) {
+        const candidate = path.resolve(RELEASES_ROOT, releaseKey.trim());
+        if (isRealDirInside(RELEASES_ROOT, candidate)) {
+          releaseDir = candidate;
+        }
+      } else if (typeof ptr.releaseDir === 'string' && ptr.releaseDir.trim()) {
+        const candidate = path.resolve(ptr.releaseDir.trim());
+        if (isRealDirInside(RELEASES_ROOT, candidate) && versionRe.test(path.basename(candidate))) {
+          releaseDir = candidate;
         }
       }
       if (releaseDir && fs.existsSync(path.join(releaseDir, 'dist', 'src', 'server.js'))) {
         return {
           kind: 'versioned',
           releaseDir,
-          version: String(ptr.activeVersion || ptr.version || ptr.releaseId || 'unknown'),
+          version: String(ptr.activeVersion || ptr.releaseId || ptr.version || path.basename(releaseDir)),
+          previousVersion: (ptr.previousVersion && versionRe.test(String(ptr.previousVersion))) ? String(ptr.previousVersion) : null,
           entryFile: path.join(releaseDir, 'dist', 'src', 'server.js'),
         };
       }
@@ -987,6 +1024,8 @@ async function performFreshInstall(cfg) {
     fs.renameSync(tmpExtractDir, targetReleaseDir);
 
     writeJsonAtomic(POINTER_FILE, {
+      activeVersion: manifest.version,
+      previousVersion: null,
       version: manifest.version,
       releaseId: manifest.version,
       releaseDir: targetReleaseDir,
@@ -1004,37 +1043,221 @@ async function performFreshInstall(cfg) {
   }
 }
 
+function supervisorSupportsContract(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const src = fs.readFileSync(filePath, 'utf8');
+    return /export\s+(?:async\s+)?function\s+runSupervisor\b/.test(src);
+  } catch {
+    return false;
+  }
+}
+
+async function runBuiltinRecoverySupervisor(initialRelease) {
+  const RESTART_MARKER = path.join(SHARED_ROOT, 'update-state', 'restart.request');
+  const FALLBACK_MAINT = Buffer.from(
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>System Update · BasketHunt</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;text-align:center"><div><h1 style="font-size:22px;margin:0 0 8px">We\'re making BasketHunt better.</h1><p style="color:#64748b;margin:0">We\'re performing a system update. We\'ll be back shortly.</p></div></body></html>'
+  );
+  let activeServer = null;
+  let inflight = 0;
+  let restartInProgress = false;
+  let shutdownRequested = false;
+  const failedVersions = new Set();
+
+  function getMaintBuf() {
+    const rel = resolveActiveRelease();
+    const candidates = [];
+    if (rel && rel.releaseDir) {
+      candidates.push(path.join(rel.releaseDir, 'dist', 'views', 'errors', 'maintenance.njk'));
+      candidates.push(path.join(rel.releaseDir, 'views', 'errors', 'maintenance.njk'));
+    }
+    candidates.push(path.join(APP_ROOT, 'dist', 'views', 'errors', 'maintenance.njk'));
+    for (const c of candidates) {
+      try { if (fs.existsSync(c)) return fs.readFileSync(c); } catch {}
+    }
+    return FALLBACK_MAINT;
+  }
+
+  const listener = http.createServer((req, res) => {
+    if (restartInProgress || !activeServer) {
+      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '10' });
+      res.end(getMaintBuf());
+      return;
+    }
+    inflight++;
+    res.once('close', () => { inflight--; });
+    activeServer.app.server.emit('request', req, res);
+  });
+
+  function reconcileRollbackMarker(failedVer, recoveredVer) {
+    try {
+      const pendingFile = path.join(SHARED_ROOT, 'update-state', 'pending-maintenance-clear.json');
+      if (fs.existsSync(pendingFile)) {
+        const meta = JSON.parse(fs.readFileSync(pendingFile, 'utf8'));
+        if (meta && meta.targetId === failedVer) {
+          writeJsonAtomic(pendingFile, { ...meta, targetId: recoveredVer, recoveredFrom: failedVer, action: 'auto-rollback', updatedAt: new Date().toISOString() }, 0o640);
+        }
+      }
+    } catch {}
+  }
+
+  async function startRelease(rel, attemptRollback = true) {
+    process.env.BH_APP_ROOT = APP_ROOT;
+    process.env.BH_SHARED_ROOT = SHARED_ROOT;
+    process.env.BH_RELEASES_ROOT = RELEASES_ROOT;
+    process.env.BH_RELEASE_DIR = rel.releaseDir;
+    process.env.BH_POINTER_FILE = POINTER_FILE;
+
+    logEvent('info', 'Starting BasketHunt CMS release (recovery supervisor)', { version: rel.version, entryFile: rel.entryFile });
+    try {
+      const url = `${pathToFileURL(rel.entryFile).href}?boot=${Date.now()}`;
+      const mod = await import(url);
+      if (typeof mod.startServer !== 'function') throw new Error('Release server module missing startServer()');
+      activeServer = await mod.startServer({
+        supervised: true,
+        appRoot: APP_ROOT,
+        releaseDir: rel.releaseDir,
+        sharedRoot: SHARED_ROOT,
+        releasesRoot: RELEASES_ROOT,
+        pointerFile: POINTER_FILE,
+        requestReload: () => fs.existsSync(RESTART_MARKER) && triggerReload('in-app'),
+      });
+      failedVersions.delete(rel.version);
+      logEvent('info', 'Release started and healthy (recovery supervisor)', { version: rel.version });
+      return Boolean(activeServer && activeServer.app && activeServer.app.server);
+    } catch (err) {
+      failedVersions.add(rel.version);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logEvent('error', 'Release failed to start (recovery supervisor)', { version: rel.version, error: errMsg });
+      if (attemptRollback && rel.previousVersion && !failedVersions.has(rel.previousVersion)) {
+        const prevDir = path.resolve(RELEASES_ROOT, rel.previousVersion);
+        const prevEntry = path.join(prevDir, 'dist', 'src', 'server.js');
+        if (isRealDirInside(RELEASES_ROOT, prevDir) && fs.existsSync(prevEntry)) {
+          logEvent('warn', 'Rolling back to previous verified release', { from: rel.version, to: rel.previousVersion });
+          writeJsonAtomic(POINTER_FILE, {
+            activeVersion: rel.previousVersion,
+            previousVersion: rel.version,
+            activatedAt: new Date().toISOString(),
+            rolledBackAt: new Date().toISOString(),
+            rollbackReason: `Startup failure in ${rel.version}: ${errMsg}`,
+          }, 0o640);
+          reconcileRollbackMarker(rel.version, rel.previousVersion);
+          return await startRelease({ kind: 'versioned', releaseDir: prevDir, version: rel.previousVersion, previousVersion: rel.version, entryFile: prevEntry }, false);
+        }
+      }
+      process.exit(1);
+    }
+  }
+
+  async function stopActive() {
+    if (!activeServer) return;
+    try {
+      if (typeof activeServer.close === 'function') {
+        await Promise.race([
+          activeServer.close(),
+          new Promise((_, reject) => {
+            const t = setTimeout(() => reject(new Error('Close timed out')), 10000);
+            if (t.unref) t.unref();
+          }),
+        ]);
+      }
+    } catch {}
+    activeServer = null;
+  }
+
+  async function triggerReload(reason) {
+    if (restartInProgress || shutdownRequested) return;
+    restartInProgress = true;
+    logEvent('info', 'Reloading CMS application (recovery supervisor)', { reason });
+    try {
+      const deadline = Date.now() + 15000;
+      while (inflight > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+      await stopActive();
+      try { if (fs.existsSync(RESTART_MARKER)) fs.unlinkSync(RESTART_MARKER); } catch {}
+      const next = resolveActiveRelease();
+      if (next.kind === 'versioned' || next.kind === 'root') {
+        await startRelease(next, true);
+      } else {
+        throw new Error(next.reason || 'Next release missing');
+      }
+    } finally {
+      restartInProgress = false;
+    }
+  }
+
+  const pollTimer = setInterval(() => {
+    if (shutdownRequested || restartInProgress) return;
+    if (fs.existsSync(RESTART_MARKER)) {
+      triggerReload('restart-marker').catch((err) => logEvent('error', 'Reload failed', { error: err.message }));
+    }
+  }, 1000);
+  if (pollTimer.unref) pollTimer.unref();
+
+  async function shutdown(signal) {
+    if (shutdownRequested) return;
+    shutdownRequested = true;
+    clearInterval(pollTimer);
+    listener.close();
+    logEvent('info', 'Shutting down gracefully (recovery supervisor)', { signal });
+    await stopActive();
+    process.exit(0);
+  }
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  const hasProxyServer = await startRelease(initialRelease, true);
+  if (!hasProxyServer) {
+    // Legacy/standalone startServer() bound its own listener directly; avoid EADDRINUSE.
+    clearInterval(pollTimer);
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    listener.once('error', reject);
+    const socket = process.env.SOCKET_PATH && process.env.SOCKET_PATH.trim();
+    if (socket) {
+      try { if (fs.existsSync(socket)) fs.unlinkSync(socket); } catch {}
+      listener.listen(socket, () => resolve());
+    } else {
+      listener.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0', () => resolve());
+    }
+  });
+}
+
 async function launchInstalledCms(release) {
   process.env.BH_APP_ROOT = APP_ROOT;
   process.env.BH_SHARED_ROOT = SHARED_ROOT;
   process.env.BH_RELEASE_DIR = release.releaseDir;
   process.env.BH_RELEASES_ROOT = RELEASES_ROOT;
   process.env.BH_POINTER_FILE = POINTER_FILE;
+  process.env.BH_SUPERVISOR_NO_AUTOSTART = 'true';
 
-  // Prefer the full release supervisor so restart markers, update activations,
-  // automatic rollback, and maintenance clearing work identically to regular installs.
+  // Prefer a supervisor that implements the deterministic runSupervisor() contract.
+  // Never import a legacy pre-v1.1.19 nested supervisor that auto-starts on import
+  // and overwrites BH_APP_ROOT / BH_POINTER_FILE.
   const supervisorCandidates = [
     path.join(release.releaseDir, 'bootstrap', 'supervisor.mjs'),
     path.join(APP_ROOT, 'bootstrap', 'supervisor.mjs'),
   ];
-  const supervisorFile = supervisorCandidates.find((p) => fs.existsSync(p));
+  const supervisorFile = supervisorCandidates.find((p) => supervisorSupportsContract(p));
   if (supervisorFile) {
     logEvent('info', 'Launching installed BasketHunt CMS via supervisor', {
       version: release.version,
       supervisor: supervisorFile,
     });
     const sup = await import(pathToFileURL(supervisorFile).href);
-    if (sup && typeof sup.runSupervisor === 'function') {
-      await sup.runSupervisor();
-    }
+    await sup.runSupervisor({
+      appRoot: APP_ROOT,
+      sharedRoot: SHARED_ROOT,
+      releasesRoot: RELEASES_ROOT,
+      pointerFile: POINTER_FILE,
+    });
     return;
   }
 
-  logEvent('info', 'Launching installed BasketHunt CMS (direct)', { version: release.version });
-  const mod = await import(pathToFileURL(release.entryFile).href);
-  if (typeof mod.startServer === 'function') {
-    await mod.startServer();
-  }
+  logEvent('info', 'Launching installed BasketHunt CMS via built-in recovery supervisor', {
+    version: release.version,
+  });
+  await runBuiltinRecoverySupervisor(release);
 }
 
 // ---------------------------------------------------------------------------
