@@ -357,16 +357,18 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
         ipAddress: getClientIp(req),
         summary: `${action === 'update' ? 'Updated' : 'Installed'} compiled plugin ${pointer.pluginId} v${pointer.activeVersion} (auto-reload triggered)`,
       });
-      // Automatically reload application via supervisor after the HTTP redirect completes
+      // Automatically reload application via supervisor when running supervised
       // so no manual CMS restart is needed and the browser finishes loading cleanly.
-      const reloadTimer = setTimeout(() => {
-        try {
-          ctx.releaseManager.requestApplicationReload(`Plugin ${pointer.pluginId} v${pointer.activeVersion} ${action}ed`);
-        } catch {
-          // Non-fatal: supervisor will pick up on next restart
-        }
-      }, 2500);
-      reloadTimer.unref?.();
+      if (process.env.BH_POINTER_FILE || process.env.BH_RELEASE_DIR) {
+        const reloadTimer = setTimeout(() => {
+          try {
+            ctx.releaseManager.requestApplicationReload(`Plugin ${pointer.pluginId} v${pointer.activeVersion} ${action}ed`);
+          } catch {
+            // Non-fatal: supervisor will pick up on next restart
+          }
+        }, 3000);
+        reloadTimer.unref?.();
+      }
       return reply.redirect(`/super-admin/plugins?tab=installed&status=compiled_plugin_${action}ed`);
     } catch (err) {
       return reply.redirect('/super-admin/plugins?tab=upload&error=' + encodeURIComponent(err instanceof Error ? err.message : String(err)));
