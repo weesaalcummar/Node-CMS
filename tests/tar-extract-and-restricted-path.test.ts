@@ -101,12 +101,12 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
   const commitSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
   const prefix = `weesaalcummar-Node-CMS-${commitSha.slice(0, 7)}`;
 
-  const manifest = JSON.stringify({ version: '1.2.0', minCompatibleVersion: '1.1.4', cumulativeUpgradeSupported: true, releaseTitle: 'Preview notes' });
+  const manifest = JSON.stringify({ version: '2.2.0', minCompatibleVersion: '1.1.4', cumulativeUpgradeSupported: true, releaseTitle: 'Preview notes' });
   const validTarGz = await buildTarGzBuffer([
     { name: `${prefix}/`, type: 'directory' },
     { name: `${prefix}/release-metadata.json`, content: manifest },
-    { name: `${prefix}/package.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', engines: { node: '>=20.0.0' } }) },
-    { name: `${prefix}/package-lock.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '1.2.0', lockfileVersion: 3 }) },
+    { name: `${prefix}/package.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '2.2.0', engines: { node: '>=20.0.0' } }) },
+    { name: `${prefix}/package-lock.json`, content: JSON.stringify({ name: 'baskethunt-cms', version: '2.2.0', lockfileVersion: 3 }) },
     { name: `${prefix}/app.cjs`, content: 'module.exports = { startupPreflight: () => ({ ok: true }) };\n' },
     { name: `${prefix}/bootstrap/supervisor.mjs`, content: 'export const ok = true;\n' },
     { name: `${prefix}/ecosystem.config.cjs`, content: 'module.exports = { apps: [] };\n' },
@@ -114,7 +114,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     { name: `${prefix}/dist/migrations/0001_initial_schema.js`, content: 'exports.ok = true;\n' },
     {
       name: `${prefix}/BUILD-INFO.json`,
-      content: JSON.stringify({ product: 'baskethunt-cms', version: '1.2.0', commitSha, buildTimestampUtc: new Date().toISOString() }),
+      content: JSON.stringify({ product: 'baskethunt-cms', version: '2.2.0', commitSha, buildTimestampUtc: new Date().toISOString() }),
     },
   ]);
 
@@ -142,7 +142,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
           {
             sha: commitSha,
             commit: {
-              message: `chore(production): publish v1.2.0 from ${'deadbeef'.repeat(5)}`,
+              message: `chore(production): publish v2.2.0 from ${'deadbeef'.repeat(5)}`,
               committer: { date: new Date().toISOString() },
             },
           },
@@ -189,7 +189,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     const check = await ctx.gitReleaseService.checkForUpdates();
     assert.equal(check.lastCheckStatus, 'update_available');
     assert.equal(check.availableCommitSha, commitSha);
-    assert.equal(check.availableVersion, '1.2.0');
+    assert.equal(check.availableVersion, '2.2.0');
     assert.equal(check.incoming?.[0]?.metadata?.releaseTitle, 'Preview notes');
 
     // 1. Failing tarball (symlink) cleans up temp .tar.gz and surfaces actionable downloadError
@@ -226,7 +226,7 @@ test('GitHub HTTPS updater downloads, extracts, and stages without external tar 
     // 2. Valid tarball extracts purely in Node without `tar` or `git` on PATH
     serveBadTarball = false;
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@restricted.test' });
-    assert.equal(staged.version, '1.2.0');
+    assert.equal(staged.version, '2.2.0');
     assert.equal(staged.productionCommitSha, commitSha);
     assert.equal(ctx.gitReleaseService.getState().downloadProgress, 100);
     assert.equal(ctx.gitReleaseService.getState().downloadError, null);

@@ -145,7 +145,7 @@ function buildSignedCoreUpdateZip(workDir, { version, minVersion, maxVersion, pr
     packageType: 'core-update',
     version,
     minimumVersion: minVersion || '1.0.0',
-    maximumVersion: maxVersion || '1.9.9',
+    maximumVersion: maxVersion || '9.9.9',
     minimumNodeVersion: '20.0.0',
     supportedDrivers: ['mariadb', 'sqlite'],
     requiresBackup: true,
@@ -538,7 +538,7 @@ async function run() {
       const pub = await ctx.pluginPackages.trustPublisher({ publisherId: pubId, displayName: 'BH Compat Pub', publicKeyPem: pluginKey.publicKeyPem, actorEmail: 'admin@p55a.local' });
       plgKeyId = pub.key_id;
       plgZip100 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.0', publisherId: pubId, keyId: plgKeyId, minCmsVersion: '1.0.0', maxCmsVersion: NEXT_VER, privPem: pluginKey.privateKeyPem });
-      plgZip101 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.1', publisherId: pubId, keyId: plgKeyId, minCmsVersion: BASE_VER, maxCmsVersion: '1.9.9', privPem: pluginKey.privateKeyPem });
+      plgZip101 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.1', publisherId: pubId, keyId: plgKeyId, minCmsVersion: BASE_VER, maxCmsVersion: '9.9.9', privPem: pluginKey.privateKeyPem });
       const prev100 = await ctx.pluginPackages.verifyAndStageZip(plgZip100);
       assert.equal(prev100.publisherId, pubId);
       await ctx.pluginPackages.installStagedPackage({ stagedId: prev100.stagedId, actorEmail: 'admin@p55a.local' });

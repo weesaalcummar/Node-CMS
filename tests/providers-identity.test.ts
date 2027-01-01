@@ -542,20 +542,19 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
     const mfaBegin = await appInstance.app.inject({
       method: 'POST',
       url: '/super-admin/profile/mfa/begin',
-      headers: { cookie: buildCookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
+      headers: {
+        cookie: buildCookieHeader(jar),
+        accept: 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
       payload: new URLSearchParams({ _csrf: csrf }).toString(),
     });
-    assert.equal(mfaBegin.statusCode, 302);
+    assert.equal(mfaBegin.statusCode, 200);
     updateJar(jar, mfaBegin.headers['set-cookie']);
-
-    const profilePage = await appInstance.app.inject({
-      method: 'GET',
-      url: '/super-admin/profile',
-      headers: { cookie: buildCookieHeader(jar) },
-    });
-    const secretMatch = profilePage.body.match(/Manual Base32 Secret<\/span>\s*<span class="bh-kv-val mono">([A-Z2-7]+)<\/span>/);
-    assert.ok(secretMatch?.[1], 'Pending TOTP secret must render on /profile during enrollment');
-    const totpCode = computeTotpAtCounter(secretMatch[1]!, Math.floor(Date.now() / 1000 / 30));
+    const beginPayload = JSON.parse(mfaBegin.body) as { ok: boolean; secretBase32: string; qrDataUrl: string };
+    assert.equal(beginPayload.ok, true);
+    assert.ok(beginPayload.qrDataUrl.startsWith('data:image/svg+xml;base64,'));
+    const totpCode = computeTotpAtCounter(beginPayload.secretBase32, Math.floor(Date.now() / 1000 / 30));
 
     const mfaConfirm = await appInstance.app.inject({
       method: 'POST',

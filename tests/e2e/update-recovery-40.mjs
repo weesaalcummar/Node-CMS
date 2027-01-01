@@ -144,7 +144,7 @@ async function run() {
       packageType: 'core-update',
       version,
       minimumVersion: opts.minVersion || '1.0.0',
-      maximumVersion: opts.maxVersion || '1.9.9',
+      maximumVersion: opts.maxVersion || '9.9.9',
       minimumNodeVersion: opts.minNode || '20.0.0',
       supportedDrivers: ['mariadb', 'sqlite'],
       requiresBackup: true,

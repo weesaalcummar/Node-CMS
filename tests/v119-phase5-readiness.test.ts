@@ -80,7 +80,7 @@ test('Phase 5 Readiness: CMS update compatibility gate blocks incompatible insta
 
     assert.equal(CMS_VERSION, JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version);
     assert.equal(checkCmsCompatibility(svc, CMS_VERSION).compatible, true);
-    const blocked = checkCmsCompatibility(svc, '2.0.0');
+    const blocked = checkCmsCompatibility(svc, '9.9.9');
     assert.equal(blocked.compatible, false);
     assert.equal(blocked.incompatible.length, 1);
     assert.equal(blocked.incompatible[0]!.pluginId, 'bh-compat-only');
