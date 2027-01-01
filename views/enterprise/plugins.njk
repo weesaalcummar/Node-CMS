@@ -201,7 +201,13 @@
       </table>
     </div>
     {% else %}
-    <div class="bh-empty">No compiled plugins installed yet. Go to <strong>Upload Plugin</strong> to install a signed BasketHunt plugin ZIP.</div>
+    <div class="bh-empty">
+      {% if searchQuery or pluginFilter %}
+        No installed plugins match your current filter. <a href="/super-admin/plugins?tab=installed" class="bh-link-orange">Clear filter</a>.
+      {% else %}
+        No compiled plugins installed yet. Go to <strong>Upload Plugin</strong> to install a signed BasketHunt plugin ZIP.
+      {% endif %}
+    </div>
     {% endif %}
   </section>
 
@@ -388,8 +394,8 @@
             <input x-ref="zipInput" id="plugin_zip_file" name="plugin_zip" type="file" accept=".zip,application/zip" required style="display:none;" @change="setFile($event.target.files[0] || null)" />
           </label>
           <div class="bh-upload-footer">
-            <span class="bh-hint">{{ icon('lock') }} Zero plugin code is executed during upload or preview.</span>
-            <button type="submit" class="bh-btn bh-btn-primary">{{ icon('shield-check') }}<span>Verify Signature &amp; Preview Package</span></button>
+            <span class="bh-hint">{{ icon('lock') }} <span x-show="!fileName">Select a signed .zip plugin package to enable verification.</span><span x-show="fileName" x-cloak>Zero plugin code is executed during upload or preview.</span></span>
+            <button type="submit" class="bh-btn bh-btn-primary" :disabled="!fileName" :aria-disabled="!fileName">{{ icon('shield-check') }}<span>Verify Signature &amp; Preview Package</span></button>
           </div>
         </form>
       </div>

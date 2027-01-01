@@ -580,8 +580,24 @@
     });
 
     window.Alpine.data('updateCenter', function () {
+      var initialTab = 'install';
+      try {
+        var qs = new URLSearchParams(window.location.search).get('tab');
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        var cand = qs || hash;
+        if (cand === 'install' || cand === 'history' || cand === 'recovery') initialTab = cand;
+      } catch (err) {}
       return {
-        activeTab: 'install',
+        activeTab: initialTab,
+        init: function () {
+          this.$watch('activeTab', function (val) {
+            try {
+              var u = new URL(window.location.href);
+              u.searchParams.set('tab', val);
+              window.history.replaceState({}, '', u.toString());
+            } catch (err) {}
+          });
+        },
         dragover: false,
         selectedFile: '',
         uploading: false,
