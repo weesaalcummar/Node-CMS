@@ -10,7 +10,34 @@ export class ReleaseManager {
         this.requestReload = requestReload;
     }
     getPointer() {
-        return readJsonIfExists(this.paths.pointerFile);
+        const raw = readJsonIfExists(this.paths.pointerFile);
+        if (!raw)
+            return null;
+        const versionRe = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/;
+        let activeVersion = null;
+        if (typeof raw.activeVersion === 'string' && versionRe.test(raw.activeVersion)) {
+            activeVersion = raw.activeVersion;
+        }
+        else if (typeof raw.releaseId === 'string' && versionRe.test(raw.releaseId)) {
+            activeVersion = raw.releaseId;
+        }
+        else if (typeof raw.version === 'string' && versionRe.test(raw.version)) {
+            activeVersion = raw.version;
+        }
+        else if (typeof raw.releaseDir === 'string' && raw.releaseDir.trim()) {
+            const base = path.basename(raw.releaseDir.trim());
+            if (versionRe.test(base))
+                activeVersion = base;
+        }
+        if (!activeVersion)
+            return null;
+        const prevRaw = raw.previousVersion ?? raw.previousReleaseId ?? null;
+        const previousVersion = typeof prevRaw === 'string' && versionRe.test(prevRaw) ? prevRaw : null;
+        return {
+            ...raw,
+            activeVersion,
+            previousVersion,
+        };
     }
     getActiveVersion(fallback = CMS_VERSION) {
         return this.getPointer()?.activeVersion || fallback;

@@ -152,14 +152,25 @@
 
     <div class="bh-maint-actions">
       <button type="button" class="bh-refresh-btn" id="bh-refresh-btn" data-action="reload">Refresh Now</button>
-      <div class="bh-countdown">Elapsed: <span id="bh-elapsed">0s</span> · Checking again in <span id="bh-cd">10</span>s…</div>
+      <div class="bh-countdown">Elapsed: <span id="bh-elapsed">0s</span> · Checking again in <span id="bh-cd">5</span>s…</div>
     </div>
   </main>
 
   <script>
     (function () {
-      var remaining = 10;
-      var elapsed = 0;
+      var PROBE_INTERVAL = 5;
+      var STORAGE_KEY = 'bh_maint_started_at';
+      var remaining = PROBE_INTERVAL;
+      var startTs = Date.now();
+      try {
+        var saved = Number(sessionStorage.getItem(STORAGE_KEY) || '0');
+        if (saved > 0 && saved <= Date.now() && Date.now() - saved < 24 * 3600 * 1000) {
+          startTs = saved;
+        } else {
+          sessionStorage.setItem(STORAGE_KEY, String(startTs));
+        }
+      } catch (e) {}
+
       var cdEl = document.getElementById('bh-cd');
       var elapEl = document.getElementById('bh-elapsed');
       var msgEl = document.getElementById('bh-maint-msg');
@@ -177,6 +188,7 @@
         try {
           var res = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
           if (res.status < 500) {
+            try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
             location.replace(location.href);
             return;
           }
@@ -190,21 +202,25 @@
         return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
       }
 
-      setInterval(function () {
-        elapsed += 1;
-        remaining -= 1;
+      function updateUI() {
+        var elapsed = Math.max(0, Math.floor((Date.now() - startTs) / 1000));
         if (elapEl) elapEl.textContent = formatElapsed(elapsed);
-        if (elapsed === 60 && msgEl) {
-          msgEl.textContent = 'This update is taking longer than usual. Still waiting for the updated application to come back online…';
-        }
-        if (elapsed === 120) {
+        if (elapsed >= 120) {
           if (msgEl) msgEl.textContent = 'The update restart appears stalled.';
           if (guideEl) guideEl.style.display = 'block';
           if (trackEl) trackEl.style.display = 'none';
+        } else if (elapsed >= 60 && msgEl) {
+          msgEl.textContent = 'This update is taking longer than usual. Still waiting for the updated application to come back online…';
         }
+      }
+
+      updateUI();
+      setInterval(function () {
+        remaining -= 1;
+        updateUI();
         if (remaining <= 0) {
-          remaining = 10;
-          if (cdEl) cdEl.textContent = '10';
+          remaining = PROBE_INTERVAL;
+          if (cdEl) cdEl.textContent = String(PROBE_INTERVAL);
           probe();
         } else if (cdEl) {
           cdEl.textContent = String(remaining);

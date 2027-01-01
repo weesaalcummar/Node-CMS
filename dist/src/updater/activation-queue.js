@@ -126,7 +126,8 @@ export function activationQueue(app, ctx) {
         if (plan && (plan.status === 'restarting' || plan.status === 'running')) {
             // Strict queued activation verification: BOTH running releaseDir AND active pointer must match plan.release,
             // DB must be healthy, AND maintenance must be absent or owned by this plan before marking completed.
-            const dirMatches = ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, plan.release);
+            const expectedDir = path.resolve(ctx.paths.releasesRoot, plan.release);
+            const dirMatches = path.resolve(ctx.paths.releaseDir) === expectedDir;
             const pointerMatches = activePointerVer === plan.release;
             const currentMaint = ctx.maintenance.getState();
             const maintOwned = !currentMaint || currentMaint.jobId === plan.id;
@@ -139,6 +140,9 @@ export function activationQueue(app, ctx) {
                     const entry = ctx.releaseManager.getRegistryEntry(plan.release);
                     if (entry)
                         ctx.releaseManager.upsertRegistryEntry({ ...entry, status: 'failed' });
+                }
+                else if (!ok && Date.now() - (Date.parse(plan.at) || Date.now()) > 300000 && !recentlyLocked(ctx.paths.updateLockFile)) {
+                    ctx.logger.warn('activation', `Activation plan ${plan.id} for release ${plan.release} appears stalled (active=${activePointerVer}, runningDir=${ctx.paths.releaseDir}).`);
                 }
                 save({ ...plan, status: ok ? 'completed' : 'failed' });
                 if (ok && currentMaint?.jobId === plan.id) {
@@ -154,7 +158,7 @@ export function activationQueue(app, ctx) {
             try {
                 const pendingMeta = JSON.parse(fs.readFileSync(pendingClearFile, 'utf8'));
                 const expectedRelease = pendingMeta.targetId || pendingMeta.jobId;
-                const dirMatches = Boolean(expectedRelease) && ctx.paths.releaseDir === path.join(ctx.paths.releasesRoot, expectedRelease);
+                const dirMatches = Boolean(expectedRelease) && path.resolve(ctx.paths.releaseDir) === path.resolve(ctx.paths.releasesRoot, expectedRelease);
                 const pointerMatches = Boolean(expectedRelease) && activePointerVer === expectedRelease;
                 const releaseMatches = dirMatches && pointerMatches;
                 const currentMaint = ctx.maintenance.getState();

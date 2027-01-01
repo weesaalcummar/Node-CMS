@@ -210,6 +210,29 @@ function validateSafeAppConfig(rootDir) {
   }
 }
 
+function resolveAuthoritativePointerFile(rootDir, sharedRoot) {
+  if (process.env.BH_POINTER_FILE && process.env.BH_POINTER_FILE.trim()) {
+    return path.resolve(process.env.BH_POINTER_FILE.trim());
+  }
+  const standardPointer = path.join(rootDir, 'current-release.json');
+  const standalonePointer = path.join(sharedRoot, 'update-state', 'active-release.json');
+  const hasStd = fs.existsSync(standardPointer);
+  const hasAlt = fs.existsSync(standalonePointer);
+  if (hasAlt && !hasStd) return standalonePointer;
+  if (hasStd && hasAlt) {
+    try {
+      const stdRaw = JSON.parse(fs.readFileSync(standardPointer, 'utf8'));
+      const altRaw = JSON.parse(fs.readFileSync(standalonePointer, 'utf8'));
+      const stdTs = Date.parse(stdRaw && stdRaw.activatedAt || '') || 0;
+      const altTs = Date.parse(altRaw && altRaw.activatedAt || '') || 0;
+      if (altTs > stdTs) return standalonePointer;
+    } catch {
+      // Fall through to standard pointer
+    }
+  }
+  return standardPointer;
+}
+
 function validateCompiledArtifacts(rootDir) {
   const supervisorPath = path.join(rootDir, 'bootstrap', 'supervisor.mjs');
   const missing = [];
@@ -217,20 +240,29 @@ function validateCompiledArtifacts(rootDir) {
     missing.push('bootstrap/supervisor.mjs');
   }
 
-  const pointerPath = path.join(rootDir, 'current-release.json');
+  const sharedRoot = resolveSharedRoot(rootDir);
+  const releasesRoot = process.env.BH_RELEASES_ROOT
+    ? path.resolve(process.env.BH_RELEASES_ROOT)
+    : path.join(rootDir, 'releases');
+  const pointerPath = resolveAuthoritativePointerFile(rootDir, sharedRoot);
+  const versionRe = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/;
   let activeReleaseDir = null;
   if (fs.existsSync(pointerPath)) {
     try {
       const pointer = JSON.parse(fs.readFileSync(pointerPath, 'utf8'));
-      if (
-        pointer &&
-        typeof pointer.activeVersion === 'string' &&
-        /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(pointer.activeVersion)
-      ) {
-        const candidateDir = path.join(rootDir, 'releases', pointer.activeVersion);
-        if (fs.existsSync(path.join(candidateDir, 'dist', 'src', 'server.js'))) {
-          activeReleaseDir = candidateDir;
+      const rawKey = pointer && (pointer.activeVersion || pointer.releaseId || pointer.version);
+      let candidateDir = null;
+      if (typeof rawKey === 'string' && versionRe.test(rawKey)) {
+        const resolved = path.resolve(releasesRoot, rawKey);
+        if (resolved.startsWith(releasesRoot + path.sep)) candidateDir = resolved;
+      } else if (pointer && typeof pointer.releaseDir === 'string' && pointer.releaseDir.trim()) {
+        const resolved = path.resolve(pointer.releaseDir.trim());
+        if (resolved.startsWith(releasesRoot + path.sep) && versionRe.test(path.basename(resolved))) {
+          candidateDir = resolved;
         }
+      }
+      if (candidateDir && fs.existsSync(path.join(candidateDir, 'dist', 'src', 'server.js'))) {
+        activeReleaseDir = candidateDir;
       }
     } catch {
       // Fall back to root dist check
@@ -375,12 +407,23 @@ async function bootApplication(rootDirInput) {
     return preflight;
   }
 
+  const pointerFile = resolveAuthoritativePointerFile(preflight.rootDir, preflight.runtime.sharedRoot);
   process.env.BH_APP_ROOT = preflight.rootDir;
   process.env.BH_SHARED_ROOT = preflight.runtime.sharedRoot;
   process.env.BH_RELEASES_ROOT = preflight.runtime.releasesRoot;
+  process.env.BH_POINTER_FILE = pointerFile;
+  process.env.BH_SUPERVISOR_NO_AUTOSTART = 'true';
 
   try {
-    await import(pathToFileURL(preflight.compiled.supervisorPath).href);
+    const sup = await import(pathToFileURL(preflight.compiled.supervisorPath).href);
+    if (sup && typeof sup.runSupervisor === 'function') {
+      await sup.runSupervisor({
+        appRoot: preflight.rootDir,
+        sharedRoot: preflight.runtime.sharedRoot,
+        releasesRoot: preflight.runtime.releasesRoot,
+        pointerFile,
+      });
+    }
     return preflight;
   } catch (err) {
     logStartup('error', preflight.rootDir, 'Failed to start bootstrap supervisor', {

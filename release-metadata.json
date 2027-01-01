@@ -1,24 +1,17 @@
 {
-  "version": "1.1.18",
-  "releaseDate": "2027-01-01",
-  "releaseTitle": "Critical Fix: Standalone app.cjs Supervisor Handoff, activeVersion Pointer & Maintenance Recovery UI",
-  "releaseType": "Patch",
-  "summary": "Fixes the critical issue where standalone app.cjs installations could get stuck on the maintenance screen (?status=git_activated) after activating a GitHub update. Updates resolveActiveRelease() to support activeVersion pointers written by ReleaseManager, delegates startup through bootstrap/supervisor.mjs so automatic restarts and rollbacks work identically to standard installations, and adds elapsed time plus 60s/120s recovery guidance to the maintenance screen.",
-  "newFeatures": [
-    "Maintenance screen now displays elapsed update time, an extended-wait notice at 60 seconds, and actionable OLSPanel restart guidance at 120 seconds instead of polling indefinitely."
-  ],
-  "improvements": [
-    "Unified startup lifecycle: standalone app.cjs delegates to bootstrap/supervisor.mjs when present, preserving BH_APP_ROOT, BH_SHARED_ROOT, BH_RELEASE_DIR, BH_RELEASES_ROOT, and BH_POINTER_FILE."
-  ],
-  "bugFixes": [
-    "Fixed resolveActiveRelease() in standalone app.cjs ignoring activeVersion written by ReleaseManager in active-release.json.",
-    "Fixed standalone app.cjs bypassing bootstrap/supervisor.mjs restart-marker watching after GitHub updates."
-  ],
-  "securityImprovements": [
-    "Zero sensitive diagnostics exposed on the public maintenance screen; path confinement enforced when resolving activeVersion release directories."
-  ],
-  "minCompatibleVersion": "1.1.4",
+  "version": "1.1.19",
+  "releaseDate": "2027-01-02",
+  "channel": "stable",
+  "minCompatibleVersion": "1.0.0",
   "cumulativeUpgradeSupported": true,
-  "restartRequired": true,
-  "migrationRequired": false
+  "title": "Unified Release Pointer, Deterministic Supervisor Lifecycle & Backward-Compatible Standalone Recovery",
+  "highlights": [
+    "Unified authoritative release pointer resolution across supervisor.mjs, app.cjs, standalone template.cjs, paths.ts, and release-manager.ts, respecting BH_POINTER_FILE and reconciling current-release.json and active-release.json.",
+    "Exported deterministic singleton runSupervisor() contract from bootstrap/supervisor.mjs with fixed app root resolution when loaded from nested releases/<version>/ directories.",
+    "Prevented standalone app.cjs from importing buggy pre-v1.1.19 nested supervisors; added built-in recovery supervisor with restart.request watching, connection draining, and bounded automatic rollback.",
+    "Persisted maintenance elapsed timer across page refreshes with 5-second automatic readiness probing, 60s extended-wait notice, and 120s OLSPanel restart guidance.",
+    "Added normalized release directory checks and stalled-activation diagnostics in activation-queue.ts without interrupting legitimate migrations or clearing manual maintenance."
+  ],
+  "breakingChanges": [],
+  "databaseMigrations": []
 }
