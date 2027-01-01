@@ -1,0 +1,94 @@
+{
+  "originals": {
+    "web-logo.png": {
+      "bytes": 27149,
+      "width": 991,
+      "height": 190
+    },
+    "logo.jpg": {
+      "bytes": 51945,
+      "width": 1080,
+      "height": 1080
+    }
+  },
+  "horizontal": [
+    {
+      "width": 165,
+      "webpBytes": 3778,
+      "webpSavedPct": 86.1,
+      "pngBytes": 2773,
+      "pngSavedPct": 89.8
+    },
+    {
+      "width": 200,
+      "webpBytes": 4884,
+      "webpSavedPct": 82,
+      "pngBytes": 3344,
+      "pngSavedPct": 87.7
+    },
+    {
+      "width": 330,
+      "webpBytes": 8096,
+      "webpSavedPct": 70.2,
+      "pngBytes": 4847,
+      "pngSavedPct": 82.1
+    },
+    {
+      "width": 400,
+      "webpBytes": 9848,
+      "webpSavedPct": 63.7,
+      "pngBytes": 6355,
+      "pngSavedPct": 76.6
+    }
+  ],
+  "square": [
+    {
+      "size": 16,
+      "pngBytes": 530,
+      "pngSavedPct": 99
+    },
+    {
+      "size": 32,
+      "pngBytes": 1206,
+      "pngSavedPct": 97.7
+    },
+    {
+      "size": 48,
+      "pngBytes": 1818,
+      "pngSavedPct": 96.5
+    },
+    {
+      "size": 64,
+      "pngBytes": 2476,
+      "pngSavedPct": 95.2,
+      "webpBytes": 1414,
+      "webpSavedPct": 97.3
+    },
+    {
+      "size": 128,
+      "pngBytes": 5093,
+      "pngSavedPct": 90.2,
+      "webpBytes": 3074,
+      "webpSavedPct": 94.1
+    },
+    {
+      "size": 180,
+      "pngBytes": 7795,
+      "pngSavedPct": 85
+    },
+    {
+      "size": 192,
+      "pngBytes": 7983,
+      "pngSavedPct": 84.6,
+      "webpBytes": 5022,
+      "webpSavedPct": 90.3
+    },
+    {
+      "size": 512,
+      "pngBytes": 31334,
+      "pngSavedPct": 39.7,
+      "webpBytes": 14462,
+      "webpSavedPct": 72.2
+    }
+  ]
+}

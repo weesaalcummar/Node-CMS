@@ -124,9 +124,16 @@ export function getReleaseAssetChecksums(paths: Pick<AppPaths, 'publicDir'>): Re
     'js/cms.js',
     'js/htmx.min.js',
     'js/alpine.min.js',
-    'images/logo-mark.svg',
-    'images/site-icon.svg',
-    'images/baskethunt-wordmark.svg',
+    'images/brand/web-logo-165.png',
+    'images/brand/web-logo-200.png',
+    'images/brand/web-logo-330.png',
+    'images/brand/web-logo-400.png',
+    'images/brand/site-icon-32.png',
+    'images/brand/site-icon-64.png',
+    'images/brand/site-icon-128.png',
+    'images/brand/site-icon-180.png',
+    'images/brand/site-icon-192.png',
+    'images/brand/site-icon-512.png',
   ];
   const result: Record<string, string> = {};
   for (const rel of tracked) {
