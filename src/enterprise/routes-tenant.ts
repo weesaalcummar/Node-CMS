@@ -379,13 +379,19 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const fullName = String(body.full_name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const requestedRole = String(body.role_slug || 'app_admin').trim();
+    const requestedRole = String(body.role_slug || 'viewer').trim();
+    if (requestedRole === 'super_admin') {
+      return reply.redirect('/admin/users?error=' + encodeURIComponent('Tenant administrators cannot assign the Super Administrator role.'));
+    }
     const dbCheck = ctx.dbManager.get();
     const roleCheck = await dbCheck.query<{ slug: string; scope: string }>(
       `SELECT slug, scope FROM ${dbCheck.table('roles')} WHERE slug = ? AND scope = 'tenant' LIMIT 1`,
       [requestedRole]
     );
-    const safeRole = roleCheck.rows[0]?.slug || 'app_admin';
+    if (!roleCheck.rows[0]) {
+      return reply.redirect('/admin/users?error=' + encodeURIComponent('Select a valid tenant-scoped role.'));
+    }
+    const safeRole = roleCheck.rows[0].slug;
 
     if (fullName.length < 2 || !email.includes('@')) {
       return reply.redirect('/admin/users?error=' + encodeURIComponent('Provide a valid full name and email address.'));

@@ -1255,7 +1255,7 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       db.query(`SELECT * FROM ${db.table('roles')} ORDER BY is_system DESC, id ASC`),
       db.query(`SELECT * FROM ${db.table('permissions')} ORDER BY resource ASC, code ASC`),
       db.query(`SELECT s.id, s.ip_address, s.user_agent, s.last_seen_at, a.email, a.full_name FROM ${db.table('sessions')} s JOIN ${db.table('administrators')} a ON a.id = s.admin_id WHERE s.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 20`),
-      db.query(`SELECT id, full_name, email, role, status, last_login_at FROM ${db.table('administrators')} ORDER BY id ASC`),
+      db.query(`SELECT id, full_name, email, role, status, COALESCE(mfa_enabled, 0) AS mfa_enabled, last_login_at FROM ${db.table('administrators')} ORDER BY id ASC`),
       getRolePermissionsMap(ctx),
     ]);
     return reply.view('enterprise/security.njk', {
@@ -1349,6 +1349,17 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Select a valid account and role.'));
     }
 
+    if (roleSlug === 'super_admin') {
+      const dbCheck = ctx.dbManager.get();
+      const targetRow = await dbCheck.query<{ role: string }>(
+        `SELECT role FROM ${dbCheck.table('administrators')} WHERE id = ? LIMIT 1`,
+        [userId]
+      );
+      if (targetRow.rows[0] && targetRow.rows[0].role !== 'super_admin' && body.confirm_super_admin !== 'yes') {
+        return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Explicit confirmation is required before granting Super Administrator privileges.'));
+      }
+    }
+
     const res = await assignUserRoleAndTenant(ctx, {
       userId,
       roleSlug,
@@ -1361,6 +1372,73 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       return reply.redirect('/super-admin/security?error=' + encodeURIComponent(res.error));
     }
     return reply.redirect('/super-admin/security?status=user_role_assigned');
+  });
+
+  app.post('/super-admin/security/users/:userId/status', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const userId = Number((req.params as { userId: string }).userId || 0);
+    const nextStatus = String(((req.body || {}) as Record<string, string>).status || '').trim();
+    if (!userId || !['active', 'suspended'].includes(nextStatus)) {
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Invalid account status request.'));
+    }
+
+    const db = ctx.dbManager.get();
+    const targetRes = await db.query<{ id: number; email: string; role: string; status: string }>(
+      `SELECT id, email, role, status FROM ${db.table('administrators')} WHERE id = ? LIMIT 1`,
+      [userId]
+    );
+    const target = targetRes.rows[0];
+    if (!target) {
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent('User account not found.'));
+    }
+
+    if (nextStatus === 'suspended' && target.role === 'super_admin' && target.status === 'active') {
+      const supRes = await db.query<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM ${db.table('administrators')} WHERE role = 'super_admin' AND status = 'active'`
+      );
+      if (Number(supRes.rows[0]?.cnt || 0) <= 1) {
+        return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Cannot suspend the last active Super Administrator.'));
+      }
+    }
+
+    await db.query(
+      `UPDATE ${db.table('administrators')} SET status = ?, updated_at = ? WHERE id = ?`,
+      [nextStatus, new Date().toISOString(), target.id]
+    );
+    if (nextStatus === 'suspended') {
+      await ctx.sessions.revokeAllSessions(target.id);
+    }
+    await ctx.audit.log({
+      eventType: nextStatus === 'suspended' ? 'user.suspended' : 'user.activated',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `${nextStatus === 'suspended' ? 'Suspended' : 'Activated'} account ${target.email}`,
+    });
+    return reply.redirect('/super-admin/security?status=user_' + nextStatus);
+  });
+
+  app.post('/super-admin/security/users/:userId/revoke-sessions', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+
+    const userId = Number((req.params as { userId: string }).userId || 0);
+    if (!userId) {
+      return reply.redirect('/super-admin/security?error=' + encodeURIComponent('Invalid account identifier.'));
+    }
+    const count = await ctx.sessions.revokeAllSessions(userId);
+    await ctx.audit.log({
+      eventType: 'auth.sessions_revoked_by_admin',
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Revoked ${count} active session(s) for account #${userId}`,
+    });
+    return reply.redirect('/super-admin/security?status=user_sessions_revoked');
   });
 
   // ===== SECRETS VAULT (AES-256-GCM encrypted at rest) =====

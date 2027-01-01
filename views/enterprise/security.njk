@@ -137,10 +137,17 @@
         <div class="bh-field">
           <label class="bh-label" for="assign_role">Role</label>
           <select id="assign_role" name="role_slug" class="bh-select" required>
+            <option value="" disabled selected>Select a role...</option>
             {% for r in roles %}
             <option value="{{ r.slug }}">{{ r.name }} ({{ r.slug }})</option>
             {% endfor %}
           </select>
+        </div>
+        <div class="bh-field bh-field-full">
+          <label class="bh-checkbox-row">
+            <input type="checkbox" name="confirm_super_admin" value="yes" />
+            <span>Confirm explicitly if granting <strong>Super Administrator</strong> privileges</span>
+          </label>
         </div>
         <div class="bh-field bh-field-full">
           <label class="bh-label" for="assign_tenant">Organization Membership (optional)</label>
@@ -155,13 +162,33 @@
           <button type="submit" class="bh-btn bh-btn-primary bh-btn-sm">{{ icon('check-circle') }}<span>Assign Role &amp; Membership</span></button>
         </div>
       </form>
-      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>
+      <div class="bh-table-wrap"><table class="bh-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>MFA</th><th>Status</th><th>Actions</th></tr></thead><tbody>
         {% for u in users %}
         <tr>
           <td style="font-weight:600;">{{ u.full_name }}</td>
           <td class="mono">{{ u.email }}</td>
           <td><span class="bh-chip-subtle">{{ u.role }}</span></td>
-          <td><span class="bh-pill bh-pill-ok">{{ u.status }}</span></td>
+          <td>
+            {% if u.mfa_enabled %}
+              <span class="bh-pill bh-pill-ok">Enabled</span>
+            {% else %}
+              <span class="bh-pill {% if u.role == 'super_admin' %}bh-pill-warn{% else %}bh-pill-slate{% endif %}">Off</span>
+            {% endif %}
+          </td>
+          <td><span class="bh-pill {% if u.status == 'active' %}bh-pill-ok{% else %}bh-pill-warn{% endif %}">{{ u.status }}</span></td>
+          <td>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <form method="post" action="/super-admin/security/users/{{ u.id }}/status" style="margin:0;">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                <input type="hidden" name="status" value="{{ 'suspended' if u.status == 'active' else 'active' }}" />
+                <button type="submit" class="bh-btn bh-btn-soft bh-btn-sm">{{ 'Suspend' if u.status == 'active' else 'Activate' }}</button>
+              </form>
+              <form method="post" action="/super-admin/security/users/{{ u.id }}/revoke-sessions" style="margin:0;">
+                <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+                <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Revoke Sessions</button>
+              </form>
+            </div>
+          </td>
         </tr>
         {% endfor %}
       </tbody></table></div>

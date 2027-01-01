@@ -116,10 +116,10 @@
         <div class="bh-field"><label class="bh-label">Email Address</label><input type="email" name="email" class="bh-input" placeholder="member@example.com" required /></div>
         <div class="bh-field">
           <label class="bh-label">Tenant Role</label>
-          <select name="role_slug" class="bh-select">
-            <option value="tenant_admin">Tenant Administrator</option>
+          <select name="role_slug" class="bh-select" required>
+            <option value="viewer" selected>Auditor / Viewer (Read-only)</option>
             <option value="app_admin">Application Admin</option>
-            <option value="viewer">Auditor / Viewer</option>
+            <option value="tenant_admin">Tenant Administrator</option>
           </select>
         </div>
         <div class="bh-field"><label class="bh-label">Password (if new user)</label><input type="password" name="password" class="bh-input" placeholder="Min 10 characters, mixed case & symbol" required /></div>
