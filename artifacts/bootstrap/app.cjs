@@ -548,6 +548,12 @@ function renderProgressPage() {
   .stage{font-size:14px;font-weight:500;margin-bottom:8px;display:flex;justify-content:space-between}
   .bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}
   .fill{height:100%;background:#f97316;width:${Number(state.percent) || 5}%;transition:width .35s ease}
+  .handoff{margin-top:16px;text-align:center}
+  .handoff-note{font-size:13px;color:#475569;margin:0 0 12px}
+  .btn-continue{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 16px;border:0;border-radius:8px;background:#f97316;color:#fff;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;box-sizing:border-box;transition:background-color .15s ease}
+  .btn-continue:hover{background:#ea580c}
+  .btn-continue:focus-visible{outline:2px solid #f97316;outline-offset:2px}
+  .retry-msg{margin-top:10px;font-size:12px;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px}
   .foot{margin-top:20px;font-size:12px;color:#94a3b8;text-align:center}
 </style>
 </head>
@@ -557,21 +563,194 @@ function renderProgressPage() {
     <div class="sub">Enterprise CMS Bootstrap Installer</div>
     <div class="stage"><span id="lbl">${escapeHtml(state.label)}</span><span id="pct">${Number(state.percent) || 5}%</span></div>
     <div class="bar"><div class="fill" id="fill"></div></div>
+    <div id="handoff" class="handoff" style="display:${state.ready ? 'block' : 'none'}">
+      <p id="handoff-note" class="handoff-note">Opening the installation wizard...</p>
+      <a id="btn-continue" href="${escapeHtml(state.redirectTo || '/install')}" class="btn-continue">Continue Installation</a>
+      <div id="retry-msg" class="retry-msg" style="display:none"></div>
+    </div>
     ${errBlock}
     <div class="foot">This page updates automatically and redirects once ready.</div>
   </div>
   <script>
-    (function poll(){
-      fetch('/__bh_bootstrap/status', { cache: 'no-store' })
-        .then(r => r.json())
-        .then(s => {
-          var l = document.getElementById('lbl'); if (l) l.textContent = s.label || '';
-          var p = document.getElementById('pct'); if (p) p.textContent = (s.percent || 0) + '%';
-          var f = document.getElementById('fill'); if (f) f.style.width = (s.percent || 0) + '%';
-          if (s.ready) { window.location.href = s.redirectTo || '/install'; return; }
-          if (!s.failed) setTimeout(poll, 1000);
-        })
-        .catch(() => setTimeout(poll, 1500));
+    (function(){
+      var pollTimer = null;
+      var inFlight = false;
+      var stopped = false;
+      var redirecting = false;
+      var handoffMode = ${state.ready ? 'true' : 'false'};
+      var handoffStartedAt = ${state.ready ? 'Date.now()' : '0'};
+      var targetUrl = ${JSON.stringify(state.redirectTo || '/install')};
+      var HANDOFF_TIMEOUT_MS = 45000;
+
+      function schedule(fn, ms) {
+        if (stopped || redirecting) return;
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        pollTimer = setTimeout(fn, ms);
+      }
+
+      function setReadyUI(note) {
+        var l = document.getElementById('lbl');
+        var p = document.getElementById('pct');
+        var f = document.getElementById('fill');
+        var h = document.getElementById('handoff');
+        var n = document.getElementById('handoff-note');
+        var btn = document.getElementById('btn-continue');
+        if (l) l.textContent = 'Installation ready';
+        if (p) p.textContent = '100%';
+        if (f) f.style.width = '100%';
+        if (h) h.style.display = 'block';
+        if (n && note) n.textContent = note;
+        if (btn) btn.setAttribute('href', targetUrl);
+      }
+
+      function showRetry(msg) {
+        var r = document.getElementById('retry-msg');
+        if (r) {
+          r.textContent = msg;
+          r.style.display = 'block';
+        }
+      }
+
+      function redirectNow() {
+        if (redirecting) return;
+        redirecting = true;
+        stopped = true;
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        if (window.location.pathname !== targetUrl) {
+          window.location.replace(targetUrl);
+        }
+      }
+
+      function checkCmsLivez() {
+        return fetch('/livez', { cache: 'no-store' })
+          .then(function(r) {
+            if (!r.ok) return false;
+            return r.json().then(function(j) {
+              return Boolean(j && j.status === 'alive');
+            }).catch(function() { return false; });
+          })
+          .catch(function() { return false; });
+      }
+
+      function enterHandoff(note) {
+        if (!handoffMode) {
+          handoffMode = true;
+          handoffStartedAt = Date.now();
+        }
+        setReadyUI(note || 'Opening the installation wizard...');
+        schedule(pollLivez, 500);
+      }
+
+      function pollLivez() {
+        if (stopped || redirecting || inFlight) return;
+        if (Date.now() - handoffStartedAt > HANDOFF_TIMEOUT_MS) {
+          showRetry('Automatic redirection timed out while waiting for the CMS to respond. Click Continue Installation below to open the wizard.');
+          return;
+        }
+        inFlight = true;
+        checkCmsLivez()
+          .then(function(alive) {
+            inFlight = false;
+            if (alive) {
+              redirectNow();
+              return;
+            }
+            schedule(pollLivez, 700);
+          })
+          .catch(function() {
+            inFlight = false;
+            schedule(pollLivez, 900);
+          });
+      }
+
+      function pollStatus() {
+        if (stopped || redirecting || inFlight) return;
+        if (handoffMode) { pollLivez(); return; }
+        inFlight = true;
+        fetch('/__bh_bootstrap/status', { cache: 'no-store' })
+          .then(function(r) {
+            if (!r.ok) {
+              return checkCmsLivez().then(function(alive) {
+                inFlight = false;
+                if (alive) { redirectNow(); return; }
+                enterHandoff('Opening the installation wizard...');
+              });
+            }
+            return r.json().then(function(s) {
+              inFlight = false;
+              var l = document.getElementById('lbl');
+              var p = document.getElementById('pct');
+              var f = document.getElementById('fill');
+              if (s.redirectTo) targetUrl = s.redirectTo;
+              if (l && s.label) l.textContent = s.label;
+              if (p) p.textContent = (s.percent || 0) + '%';
+              if (f) f.style.width = (s.percent || 0) + '%';
+              if (s.failed) {
+                stopped = true;
+                return;
+              }
+              if (s.ready) {
+                setReadyUI('Opening the installation wizard...');
+                handoffMode = true;
+                handoffStartedAt = Date.now();
+                checkCmsLivez().then(function(alive) {
+                  if (alive) { redirectNow(); return; }
+                  schedule(pollLivez, 500);
+                });
+                return;
+              }
+              schedule(pollStatus, 700);
+            }).catch(function() {
+              checkCmsLivez().then(function(alive) {
+                inFlight = false;
+                if (alive) { redirectNow(); return; }
+                enterHandoff('Opening the installation wizard...');
+              });
+            });
+          })
+          .catch(function() {
+            checkCmsLivez().then(function(alive) {
+              inFlight = false;
+              if (alive) { redirectNow(); return; }
+              enterHandoff('Opening the installation wizard...');
+            });
+          });
+      }
+
+      var continueBtn = document.getElementById('btn-continue');
+      if (continueBtn) {
+        continueBtn.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          var r = document.getElementById('retry-msg');
+          if (r) r.style.display = 'none';
+          checkCmsLivez().then(function(alive) {
+            if (alive) {
+              redirectNow();
+            } else {
+              handoffStartedAt = Date.now();
+              showRetry('The CMS is still starting up. Retrying automatically...');
+              if (!handoffMode) {
+                handoffMode = true;
+              }
+              stopped = false;
+              schedule(pollLivez, 700);
+            }
+          });
+        });
+      }
+
+      if (handoffMode) {
+        setReadyUI('Opening the installation wizard...');
+        pollLivez();
+      } else {
+        pollStatus();
+      }
     })();
   </script>
 </body>
@@ -869,7 +1048,7 @@ async function main() {
     const installed = await performFreshInstall(cfg);
     releaseLock();
     // Brief pause so browser polling catches ready=true cleanly before handoff
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 1200));
     await statusServer.forceClose();
     await launchInstalledCms(installed);
   } catch (err) {
