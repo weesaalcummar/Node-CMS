@@ -1,0 +1,24 @@
+{
+  "version": "1.1.18",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Critical Fix: Standalone app.cjs Supervisor Handoff, activeVersion Pointer & Maintenance Recovery UI",
+  "releaseType": "Patch",
+  "summary": "Fixes the critical issue where standalone app.cjs installations could get stuck on the maintenance screen (?status=git_activated) after activating a GitHub update. Updates resolveActiveRelease() to support activeVersion pointers written by ReleaseManager, delegates startup through bootstrap/supervisor.mjs so automatic restarts and rollbacks work identically to standard installations, and adds elapsed time plus 60s/120s recovery guidance to the maintenance screen.",
+  "newFeatures": [
+    "Maintenance screen now displays elapsed update time, an extended-wait notice at 60 seconds, and actionable OLSPanel restart guidance at 120 seconds instead of polling indefinitely."
+  ],
+  "improvements": [
+    "Unified startup lifecycle: standalone app.cjs delegates to bootstrap/supervisor.mjs when present, preserving BH_APP_ROOT, BH_SHARED_ROOT, BH_RELEASE_DIR, BH_RELEASES_ROOT, and BH_POINTER_FILE."
+  ],
+  "bugFixes": [
+    "Fixed resolveActiveRelease() in standalone app.cjs ignoring activeVersion written by ReleaseManager in active-release.json.",
+    "Fixed standalone app.cjs bypassing bootstrap/supervisor.mjs restart-marker watching after GitHub updates."
+  ],
+  "securityImprovements": [
+    "Zero sensitive diagnostics exposed on the public maintenance screen; path confinement enforced when resolving activeVersion release directories."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}
