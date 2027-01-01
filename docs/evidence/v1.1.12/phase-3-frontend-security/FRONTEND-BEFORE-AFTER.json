@@ -1,0 +1,15 @@
+{
+  "generatedAt": "2027-01-01T12:15:37Z",
+  "status": "VERIFIED",
+  "cssBytes": 92279,
+  "jsBytes": { "htmx.min.js": 52182, "alpine.min.js": 55969, "cms.js": 31804 },
+  "dataCfasyncFalseOnCriticalScripts": true,
+  "faviconIcoDirect200": true,
+  "serverTimingOptInOnly": true,
+  "superAdminOriginP95Ms": 0.91,
+  "updatesPageOriginP95Ms": 1.24,
+  "domContentLoadedMs": 23.4,
+  "loadEventMs": 28.9,
+  "externalRequests": 0,
+  "note": "Simulated network profiles (20/50/100/200ms, Fast/Slow 4G) are estimates derived from local origin + RTT; real hosted production latency depends on Delhi/Noida Cloudflare Tunnel & OpenLiteSpeed routing."
+}

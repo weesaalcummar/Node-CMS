@@ -1,0 +1,46 @@
+{
+  "generatedAt": "2027-01-01T12:15:37Z",
+  "restartCycles20": {
+    "status": "VERIFIED",
+    "cycles": 20,
+    "uniqueBootIds": 20,
+    "vaultKeyPreserved": true,
+    "nextAutoCheckPersisted": true,
+    "stderrPreserved": true
+  },
+  "viewportsTested": [320, 360, 375, 390, 414, 430, 440, 768, 820, 1024, 1280, 1440, 1536, 1920],
+  "browsers": {
+    "chromium": {
+      "status": "VERIFIED",
+      "errors": 0,
+      "maxOverflowPx": 0,
+      "switcher58d4588": {
+        "sidebarWidth": 200,
+        "ddMinWidth": "200px",
+        "labelFontSize": "10px",
+        "labelFontWeight": "600",
+        "optFontSize": "12px",
+        "optHeight": 32,
+        "iconSize": "14x14"
+      }
+    },
+    "webkit": {
+      "status": "VERIFIED",
+      "errors": 0,
+      "maxOverflowPx": 0,
+      "switcher58d4588": {
+        "sidebarWidth": 200,
+        "ddMinWidth": "200px",
+        "labelFontSize": "10px",
+        "labelFontWeight": "600",
+        "optFontSize": "12px",
+        "optHeight": 32,
+        "iconSize": "14x14"
+      }
+    },
+    "firefox": {
+      "status": "EXTERNALLY_BLOCKED",
+      "reason": "Local macOS Playwright Firefox Nightly binary exited with 'Could not find profile folder'; CI executes Firefox on Linux."
+    }
+  }
+}

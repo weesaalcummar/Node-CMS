@@ -17,7 +17,7 @@
   {% endif %}
   {% if csrfToken %}<meta name="csrf-token" content="{{ csrfToken }}" />{% endif %}
   {% if session %}
-  <script>
+  <script data-cfasync="false">
     (function () {
       var d = document.documentElement;
       window.__bhSkelStartedAt = Date.now();
@@ -60,9 +60,9 @@
   </script>
   {% endif %}
   <link rel="stylesheet" href="{{ cmsAsset('css/baskethunt.css') }}" />
-  <script src="{{ cmsAsset('js/htmx.min.js') }}" defer></script>
-  <script src="{{ cmsAsset('js/cms.js') }}" defer></script>
-  <script src="{{ cmsAsset('js/alpine.min.js') }}" defer></script>
+  <script data-cfasync="false" src="{{ cmsAsset('js/htmx.min.js') }}" defer></script>
+  <script data-cfasync="false" src="{{ cmsAsset('js/cms.js') }}" defer></script>
+  <script data-cfasync="false" src="{{ cmsAsset('js/alpine.min.js') }}" defer></script>
 </head>
 <body x-data="cmsShell()">
   {% block body %}{% endblock %}

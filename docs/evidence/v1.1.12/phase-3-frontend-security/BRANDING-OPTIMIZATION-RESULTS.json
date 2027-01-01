@@ -1,0 +1,21 @@
+{
+  "generatedAt": "2027-01-01T12:15:37Z",
+  "externalLogoReferences": 0,
+  "officialAssets": {
+    "web-logo-165.png": 2773,
+    "web-logo-330.png": 4847,
+    "web-logo-200.png": 3379,
+    "web-logo-400.png": 6349,
+    "site-icon-16.png": 530,
+    "site-icon-32.png": 1206,
+    "site-icon-48.png": 1843,
+    "site-icon-64.png": 2476,
+    "site-icon-128.png": 5120,
+    "site-icon-180.png": 7782,
+    "site-icon-192.png": 7987,
+    "site-icon-512.png": 31744
+  },
+  "maintenanceEmbeddedDataUri": true,
+  "bootstrapEmbeddedDataUri": true,
+  "status": "VERIFIED"
+}

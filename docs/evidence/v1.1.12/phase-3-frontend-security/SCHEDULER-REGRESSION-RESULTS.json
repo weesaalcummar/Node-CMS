@@ -1,0 +1,8 @@
+{
+  "generatedAt": "2027-01-01T12:15:37Z",
+  "status": "VERIFIED",
+  "defaultIntervalHours": 24,
+  "restartPersistenceVerifiedAcross20Restarts": true,
+  "automatedSuite": "tests/v112-phase2-perf-and-scheduler.test.ts",
+  "all12Scenarios": "PASS"
+}
