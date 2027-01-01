@@ -263,6 +263,8 @@
       return {
         dragover: false,
         fileName: '',
+        fileBase: '',
+        fileExt: '',
         fileSize: '',
         previewUrl: '',
         pick: function () {
@@ -271,11 +273,22 @@
         setFile: function (file) {
           if (!file) {
             this.fileName = '';
+            this.fileBase = '';
+            this.fileExt = '';
             this.fileSize = '';
             this.previewUrl = '';
             return;
           }
-          this.fileName = file.name || 'selected-file';
+          var name = file.name || 'selected-file';
+          var lastDot = name.lastIndexOf('.');
+          if (lastDot > 0 && name.length - lastDot <= 12) {
+            this.fileBase = name.slice(0, lastDot);
+            this.fileExt = name.slice(lastDot);
+          } else {
+            this.fileBase = name;
+            this.fileExt = '';
+          }
+          this.fileName = name;
           this.fileSize = formatSize(file.size || 0);
           if (file.type && file.type.indexOf('image/') === 0 && typeof FileReader !== 'undefined') {
             var self = this;
