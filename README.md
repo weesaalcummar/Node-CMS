@@ -6,7 +6,8 @@ Lightweight, standalone Node.js modular CMS foundation built with TypeScript (st
 
 | Package | Purpose | Notes |
 | --- | --- | --- |
-| **Fresh Installation ZIP** (`BasketHunt-CMS-v*-linux-x64.zip`) | New OLSPanel / OpenLiteSpeed Linux x64 install | Precompiled, includes production `node_modules/` and empty `log/stderr.log` — no `npm install` or build required |
+| **Single-File Bootstrap Installer** ([`app.cjs`](https://github.com/weesaalcummar/Node-CMS/releases/latest/download/app.cjs) · [SHA-256](https://github.com/weesaalcummar/Node-CMS/releases/latest/download/app.cjs.sha256)) | Simplest new OLSPanel / OpenLiteSpeed Linux x64 install | Upload **one file (`app.cjs`, ~41 KB)**, set as startup file, start app — automatically downloads, verifies Ed25519 signature, and extracts the latest stable CMS (no terminal, no `npm install`, no GitHub PAT) |
+| **Fresh Installation ZIP** (`BasketHunt-CMS-v*-linux-x64.zip`) | Complete offline Linux x64 install | Precompiled, includes production `node_modules/` and empty `log/stderr.log` — no `npm install` or build required |
 | **Update ZIP** (`BasketHunt-CMS-v*-update.zip`) | Upgrading an existing installation | Upload in **Update Center**; excludes `log/`, `private/`, and `shared/` so customer data is preserved |
 | **`production` Branch ZIP** | Precompiled deployment tree | Built automatically by GitHub Actions (GitHub ZIP adds a wrapper folder) |
 | **`main` Branch Source** | Development source code | Requires `npm install && npm run build` |
