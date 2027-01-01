@@ -1,0 +1,27 @@
+{
+  "version": "1.1.17",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Zero-Configuration GitHub Updates, Official Trust & 4-Tab Update Center",
+  "releaseType": "Patch",
+  "summary": "Eliminates spawn git ENOENT on OLSPanel/OpenLiteSpeed hosts by defaulting to pure Node.js HTTPS GitHub API updates (zero PAT, zero Git CLI, zero SSH required), pre-trusts the official BasketHunt Ed25519 release key automatically, publishes signed manual update ZIPs via CI, and separates the Update Center into four mutually exclusive tabs.",
+  "newFeatures": [
+    "Zero-configuration GitHub update discovery and tarball download via built-in HTTPS API with graceful anonymous retry when an optional PAT fails.",
+    "Pre-trusted official BasketHunt Ed25519 public key (key ID b347a3fb2b502c2c) so customers never need to manually generate or upload signing keys.",
+    "Four genuinely independent Update Center tabs: Overview & Available Updates, Update History & Rollback, Manual Upload, and Diagnostics & Logs."
+  ],
+  "improvements": [
+    "Removed redundant Configure Update Keys button from the Overview bar and misleading warning when official trust is active.",
+    "Displays 'Not checked yet' instead of presenting the installed version as the latest available before the first check."
+  ],
+  "bugFixes": [
+    "Fixed spawn git ENOENT when checking for or downloading updates on hosting environments without Git CLI installed.",
+    "Fixed BasketHunt CMS Updates overview panel rendering across every tab."
+  ],
+  "securityImprovements": [
+    "Preserved Ed25519 signature verification, SHA-256 checksums, custom key rotation, and strict rejection of tampered packages."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}

@@ -12,9 +12,10 @@ test('Phase 4: Update Center, Plugin Center, and Media Library fixes are in plac
   assert.equal(plugins.includes('No installed plugins match your current filter'), true);
 
   const updates = fs.readFileSync(path.join(process.cwd(), 'views/updates/index.njk'), 'utf8');
-  assert.equal(updates.includes(':aria-selected="activeTab === \'install\'"'), true);
+  assert.equal(updates.includes(':aria-selected="activeTab === \'overview\'"'), true);
   assert.equal(updates.includes(':aria-selected="activeTab === \'history\'"'), true);
-  assert.equal(updates.includes(':aria-selected="activeTab === \'recovery\'"'), true);
+  assert.equal(updates.includes(':aria-selected="activeTab === \'manual\'"'), true);
+  assert.equal(updates.includes(':aria-selected="activeTab === \'diagnostics\'"'), true);
   assert.equal(updates.includes('Unknown</span>{% endif %}'), true);
   assert.equal(updates.includes('data-confirm-title="Delete Backup Snapshot"'), true);
 

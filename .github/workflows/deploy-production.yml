@@ -151,19 +151,19 @@ jobs:
           npm run release:build
           npm run update:release
 
-      - name: Sign update package when BH_RELEASE_SIGNING_KEY is configured (optional for checksum-based Git releases)
+      - name: Sign update package using BH_RELEASE_SIGNING_KEY (or BH_BOOTSTRAP_SIGNING_KEY fallback)
         id: sign
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
+          BH_BOOTSTRAP_SIGNING_KEY: ${{ secrets.BH_BOOTSTRAP_SIGNING_KEY }}
         run: |
-          if [ -z "$BH_RELEASE_SIGNING_KEY" ]; then
+          SIGN_KEY="${BH_RELEASE_SIGNING_KEY:-$BH_BOOTSTRAP_SIGNING_KEY}"
+          if [ -z "$SIGN_KEY" ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "NOTICE: BH_RELEASE_SIGNING_KEY is not configured; using owner-approved checksum-based Git release policy."
-            echo "Unsigned manual update ZIPs will be excluded from public GitHub Release assets."
-            echo "Strict-signature installations (BH_REQUIRE_GIT_SIGNATURES=true) and signed manual ZIP verification remain unchanged."
+            echo "NOTICE: No signing key configured; unsigned manual update ZIPs will be excluded from public GitHub Release assets."
             exit 0
           fi
-          printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
+          printf '%s\n' "$SIGN_KEY" > /tmp/ci-release.priv.pem
           chmod 600 /tmp/ci-release.priv.pem
           openssl pkey -in /tmp/ci-release.priv.pem -pubout -out /tmp/ci-release.pub.pem
           npm run update:release -- --key /tmp/ci-release.priv.pem
