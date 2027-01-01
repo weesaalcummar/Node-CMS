@@ -1,8 +1,8 @@
 bc3b72bfcab3ae2ca0f85f4eacc214819729d2ad609bb4037417d40dd9f08176  ./.env.example
 fc69068495254e6b21ed69db59398e13c3319ee45766205aaf23ca65281fbabc  ./.gitignore
-7e0d4f64a8736ffd25e29542274da4774f3506df0d5c4f41075d12efebc6c568  ./BUILD-INFO.json
-6afda6cc714f7556c198d00eee52d732b5eb7a993b56c958f95893918cdc1d6a  ./DEPLOYMENT.md
-fff006a1cfc9eed3640097ef1238887ac3e262b8e0c5cd829ea7856518768b83  ./VERSION
+cef22e4cedf0e0f38c2f3251ba9bf79c122780068b31fd005a80ca25414a0945  ./BUILD-INFO.json
+55ca4c2d800ac3f4dc7655ba7c275da2ad518e0b862860d81cec003d7e9f6df1  ./DEPLOYMENT.md
+32820b5fe235bf45d17986fb1b9b336365bef8b90c678f57d795b48082b2144e  ./VERSION
 cabb0f3f7dc7c0bd4d1e7e94e2c3fc47276a69a1590511f93f6b4fda1c87cacd  ./app.cjs
 1c6294e7e9f61d66217c2d9f622fe13fe8ce3a201f798273a3e8614341f90b74  ./bootstrap/supervisor.mjs
 7515a9be0faa3a60343a4c9bc2613222c21394e0599fd7a86278d2edf9bb8f41  ./deploy/systemd/baskethunt-updater.service
@@ -56,7 +56,7 @@ f8dbc92ebf722729de98738c8652086cff618ff430401009d10b6bde0f3c2056  ./dist/src/con
 8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881  ./dist/src/core/app-context.js
 c41eaf7542bc1539dba648bf71f05d725353f6355df2819329e468026b76374a  ./dist/src/core/app-factory.js
 10a5e0bcb09ca32412212e41f21b9f68c38396e5c266e3b5832c2388a462c225  ./dist/src/core/bounded-cache.js
-818090c3ce241ce55398129020953e417d869469ec971fbcbc1af70dc32b8f61  ./dist/src/core/constants.js
+8ad5c28f01b3422d3e69856bdd1531990d0796f347ca178c334e8e46ef06926d  ./dist/src/core/constants.js
 8bd2fcf6dffcb379eed1cfbda4b6e57808f06c9f224f2eedf2b5bb59b55ccef9  ./dist/src/core/errors.js
 f81da73b83d8cccd854cf90c19cae68fa9b1537dc99f3905f901d24edfd92950  ./dist/src/core/health-service.js
 cc54d859861218f5390658ac6112c07db56be8bb98dd74a1ab9ee6dffa02ba9f  ./dist/src/core/logger.js
@@ -154,7 +154,7 @@ a2369f6563ef66bd1c7153083e6bec4130109dfb8a23508bb391f6cfbc3e27a4  ./dist/views/e
 d7ff7b5fd3e873d0732876e2b01a6bbe15569c07cd89969c19034f07826b9480  ./dist/views/enterprise/themes.njk
 1c8a98120bfda02a3b72352fe5d8e3e0001f3af0edf40b821320b617d8ab900c  ./dist/views/enterprise/workspace.njk
 41d0e8f86a3d93c445e8476376e75c7da07980d6cfcdbd7be2881184386fd084  ./dist/views/errors/error.njk
-13fa1164c9edc7b0cd716e8c23dbd1f6b730b34b4f878e8b7f83a88c09b5eeb1  ./dist/views/errors/maintenance.njk
+f269809d710667a562ab156d761316fce8b9c8dcbeba1f58146dec1217d04226  ./dist/views/errors/maintenance.njk
 ca8b9ec5af8897fcbbf59d4ee0791e014ad58092b30eaf88bddd42ce7d2aa305  ./dist/views/installer/partials/db-test.njk
 85b552da668ed8f16bfb6e100c5bb75032d766dc3a41abaf7f4db50a7f654e5e  ./dist/views/installer/partials/req-checks.njk
 d94b866324cfdaad960d219f488fdaf8a15a711998831f9209c417b7eac97ba6  ./dist/views/installer/wizard.njk
@@ -173,7 +173,7 @@ c18f55e60304d1bcf60ef3523bd4a205373d8c97bc237b6c02546ff49c46e7b2  ./dist/views/u
 c63391d963859085a238636527f4ee1b8f5974dcf0e4d4c5cba7890d4daf34c5  ./dist/views/updates/security.njk
 9fb9864f0691a64dea76c9bb69211b74e4bf62b5f458a8acd414734471e621cb  ./ecosystem.config.cjs
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./log/stderr.log
-1940a2187fb479ecba5397f241d02e60f6e24a60fef9f2cee543175e97076d42  ./node_modules/.package-lock.json
+a1b13daead3b14b52872b8c69dab2b56677275c99026a68738701668b07f4218  ./node_modules/.package-lock.json
 e173bffc6cde613d3e6d06e49f2b1d05385cb02aa68c4931656b5b051ab649dd  ./node_modules/@fastify/accept-negotiator/.gitattributes
 fed0703d37709ec385b507e8e826709f94c3d72c8804487f918d16b862a265bb  ./node_modules/@fastify/accept-negotiator/.github/dependabot.yml
 ce408e754858b6cc2ed3ba2066f1dcf7b0cd499ffbf2352c3d4b01c1ac6d22e7  ./node_modules/@fastify/accept-negotiator/.github/workflows/ci.yml
@@ -4784,9 +4784,9 @@ e954d72f6cb37823e76f2d38fb3a754ad5f7ee8848911c6503d797c3479ccc8a  ./node_modules
 47deebf947c136a77a88afb2e1d45b538c1050d12299c2860bd93178eb074a68  ./node_modules/zod/v4/mini/schemas.d.ts
 5614339bbec6b9be13ed1809e1215fe44d78e99f5f0eee848c0bb3b25dc1c9b6  ./node_modules/zod/v4/mini/schemas.js
 3e3125b5a537a24c3632c1c5c09640ce7bcb3935901b127ad8ae3c37a27f133f  ./node_modules/zod/v4/package.json
-5cf1cf4dc8590d844a03aad03cd2c2b0a4deeee44f9f7dcdce3ab9611c406159  ./package-lock.json
-41b0925f808263d1ffb532c28e720b6401ddf1791ed97c3408133da7bff9a566  ./package.json
-afbc583902adc06de31439542e879960c33edc3b3c91d931f3100ee4061c1b11  ./release-metadata.json
+1a66be178b69a0864d1ce9fede1eea58b039df26c748df8a5b324afaa633f10c  ./package-lock.json
+e4105f96a2fdf068e912c2b4c51fa418a7d1aa0f13cb42278e2f5a0c7d0c22a4  ./package.json
+babb490e493ca92d297a7f0c0c8b4d9810b024a0b2813a36febcb27ce2dde96a  ./release-metadata.json
 47b836b163825932d112f7a3f29df43a6f88b7397d41f562521c1642ac4d201b  ./scripts/bhcms
 f9869671df56f09c5bdd155d592d945e0d711af54e47b9f36d523b0dad97b126  ./scripts/migrate-private-to-shared.mjs
 ea41095e45b0e8e3363c858536e18b7a1372bda0e217c44442520ea480f755f4  ./scripts/setup-server.sh

@@ -1,24 +1,21 @@
 {
-  "version": "1.1.17",
+  "version": "1.1.18",
   "releaseDate": "2027-01-01",
-  "releaseTitle": "Zero-Configuration GitHub Updates, Official Trust & 4-Tab Update Center",
+  "releaseTitle": "Critical Fix: Standalone app.cjs Supervisor Handoff, activeVersion Pointer & Maintenance Recovery UI",
   "releaseType": "Patch",
-  "summary": "Eliminates spawn git ENOENT on OLSPanel/OpenLiteSpeed hosts by defaulting to pure Node.js HTTPS GitHub API updates (zero PAT, zero Git CLI, zero SSH required), pre-trusts the official BasketHunt Ed25519 release key automatically, publishes signed manual update ZIPs via CI, and separates the Update Center into four mutually exclusive tabs.",
+  "summary": "Fixes the critical issue where standalone app.cjs installations could get stuck on the maintenance screen (?status=git_activated) after activating a GitHub update. Updates resolveActiveRelease() to support activeVersion pointers written by ReleaseManager, delegates startup through bootstrap/supervisor.mjs so automatic restarts and rollbacks work identically to standard installations, and adds elapsed time plus 60s/120s recovery guidance to the maintenance screen.",
   "newFeatures": [
-    "Zero-configuration GitHub update discovery and tarball download via built-in HTTPS API with graceful anonymous retry when an optional PAT fails.",
-    "Pre-trusted official BasketHunt Ed25519 public key (key ID b347a3fb2b502c2c) so customers never need to manually generate or upload signing keys.",
-    "Four genuinely independent Update Center tabs: Overview & Available Updates, Update History & Rollback, Manual Upload, and Diagnostics & Logs."
+    "Maintenance screen now displays elapsed update time, an extended-wait notice at 60 seconds, and actionable OLSPanel restart guidance at 120 seconds instead of polling indefinitely."
   ],
   "improvements": [
-    "Removed redundant Configure Update Keys button from the Overview bar and misleading warning when official trust is active.",
-    "Displays 'Not checked yet' instead of presenting the installed version as the latest available before the first check."
+    "Unified startup lifecycle: standalone app.cjs delegates to bootstrap/supervisor.mjs when present, preserving BH_APP_ROOT, BH_SHARED_ROOT, BH_RELEASE_DIR, BH_RELEASES_ROOT, and BH_POINTER_FILE."
   ],
   "bugFixes": [
-    "Fixed spawn git ENOENT when checking for or downloading updates on hosting environments without Git CLI installed.",
-    "Fixed BasketHunt CMS Updates overview panel rendering across every tab."
+    "Fixed resolveActiveRelease() in standalone app.cjs ignoring activeVersion written by ReleaseManager in active-release.json.",
+    "Fixed standalone app.cjs bypassing bootstrap/supervisor.mjs restart-marker watching after GitHub updates."
   ],
   "securityImprovements": [
-    "Preserved Ed25519 signature verification, SHA-256 checksums, custom key rotation, and strict rejection of tampered packages."
+    "Zero sensitive diagnostics exposed on the public maintenance screen; path confinement enforced when resolving activeVersion release directories."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
