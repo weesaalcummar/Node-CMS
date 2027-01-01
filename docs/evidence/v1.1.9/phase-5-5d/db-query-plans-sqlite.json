@@ -1,0 +1,91 @@
+{
+  "generatedAt": "2026-12-31T10:34:24.731Z",
+  "engine": "sqlite",
+  "nodeVersion": "v24.24.0",
+  "plans": [
+    {
+      "id": "session_lookup",
+      "ok": true,
+      "plan": [
+        {
+          "id": 5,
+          "parent": 0,
+          "notused": 46,
+          "detail": "SEARCH s USING INDEX sqlite_autoindex_bh_sessions_1 (id=?)"
+        },
+        {
+          "id": 12,
+          "parent": 0,
+          "notused": 45,
+          "detail": "SEARCH a USING INTEGER PRIMARY KEY (rowid=?)"
+        }
+      ]
+    },
+    {
+      "id": "login_rate_limit_email",
+      "ok": true,
+      "plan": [
+        {
+          "id": 4,
+          "parent": 0,
+          "notused": 51,
+          "detail": "SEARCH bh_login_attempts USING INDEX idx_login_attempts_email_time (email=? AND attempted_at>?)"
+        }
+      ]
+    },
+    {
+      "id": "login_rate_limit_ip",
+      "ok": true,
+      "plan": [
+        {
+          "id": 4,
+          "parent": 0,
+          "notused": 51,
+          "detail": "SEARCH bh_login_attempts USING INDEX idx_login_attempts_ip_time (ip_address=? AND attempted_at>?)"
+        }
+      ]
+    },
+    {
+      "id": "audit_recent_by_event",
+      "ok": true,
+      "plan": [
+        {
+          "id": 5,
+          "parent": 0,
+          "notused": 62,
+          "detail": "SEARCH bh_audit_logs USING INDEX idx_audit_event_id (event_type=?)"
+        }
+      ]
+    },
+    {
+      "id": "background_jobs_poll",
+      "ok": true,
+      "plan": [
+        {
+          "id": 5,
+          "parent": 0,
+          "notused": 50,
+          "detail": "SEARCH bh_background_jobs USING INDEX idx_jobs_poll_due (status=? AND scheduled_for<?)"
+        },
+        {
+          "id": 25,
+          "parent": 0,
+          "notused": 0,
+          "detail": "USE TEMP B-TREE FOR ORDER BY"
+        }
+      ]
+    },
+    {
+      "id": "cache_expiration_sweep",
+      "ok": true,
+      "plan": [
+        {
+          "id": 4,
+          "parent": 0,
+          "notused": 204,
+          "detail": "SEARCH bh_cache_entries USING INDEX idx_cache_expires (expires_at<?)"
+        }
+      ]
+    }
+  ]
+}

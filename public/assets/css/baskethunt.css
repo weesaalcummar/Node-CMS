@@ -120,8 +120,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
    ============================================================ */
 .bh-shell {
   display: flex;
-  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg-canvas);
+}
+
+html:has(.bh-shell),
+body:has(.bh-shell) {
+  overscroll-behavior-y: none;
 }
 
 .bh-sidebar {
@@ -460,10 +465,13 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .bh-main-col {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
   margin-left: var(--sidebar-w);
+  padding-top: var(--topbar-h);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 100dvh;
   transition: margin-left 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -480,10 +488,17 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 30;
+  left: var(--sidebar-w);
+  right: 0;
+  z-index: 40;
   color: var(--chrome-text);
+  transition: left 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bh-shell.sidebar-collapsed .bh-topbar {
+  left: var(--sidebar-collapsed-w);
 }
 
 .bh-topbar-left,
@@ -535,6 +550,35 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 }
 
 .bh-topbar-chip-dark svg { color: var(--accent); }
+
+@media (max-width: 1120px) {
+  .bh-topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .bh-topbar-left,
+  .bh-topbar-right {
+    gap: 6px;
+    min-width: 0;
+  }
+  .bh-topbar-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bh-topbar-chip {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .bh-topbar-chip-dark {
+    max-width: 115px;
+  }
+  .bh-topbar-user {
+    padding: 0 6px;
+    gap: 6px;
+    font-size: 11px;
+  }
+}
 
 .bh-topbar-chip-role {
   background: var(--chrome-elevated);
@@ -1262,9 +1306,8 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
 }
 
 .bh-auth-logo-link img {
-  max-height: 40px;
-  max-width: 220px;
-  width: auto;
+  width: 165px;
+  max-width: 165px;
   height: auto;
   object-fit: contain;
   display: block;
@@ -1544,13 +1587,35 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   .bh-sidebar { transform: translateX(-100%); width: var(--sidebar-w) !important; }
   .bh-sidebar.open { transform: translateX(0); }
   .bh-backdrop.open { display: block; }
-  .bh-main-col { margin-left: 0 !important; }
+  .bh-main-col {
+    margin-left: 0 !important;
+    padding-top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
+  }
   .bh-menu-toggle { display: inline-flex; }
-  .bh-topbar { padding: 0 14px; }
+  .bh-topbar {
+    left: 0 !important;
+    right: 0 !important;
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
+  }
   .bh-content { padding: 16px 14px 24px; }
   .bh-form-grid { grid-template-columns: 1fr; }
   .bh-kpi-grid { grid-template-columns: 1fr; }
   .bh-backup-form { flex-direction: column; align-items: stretch; }
+
+  /* Compact mobile account popover (Task 3) moved to bottom of stylesheet for cascade order */
+}
+
+/* Prevent iOS Safari automatic zoom on editable controls (Task 4) */
+@media (max-width: 768px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]),
+  select,
+  textarea,
+  .bh-input,
+  .bh-select,
+  .bh-textarea {
+    font-size: 16px !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4029,4 +4094,39 @@ svg {
   .bh-profile-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ============================================================
+   Phase 6.1 — Compact Mobile Account Popover (placed last to override desktop drawer)
+   ============================================================ */
+@media (max-width: 768px) {
+  .bh-account-drawer {
+    position: fixed;
+    top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + 6px);
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: auto;
+    left: auto;
+    width: min(290px, calc(100vw - 16px));
+    max-width: min(290px, calc(100vw - 16px));
+    height: auto;
+    max-height: 70dvh;
+    border-radius: 12px;
+    border: 1px solid var(--border-hairline);
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.22);
+    overflow-y: auto;
+  }
+  .bh-drawer-head { padding: 11px 13px; }
+  .bh-drawer-user { gap: 10px; min-width: 0; }
+  .bh-drawer-avatar { width: 34px; height: 34px; font-size: 13px; border-radius: 8px; }
+  .bh-drawer-name { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 185px; }
+  .bh-drawer-email { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 185px; }
+  .bh-drawer-body { padding: 10px 11px; gap: 8px; flex: 0 1 auto; }
+  .bh-drawer-card { padding: 8px 10px; }
+  .bh-drawer-card-label { font-size: 10px; margin-bottom: 4px; }
+  .bh-drawer-org-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bh-drawer-org-sub { font-size: 11px; }
+  .bh-drawer-link { padding: 7px 8px; min-height: 36px; font-size: 12.5px; gap: 9px; }
+  .bh-drawer-foot { padding: 9px 11px 11px; gap: 6px; }
+  .bh-drawer-btn-neutral,
+  .bh-drawer-btn-danger { min-height: 38px; padding: 7px 10px; font-size: 12px; }
 }

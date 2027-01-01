@@ -273,6 +273,7 @@ async function startServer(safeMode = false) {
 }
 
 async function restartServer(safeMode = false) {
+  await app.server.closeAllConnections?.();
   await app.close();
   await startServer(safeMode);
 }

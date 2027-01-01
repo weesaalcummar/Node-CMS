@@ -1,0 +1,46 @@
+{
+  "phase": "5.6",
+  "branch": "feat/v1.1.9-phase5-6-final-integration",
+  "integratedCommits": {
+    "pr17": "609b1c3",
+    "pr18": "20a1c6f",
+    "pr19": "49beda2"
+  },
+  "cmsVersion": "1.1.8",
+  "lint": "pass",
+  "build": "pass",
+  "prodAuditVulnerabilities": 0,
+  "npmTest": {
+    "nonSkippedPassed": 91,
+    "failed": 0,
+    "skipped": 10
+  },
+  "frontend19x7": {
+    "checks": 133,
+    "overflows": 0,
+    "cspViolations": 0,
+    "nonCsp404s": 14
+  },
+  "str20Sqlite": "20/20",
+  "bui30Sqlite": "30/30",
+  "appRecSqlite": "4/4",
+  "packagingTests": "8/8",
+  "benchSqliteNoGc": {
+    "rows100k": {
+      "backupMs": 350,
+      "restoreMs": 365,
+      "peakRssMiB": 330.5,
+      "peakHeapMiB": 85.1,
+      "sha256": "MATCH"
+    },
+    "rows1m": {
+      "backupMs": 7812,
+      "restoreMs": 2579,
+      "peakRssMiB": 541.9,
+      "peakHeapMiB": 161.3,
+      "sha256": "MATCH"
+    }
+  },
+  "verdict": "READY_FOR_STAGING_HOLD_PRODUCTION",
+  "generatedAt": "2026-12-31T11:47:41.535Z"
+}

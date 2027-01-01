@@ -256,12 +256,49 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const installerService = new InstallerService(paths, configStore, async (installedCfg) => {
     dbManager.connect(installedCfg.database);
     logger.setLevel(installedCfg.logLevel);
+    try {
+      const envVaultKey = process.env.BH_VAULT_KEY?.trim();
+      if (!envVaultKey || envVaultKey.length < 16) {
+        const res = await vault.migrateToDedicatedVaultKey(paths.configDir);
+        if (!res.alreadyDedicated) {
+          logger.info('security', 'Provisioned dedicated vault encryption key on fresh install', {
+            migratedCount: res.migratedCount,
+          });
+        }
+      }
+    } catch (vaultErr) {
+      logger.warn('security', 'Deferred dedicated vault.key provisioning during install hook', {
+        error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr),
+      });
+    }
     logger.info('installer', 'BasketHunt Enterprise CMS installed successfully', {
       version: installedCfg.version,
     });
   });
 
-  const vault = new SecretsVaultService(() => dbManager.get(), () => configStore.getSessionSecret());
+  const vault = new SecretsVaultService(() => dbManager.get(), () => configStore.getSessionSecret(), paths.configDir);
+
+  // Phase 6.6A (AUD-03): Automatically provision dedicated vault.key or transactionally migrate
+  // legacy sessionSecret-encrypted vault rows on startup when BH_VAULT_KEY is not set.
+  if (configStore.isInstalled() && dbManager.isConnected()) {
+    const envVaultKey = process.env.BH_VAULT_KEY?.trim();
+    if (!envVaultKey || envVaultKey.length < 16) {
+      try {
+        if (vault.getKeySource() === 'session_secret') {
+          const migRes = await vault.migrateToDedicatedVaultKey(paths.configDir);
+          if (!migRes.alreadyDedicated) {
+            logger.info('security', 'Migrated vault encryption to dedicated vault.key', {
+              migratedCount: migRes.migratedCount,
+            });
+          }
+        }
+      } catch (vaultErr) {
+        logger.error('security', 'Dedicated vault.key provisioning/migration failed; refusing to regenerate key', {
+          error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr),
+        });
+      }
+    }
+  }
   const ipPolicy = new IpPolicyService(() => dbManager.get());
   const jobsCache = new JobsAndCacheService(() => dbManager.get());
   const webhooks = new WebhookService(() => dbManager.get(), vault);
@@ -355,7 +392,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'https://images.baskethunt.com/web-logo.png'],
+        imgSrc: ["'self'", 'data:'],
         fontSrc: ["'self'"],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
@@ -425,7 +462,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       return;
     }
 
-    // Hard block attempts to probe internal/private/source files
+    // Hard block attempts to probe internal/private/source/log files
     const blockedPrefixes = [
       '/private',
       '/shared',
@@ -434,6 +471,8 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       '/tools',
       '/tests',
       '/node_modules',
+      '/log',
+      '/logs',
       '/.env',
       '/.git',
       '/current-release.json',
@@ -478,6 +517,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
       maintState?.reason === 'restoration_interrupted' &&
       (urlPath === '/login' ||
         urlPath === '/super-admin/updates' ||
+        urlPath === '/super-admin/updates/backups/progress' ||
         urlPath === '/super-admin/updates/backups/recover-restore');
     if (
       maintState &&

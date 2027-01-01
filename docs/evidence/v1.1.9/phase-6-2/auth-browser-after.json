@@ -1,0 +1,224 @@
+{
+  "generatedAt": "2026-12-31T18:21:16.916Z",
+  "phase": "6.2",
+  "label": "after",
+  "runs": 5,
+  "roleRuns": {
+    "super_admin": {
+      "trials": [
+        {
+          "trial": 1,
+          "postLoginMs": 65.1,
+          "navUrlMs": 98.21,
+          "dashTtfbMs": 41.2,
+          "interactiveNoSkelMs": 105.15,
+          "fullLoadMs": 105.33,
+          "fcpMs": null,
+          "domContentLoadedMs": 59,
+          "loadEventEndMs": 59.8
+        },
+        {
+          "trial": 2,
+          "postLoginMs": 77.12,
+          "navUrlMs": 97.19,
+          "dashTtfbMs": 29.6,
+          "interactiveNoSkelMs": 103.9,
+          "fullLoadMs": 104.03,
+          "fcpMs": null,
+          "domContentLoadedMs": 47,
+          "loadEventEndMs": 47.7
+        },
+        {
+          "trial": 3,
+          "postLoginMs": 72.87,
+          "navUrlMs": 93.76,
+          "dashTtfbMs": 30.2,
+          "interactiveNoSkelMs": 100.68,
+          "fullLoadMs": 100.88,
+          "fcpMs": null,
+          "domContentLoadedMs": 48.4,
+          "loadEventEndMs": 49
+        },
+        {
+          "trial": 4,
+          "postLoginMs": 62.22,
+          "navUrlMs": 83.97,
+          "dashTtfbMs": 28.5,
+          "interactiveNoSkelMs": 89.52,
+          "fullLoadMs": 89.65,
+          "fcpMs": null,
+          "domContentLoadedMs": 38.7,
+          "loadEventEndMs": 47.9
+        },
+        {
+          "trial": 5,
+          "postLoginMs": 79.15,
+          "navUrlMs": 101.55,
+          "dashTtfbMs": 30,
+          "interactiveNoSkelMs": 106.99,
+          "fullLoadMs": 107.1,
+          "fcpMs": null,
+          "domContentLoadedMs": 40.7,
+          "loadEventEndMs": 50.3
+        }
+      ],
+      "summary": {
+        "postLoginMs": {
+          "avg": 71.29,
+          "p50": 72.87,
+          "p95": 79.15,
+          "p99": 79.15,
+          "max": 79.15
+        },
+        "interactiveNoSkelMs": {
+          "avg": 101.25,
+          "p50": 103.9,
+          "p95": 106.99,
+          "p99": 106.99,
+          "max": 106.99
+        },
+        "fullLoadMs": {
+          "avg": 101.4,
+          "p50": 104.03,
+          "p95": 107.1,
+          "p99": 107.1,
+          "max": 107.1
+        },
+        "fcpMs": {
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        }
+      }
+    },
+    "tenant_admin": {
+      "trials": [
+        {
+          "trial": 1,
+          "postLoginMs": 64.4,
+          "navUrlMs": 86.64,
+          "dashTtfbMs": 32.8,
+          "interactiveNoSkelMs": 92.81,
+          "fullLoadMs": 92.9,
+          "fcpMs": null,
+          "domContentLoadedMs": 46.7,
+          "loadEventEndMs": 47.3
+        },
+        {
+          "trial": 2,
+          "postLoginMs": 63.27,
+          "navUrlMs": 80.08,
+          "dashTtfbMs": 28.2,
+          "interactiveNoSkelMs": 86.4,
+          "fullLoadMs": 86.5,
+          "fcpMs": null,
+          "domContentLoadedMs": 43,
+          "loadEventEndMs": 43.7
+        },
+        {
+          "trial": 3,
+          "postLoginMs": 78.08,
+          "navUrlMs": 94.81,
+          "dashTtfbMs": 29.1,
+          "interactiveNoSkelMs": 101.15,
+          "fullLoadMs": 101.24,
+          "fcpMs": null,
+          "domContentLoadedMs": 44,
+          "loadEventEndMs": 44.4
+        },
+        {
+          "trial": 4,
+          "postLoginMs": 75.63,
+          "navUrlMs": 92.73,
+          "dashTtfbMs": 29.7,
+          "interactiveNoSkelMs": 99.25,
+          "fullLoadMs": 99.36,
+          "fcpMs": null,
+          "domContentLoadedMs": 44.9,
+          "loadEventEndMs": 45.4
+        },
+        {
+          "trial": 5,
+          "postLoginMs": 64.65,
+          "navUrlMs": 81.86,
+          "dashTtfbMs": 28.2,
+          "interactiveNoSkelMs": 88.04,
+          "fullLoadMs": 88.12,
+          "fcpMs": null,
+          "domContentLoadedMs": 43.3,
+          "loadEventEndMs": 43.9
+        }
+      ],
+      "summary": {
+        "postLoginMs": {
+          "avg": 69.21,
+          "p50": 64.65,
+          "p95": 78.08,
+          "p99": 78.08,
+          "max": 78.08
+        },
+        "interactiveNoSkelMs": {
+          "avg": 93.53,
+          "p50": 92.81,
+          "p95": 101.15,
+          "p99": 101.15,
+          "max": 101.15
+        },
+        "fullLoadMs": {
+          "avg": 93.62,
+          "p50": 92.9,
+          "p95": 101.24,
+          "p99": 101.24,
+          "max": 101.24
+        },
+        "fcpMs": {
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        }
+      }
+    }
+  },
+  "sampleDashboardResources": [
+    {
+      "name": "http://127.0.0.1:48963/cms-assets/1.1.9-dd106564c908/css/baskethunt.css",
+      "initiatorType": "link",
+      "duration": 0,
+      "transferSize": 0
+    },
+    {
+      "name": "http://127.0.0.1:48963/cms-assets/1.1.9-dd106564c908/js/htmx.min.js",
+      "initiatorType": "script",
+      "duration": 0,
+      "transferSize": 0
+    },
+    {
+      "name": "http://127.0.0.1:48963/cms-assets/1.1.9-dd106564c908/js/cms.js",
+      "initiatorType": "script",
+      "duration": 0,
+      "transferSize": 0
+    },
+    {
+      "name": "http://127.0.0.1:48963/cms-assets/1.1.9-dd106564c908/js/alpine.min.js",
+      "initiatorType": "script",
+      "duration": 0,
+      "transferSize": 0
+    },
+    {
+      "name": "https://images.baskethunt.com/web-logo.png",
+      "initiatorType": "img",
+      "duration": 0,
+      "transferSize": 0
+    },
+    {
+      "name": "http://127.0.0.1:48963/cms-assets/1.1.9-dd106564c908/images/logo-mark.svg",
+      "initiatorType": "img",
+      "duration": 1.7,
+      "transferSize": 823
+    }
+  ]
+}

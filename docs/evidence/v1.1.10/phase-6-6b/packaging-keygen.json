@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "privateKeyPath": "/tmp/bh-pack-keys-66b-xdsyBU/release-signing.priv.pem",
+  "publicKeyPath": "/tmp/bh-pack-keys-66b-xdsyBU/release-signing.pub.pem",
+  "keyId": "dcf8a7048be88dde",
+  "fingerprintSha256": "dcf8a7048be88dded4756c3c532214f730e5c5a84e9671913e038c44c9bed84e"
+}

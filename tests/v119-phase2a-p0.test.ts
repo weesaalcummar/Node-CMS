@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { FastifyRequest } from 'fastify';
+import { CMS_VERSION } from '../src/core/constants.js';
 import { getClientIp, isSameOriginRequest, resolveTrustProxyConfig } from '../src/middleware/security.js';
 import { SqliteAdapter } from '../src/database/sqlite-adapter.js';
 import { MariaDbAdapter } from '../src/database/mariadb-adapter.js';
@@ -353,7 +354,7 @@ test('UPD-02: supervisor rollback preserves distinct source vs production SHAs a
       JSON.stringify({ jobId: '1.1.9', targetId: '1.1.9', action: 'activate' })
     );
 
-    // Run supervisor in a short subprocess (exits cleanly via SIGTERM after rollback pointer is written)
+    // Run supervisor in a short subprocess (awaits full child exit before temp cleanup to avoid ENOTEMPTY)
     const runner = path.join(tmpDir, 'run-sup.mjs');
     fs.writeFileSync(
       runner,
@@ -363,16 +364,22 @@ test('UPD-02: supervisor rollback preserves distinct source vs production SHAs a
          cwd: ${JSON.stringify(tmpDir)},
          env: { ...process.env, BH_SHARED_ROOT: ${JSON.stringify(sharedDir)}, BH_RELEASES_ROOT: ${JSON.stringify(path.join(tmpDir, 'releases'))}, PORT: '0', HOST: '127.0.0.1' },
        });
+       const stopChild = () => new Promise((resolve) => {
+         if (child.exitCode !== null || child.signalCode !== null) return resolve();
+         const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 3000);
+         child.once('exit', () => { clearTimeout(t); resolve(); });
+         try { child.kill('SIGTERM'); } catch { clearTimeout(t); resolve(); }
+       });
        const deadline = Date.now() + 8000;
        while (Date.now() < deadline) {
          const p = JSON.parse(fs.readFileSync(${JSON.stringify(pointerPath)}, 'utf8'));
-         if (p.activeVersion === '1.1.7') { child.kill('SIGTERM'); process.exit(0); }
+         if (p.activeVersion === '1.1.7') { await stopChild(); process.exit(0); }
          await new Promise(r => setTimeout(r, 100));
        }
-       child.kill('SIGTERM');
+       await stopChild();
        process.exit(1);`
     );
-    execFileSync(process.execPath, [runner], { timeout: 10000 });
+    execFileSync(process.execPath, [runner], { timeout: 15000 });
     const ptr = JSON.parse(fs.readFileSync(pointerPath, 'utf8'));
     assert.equal(ptr.activeVersion, '1.1.7');
     assert.equal(ptr.sourceCommitSha, 'src1111');
@@ -384,7 +391,7 @@ test('UPD-02: supervisor rollback preserves distinct source vs production SHAs a
     assert.equal(reconciled.action, 'auto-rollback');
     assert.equal(reconciled.jobId, '1.1.9', 'Must preserve updater jobId to match updater-owned maintenance');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
 });
 
@@ -439,17 +446,17 @@ test('UPD-04: gitReleaseService.activateRelease throws and rolls back pointer/co
       admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
     });
 
-    const relId = '1.1.8-upd04';
+    const relId = `${CMS_VERSION}-upd04`;
     const relDir = path.join(ctx.paths.releasesRoot, relId);
     fs.mkdirSync(path.join(relDir, 'dist', 'src'), { recursive: true });
-    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
-    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: 'p4', sourceCommitSha: 's4' }));
+    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: CMS_VERSION }));
+    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: CMS_VERSION, productionCommitSha: 'p4', sourceCommitSha: 's4' }));
     fs.writeFileSync(path.join(relDir, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
 
-    ctx.releaseManager.switchReleaseAtomic('1.1.8-base', 'test', undefined, { productionCommitSha: 'pb', sourceCommitSha: 'sb' });
+    ctx.releaseManager.switchReleaseAtomic(`${CMS_VERSION}-base`, 'test', undefined, { productionCommitSha: 'pb', sourceCommitSha: 'sb' });
     ctx.releaseManager.upsertRegistryEntry({
       releaseId: relId,
-      version: '1.1.8',
+      version: CMS_VERSION,
       productionCommitSha: 'p4',
       sourceCommitSha: 's4',
       buildTimestamp: new Date().toISOString(),
@@ -472,7 +479,7 @@ test('UPD-04: gitReleaseService.activateRelease throws and rolls back pointer/co
       () => ctx.gitReleaseService.activateRelease({ releaseId: relId, actor: 'a@b.test', skipRestart: true }),
       /simulated-installations-sync-failure/
     );
-    assert.equal(ctx.releaseManager.getActiveVersion(), '1.1.8-base', 'Pointer must roll back on sync failure');
+    assert.equal(ctx.releaseManager.getActiveVersion(), `${CMS_VERSION}-base`, 'Pointer must roll back on sync failure');
     assert.equal(ctx.maintenance.isActive(), false, 'Maintenance must be disabled on failed activate');
     await app.close();
   } finally {
@@ -562,15 +569,15 @@ test('UPD-07: failed DB backup restoration keeps CMS safely blocked in maintenan
       admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
     });
 
-    const relId = '1.1.8-upd07';
+    const relId = `${CMS_VERSION}-upd07`;
     const relDir = path.join(ctx.paths.releasesRoot, relId);
     fs.mkdirSync(path.join(relDir, 'dist', 'src'), { recursive: true });
-    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
-    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: 'p7', sourceCommitSha: 's7' }));
+    fs.writeFileSync(path.join(relDir, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: CMS_VERSION }));
+    fs.writeFileSync(path.join(relDir, 'BUILD-INFO.json'), JSON.stringify({ version: CMS_VERSION, productionCommitSha: 'p7', sourceCommitSha: 's7' }));
     fs.writeFileSync(path.join(relDir, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
     ctx.releaseManager.upsertRegistryEntry({
       releaseId: relId,
-      version: '1.1.8',
+      version: CMS_VERSION,
       productionCommitSha: 'p7',
       sourceCommitSha: 's7',
       buildTimestamp: new Date().toISOString(),
@@ -631,17 +638,17 @@ test('UPD-08: E2E queued activation via POST /super-admin/updates/git/activate c
       admin: { fullName: 'Admin User', email: 'a@b.test', password: 'StrongPass!12345', confirmPassword: 'StrongPass!12345' },
     });
 
-    const relOld = '1.1.8-base';
-    const relNew = '1.1.8-queued';
+    const relOld = `${CMS_VERSION}-base`;
+    const relNew = `${CMS_VERSION}-queued`;
     for (const relId of [relOld, relNew]) {
       const d = path.join(ctx.paths.releasesRoot, relId);
       fs.mkdirSync(path.join(d, 'dist', 'src'), { recursive: true });
-      fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.8' }));
-      fs.writeFileSync(path.join(d, 'BUILD-INFO.json'), JSON.stringify({ version: '1.1.8', productionCommitSha: `prod-${relId}`, sourceCommitSha: `src-${relId}` }));
+      fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: CMS_VERSION }));
+      fs.writeFileSync(path.join(d, 'BUILD-INFO.json'), JSON.stringify({ version: CMS_VERSION, productionCommitSha: `prod-${relId}`, sourceCommitSha: `src-${relId}` }));
       fs.writeFileSync(path.join(d, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
       ctx.releaseManager.upsertRegistryEntry({
         releaseId: relId,
-        version: '1.1.8',
+        version: CMS_VERSION,
         productionCommitSha: `prod-${relId}`,
         sourceCommitSha: `src-${relId}`,
         buildTimestamp: new Date().toISOString(),

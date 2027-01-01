@@ -1,0 +1,581 @@
+{
+  "generatedAt": "2026-12-31T18:18:52.684Z",
+  "results": [
+    {
+      "browser": "chromium",
+      "loginChecks": {
+        "viewportMeta": "width=device-width, initial-scale=1.0, viewport-fit=cover",
+        "noZoomLock": true,
+        "emailFontPx": 16,
+        "passwordFontPx": 16,
+        "logoWidthPx": 165,
+        "headingText": "Sign in to continue",
+        "headingFontPx": 18,
+        "headingFontWeight": "400",
+        "overflowX": false
+      },
+      "widthResults": [
+        {
+          "width": 320,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 320,
+          "innerWidth": 320,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 198
+        },
+        {
+          "width": 360,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 360,
+          "innerWidth": 360,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 375,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 375,
+          "innerWidth": 375,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 390,
+          "innerWidth": 390,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 393,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 393,
+          "innerWidth": 393,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 414,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 414,
+          "innerWidth": 414,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 430,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 430,
+          "innerWidth": 430,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 440,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 440,
+          "innerWidth": 440,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 768,
+          "height": 1024,
+          "overflowX": false,
+          "scrollWidth": 768,
+          "innerWidth": 768,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 820,
+          "height": 1024,
+          "overflowX": false,
+          "scrollWidth": 820,
+          "innerWidth": 820,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1024,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1024,
+          "innerWidth": 1024,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1280,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1280,
+          "innerWidth": 1280,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1440,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1440,
+          "innerWidth": 1440,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1920,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1920,
+          "innerWidth": 1920,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        }
+      ],
+      "scrollFrames": {
+        "frames": [
+          {
+            "scrollY": 0,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 616,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 1233,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 2095,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 2465,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 863,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 1726,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 0,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          }
+        ],
+        "collapsedLeft": 62,
+        "collapsedTop": 0
+      },
+      "mobilePopover": [
+        {
+          "width": 290,
+          "height": 488,
+          "right": 312,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 352,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 367,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 382,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 385,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 406,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 422,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 432,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        }
+      ],
+      "failures": []
+    },
+    {
+      "browser": "webkit",
+      "loginChecks": {
+        "viewportMeta": "width=device-width, initial-scale=1.0, viewport-fit=cover",
+        "noZoomLock": true,
+        "emailFontPx": 16,
+        "passwordFontPx": 16,
+        "logoWidthPx": 165,
+        "headingText": "Sign in to continue",
+        "headingFontPx": 18,
+        "headingFontWeight": "400",
+        "overflowX": false
+      },
+      "widthResults": [
+        {
+          "width": 320,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 320,
+          "innerWidth": 320,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 187
+        },
+        {
+          "width": 360,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 360,
+          "innerWidth": 360,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 375,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 375,
+          "innerWidth": 375,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 390,
+          "innerWidth": 390,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 393,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 393,
+          "innerWidth": 393,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 414,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 414,
+          "innerWidth": 414,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 430,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 430,
+          "innerWidth": 430,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 440,
+          "height": 844,
+          "overflowX": false,
+          "scrollWidth": 440,
+          "innerWidth": 440,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 768,
+          "height": 1024,
+          "overflowX": false,
+          "scrollWidth": 768,
+          "innerWidth": 768,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 820,
+          "height": 1024,
+          "overflowX": false,
+          "scrollWidth": 820,
+          "innerWidth": 820,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1024,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1024,
+          "innerWidth": 1024,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1280,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1280,
+          "innerWidth": 1280,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1440,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1440,
+          "innerWidth": 1440,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        },
+        {
+          "width": 1920,
+          "height": 900,
+          "overflowX": false,
+          "scrollWidth": 1920,
+          "innerWidth": 1920,
+          "headerTop": 0,
+          "headerHeight": 54,
+          "sidebarW": 200
+        }
+      ],
+      "scrollFrames": {
+        "frames": [
+          {
+            "scrollY": 0,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 616,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 1233,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 2095,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 2465,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 863,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 1726,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          },
+          {
+            "scrollY": 0,
+            "top": 0,
+            "left": 200,
+            "pos": "fixed"
+          }
+        ],
+        "collapsedLeft": 62,
+        "collapsedTop": 0
+      },
+      "mobilePopover": [
+        {
+          "width": 290,
+          "height": 488,
+          "right": 312,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 352,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 367,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 382,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 385,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 406,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 422,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        },
+        {
+          "width": 290,
+          "height": 488,
+          "right": 432,
+          "top": 60,
+          "vh": 844,
+          "pctH": 57.8,
+          "closedAfterEsc": true
+        }
+      ],
+      "failures": []
+    },
+    {
+      "browser": "firefox",
+      "skipped": true,
+      "envError": "browserType.launch: Failed to launch the browser process.",
+      "failures": []
+    }
+  ]
+}

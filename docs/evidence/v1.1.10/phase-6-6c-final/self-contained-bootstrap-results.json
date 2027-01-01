@@ -1,0 +1,19 @@
+{
+  "generatedAt": "2026-12-31T21:26:51.820Z",
+  "status": "VERIFIED",
+  "platform": "darwin-arm64",
+  "nodeVersion": "v24.24.0",
+  "appCjsBytes": 33633,
+  "totalArchiveFiles": 4960,
+  "productionDepsCount": 16,
+  "prunedSymlinks": 6,
+  "archiveBytes": 17457465,
+  "archiveSha256": "eb191fc6b95f88ec327181753311a14d988339927655fa5f0de74d4177b9c461",
+  "ancestorNodeModules": false,
+  "nodePathCleared": true,
+  "dependencyResolutionPath": "/var/folders/1k/rf2c2d2d0gzb4hmcbmmpnnbm0000gn/T/bh-selfcont-MhtrSG/customer-only-appcjs/releases/1.1.9/node_modules",
+  "distRequestsInstall": 3,
+  "distRequestsOfflineRestart": 0,
+  "installWizardHttp200": true,
+  "offlineRestartLivez200": true
+}

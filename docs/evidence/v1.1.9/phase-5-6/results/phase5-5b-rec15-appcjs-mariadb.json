@@ -1,0 +1,43 @@
+{
+  "dbEngine": "mariadb",
+  "suite": "REC-15-APPCJS",
+  "total": 4,
+  "passed": 4,
+  "failed": 0,
+  "genuineSigkillPassed": 2,
+  "syntheticNegativePassed": 2,
+  "results": [
+    {
+      "id": "APP-REC-CRASH-INTACT",
+      "kind": "genuine-sigkill",
+      "title": "Real SIGKILL mid record_restore -> node app.cjs -> authenticated HTTP recovery",
+      "status": "pass",
+      "durationMs": 9458,
+      "detail": "SIGKILL pid=16237 -> genuine journal (rst_1798718893871_10b473a3) -> HTTP recovery 200 -> State B intact"
+    },
+    {
+      "id": "APP-REC-CRASH-TORN",
+      "kind": "genuine-sigkill",
+      "title": "Real SIGKILL when administrators genuinely dropped mid-DDL -> node app.cjs auto-recovery",
+      "status": "pass",
+      "durationMs": 7734,
+      "detail": "SIGKILL pid=16389 mid real DROP administrators (ZERO manual drop) -> auto-recovered -> State B intact"
+    },
+    {
+      "id": "APP-REC-SYNTH-01",
+      "kind": "synthetic-negative",
+      "title": "Invalid safety backup fails safely & keeps maintenance enabled",
+      "status": "pass",
+      "durationMs": 523,
+      "detail": "Invalid safety backup kept public / at HTTP 503 maintenance safely"
+    },
+    {
+      "id": "APP-REC-SYNTH-02",
+      "kind": "synthetic-negative",
+      "title": "Bounded retry cap (retryCount=3) stays safely in maintenance",
+      "status": "pass",
+      "durationMs": 270,
+      "detail": "retryCount=3 refused auto-loop & kept maintenance 503 active"
+    }
+  ]
+}

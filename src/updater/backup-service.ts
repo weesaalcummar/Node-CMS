@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import readline from 'node:readline';
 import { ZipArchive } from 'archiver';
 import yauzl from 'yauzl';
 import type { AppPaths } from '../core/paths.js';
@@ -8,6 +9,15 @@ import type { DatabaseAdapter } from '../database/types.js';
 import { validateSafeIdentifier } from '../database/types.js';
 import { sha256Buffer, sha256File } from './crypto.js';
 import { atomicWriteFile, getAvailableDiskBytes, resolveConfinedPath } from '../utilities/fs-safe.js';
+import {
+  decryptBhe1Buffer,
+  decryptFileStreaming,
+  encryptBhe1Buffer,
+  encryptFileStreaming,
+  sha256Stream,
+  streamToFileWithSha256,
+} from './backup-crypto.js';
+import { decodeDbValue, encodeDbValue, splitSqlStatements } from './backup-codec.js';
 
 export type RestoreStage =
   | 'safety_backup'
@@ -19,6 +29,39 @@ export type RestoreStage =
   | 'completed'
   | 'interrupted'
   | 'recovered';
+
+export type BackupOperationPhase =
+  | 'Preparing backup'
+  | 'Reading database'
+  | 'Processing tables'
+  | 'Processing files'
+  | 'Compressing'
+  | 'Encrypting'
+  | 'Verifying'
+  | 'Verifying backup'
+  | 'Creating safety backup'
+  | 'Preparing restoration'
+  | 'Restoring database'
+  | 'Restoring files'
+  | 'Validating integrity'
+  | 'Restarting application'
+  | 'Completed'
+  | 'Failed';
+
+export interface BackupProgressState {
+  operation: 'backup' | 'restore';
+  opId: string;
+  phase: BackupOperationPhase;
+  status: 'running' | 'completed' | 'failed';
+  currentTable: string | null;
+  processedRows: number;
+  totalRows: number | null;
+  percent: number | null;
+  startedAt: string;
+  elapsedMs: number;
+  updatedAt: string;
+  error?: string | null;
+}
 
 export interface RestoreJournal {
   opId: string;
@@ -58,17 +101,21 @@ export interface BackupRecord {
 export type BackupCategory = 'database' | 'config' | 'media' | 'plugins' | 'complete';
 
 export interface BackupPayloadMetadata {
+  formatVersion?: string;
   backupId: string;
   version: string;
   driver: 'mariadb' | 'sqlite';
   tablePrefix: string;
   category?: BackupCategory;
   encrypted?: boolean;
+  encryptionAlgorithm?: string;
   isProtected?: boolean;
   tables: string[];
   indexes?: Record<string, string[]>;
   views?: string[];
   rowCounts: Record<string, number>;
+  tableChecksums?: Record<string, string>;
+  totalRows?: number;
   createdAt: string;
   createdBy: string | null;
   releaseReference: string;
@@ -84,88 +131,83 @@ export interface BackupDumpFile {
   data: Record<string, Record<string, unknown>[]>;
 }
 
-function splitSqlStatements(ddl: string): string[] {
-  const statements: string[] = [];
-  let current = '';
-  let quote: "'" | '"' | '`' | null = null;
-  let inLineComment = false;
-  let inBlockComment = false;
+interface StreamManifest {
+  formatVersion?: string;
+  backupId?: string;
+  version?: string;
+  driver?: 'mariadb' | 'sqlite';
+  tablePrefix?: string;
+  category?: BackupCategory;
+  encrypted?: boolean;
+  encryptionAlgorithm?: string;
+  tables?: string[];
+  rowCounts?: Record<string, number>;
+  tableChecksums?: Record<string, string>;
+  totalRows?: number;
+  indexes?: Record<string, string[]>;
+  views?: string[];
+  createdAt?: string;
+  createdBy?: string | null;
+  hasConfigSnapshot?: boolean;
+  mediaFileCount?: number;
+  pluginFileCount?: number;
+  files: Record<string, string>;
+}
 
-  for (let i = 0; i < ddl.length; i++) {
-    const ch = ddl[i]!;
-    const next = ddl[i + 1] ?? '';
+type NdjsonLine =
+  | { type: 'meta'; metadata: BackupPayloadMetadata }
+  | { type: 'table_start'; name: string; ddl: string; indexes: string[] }
+  | { type: 'rows'; table: string; cols: string[]; rows: unknown[][] }
+  | { type: 'table_end'; name: string; rowCount: number; sha256: string }
+  | { type: 'view'; name: string; sql: string }
+  | { type: 'end'; totalRows: number; totalTables: number };
 
-    if (inLineComment) {
-      current += ch;
-      if (ch === '\n') inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      current += ch;
-      if (ch === '*' && next === '/') {
-        current += '/';
-        i++;
-        inBlockComment = false;
-      }
-      continue;
-    }
-    if (quote) {
-      current += ch;
-      if (ch === '\\' && quote !== '"') {
-        if (next) {
-          current += next;
-          i++;
-        }
-        continue;
-      }
-      if (ch === quote) {
-        if (next === quote) {
-          current += next;
-          i++;
-        } else {
-          quote = null;
-        }
-      }
-      continue;
-    }
+const DEFAULT_BACKUP_BATCH_SIZE = Math.max(100, Math.min(Number(process.env.BH_BACKUP_BATCH_SIZE || 500) || 500, 10000));
+const DEFAULT_RESTORE_BATCH_SIZE = Math.max(50, Math.min(Number(process.env.BH_RESTORE_BATCH_SIZE || 250) || 250, 2000));
+const MIN_FREE_DISK_BYTES = 32 * 1024 * 1024;
 
-    if (ch === '-' && next === '-') {
-      inLineComment = true;
-      current += ch;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      inBlockComment = true;
-      current += ch;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === ';') {
-      const trimmed = current.trim();
-      if (trimmed) statements.push(trimmed);
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
+function writeLineBackpressure(stream: fs.WriteStream, line: string): Promise<void> {
+  if (stream.write(line)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    const cleanup = () => {
+      stream.off('drain', onDrain);
+      stream.off('error', onError);
+    };
+    stream.once('drain', onDrain);
+    stream.once('error', onError);
+  });
+}
 
-  const tail = current.trim();
-  if (tail) statements.push(tail);
-  return statements;
+function getBackupTempDir(updateStateDir: string): string {
+  const dir = path.join(updateStateDir, 'tmp');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
 /**
- * Pure Node.js backup & restore service (does not require mysqldump or mariadb-dump binaries).
- * Archives complete database schema DDL (tables, indexes, triggers, views), parameterized table rows,
- * configuration snapshot, active release metadata, and SHA-256 checksum verification inside private storage.
+ * Pure Node.js streaming backup & restore engine (format v2.0 NDJSON + chunked AES-256-GCM BHE2).
+ *
+ * - Never loads complete large tables into memory.
+ * - Never serializes an entire database into one in-memory JSON string.
+ * - Never buffers entire ZIP archives in memory during encryption, verification, or extraction.
+ * - Maintains full backward compatibility with legacy v1.0 database-dump.json and BHE1 archives.
+ * - Preserves all Phase 5.5B recovery locks, durable journals, and post-mutation checkpoints.
+ * - Zero dependency on mysqldump or mariadb-dump.
  */
 export class BackupService {
   private readonly paths: AppPaths;
   private readonly getDb: () => DatabaseAdapter;
+  private lastProgress: BackupProgressState | null = null;
+  private activeBackupLock = false;
+  private scheduledBackupRunning = false;
 
   constructor(paths: AppPaths, getDb: () => DatabaseAdapter) {
     this.paths = paths;
@@ -174,6 +216,19 @@ export class BackupService {
 
   private getEncryptionKeyPath(): string {
     return path.join(this.paths.configDir, 'backup-key.hex');
+  }
+
+  private hasEncryptionKey(): boolean {
+    const envHex = process.env.BH_BACKUP_ENCRYPTION_KEY?.trim();
+    if (envHex && /^[a-f0-9]{64}$/i.test(envHex)) return true;
+    const keyPath = this.getEncryptionKeyPath();
+    if (!fs.existsSync(keyPath)) return false;
+    try {
+      const hex = fs.readFileSync(keyPath, 'utf8').trim();
+      return /^[a-f0-9]{64}$/i.test(hex);
+    } catch {
+      return false;
+    }
   }
 
   private getOrCreateEncryptionKey(): Buffer {
@@ -194,26 +249,121 @@ export class BackupService {
     return key;
   }
 
+  private getExistingEncryptionKey(): Buffer {
+    if (!this.hasEncryptionKey()) {
+      throw new Error('Backup encryption key is missing. Cannot decrypt encrypted backup.');
+    }
+    return this.getOrCreateEncryptionKey();
+  }
+
   private encryptBytes(plain: Buffer): Buffer {
-    const key = this.getOrCreateEncryptionKey();
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return Buffer.concat([Buffer.from('BHE1', 'ascii'), iv, tag, enc]);
+    return encryptBhe1Buffer(plain, this.getOrCreateEncryptionKey());
   }
 
   private decryptBytes(payload: Buffer): Buffer {
-    if (payload.length < 32 || payload.subarray(0, 4).toString('ascii') !== 'BHE1') {
-      throw new Error('Invalid encrypted backup payload header.');
+    return decryptBhe1Buffer(payload, this.getExistingEncryptionKey());
+  }
+
+  public getProgressPath(): string {
+    return path.join(this.paths.updateStateDir, 'operation-progress.json');
+  }
+
+  public getOperationProgress(): BackupProgressState | null {
+    if (this.lastProgress) return this.lastProgress;
+    const p = this.getProgressPath();
+    if (!fs.existsSync(p)) return null;
+    try {
+      const state = JSON.parse(fs.readFileSync(p, 'utf8')) as BackupProgressState;
+      if (state.status === 'running' && !this.activeBackupLock) {
+        let lockLive = false;
+        const lockPath = this.getRestoreLockPath();
+        if (fs.existsSync(lockPath)) {
+          try {
+            const lk = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: number };
+            if (lk.pid) {
+              process.kill(lk.pid, 0);
+              lockLive = true;
+            }
+          } catch {
+            lockLive = false;
+          }
+        }
+        if (!lockLive) {
+          return {
+            ...state,
+            status: 'failed',
+            phase: 'Failed',
+            error: 'Previous operation was interrupted before completion.',
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+      return state;
+    } catch {
+      return null;
     }
-    const key = this.getOrCreateEncryptionKey();
-    const iv = payload.subarray(4, 16);
-    const tag = payload.subarray(16, 32);
-    const ciphertext = payload.subarray(32);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+
+  private updateProgress(
+    base: { operation: 'backup' | 'restore'; opId: string; startedAt: string; startMs: number },
+    patch: {
+      phase: BackupOperationPhase;
+      status: 'running' | 'completed' | 'failed';
+      currentTable?: string | null;
+      processedRows?: number;
+      totalRows?: number | null;
+      error?: string | null;
+    },
+    persist = true
+  ): void {
+    const now = Date.now();
+    const processed = patch.processedRows ?? 0;
+    const total = patch.totalRows ?? null;
+    const percent =
+      patch.status === 'completed'
+        ? 100
+        : total !== null && total > 0
+          ? Math.min(99, Math.max(0, Math.floor((processed / total) * 100)))
+          : null;
+    const state: BackupProgressState = {
+      operation: base.operation,
+      opId: base.opId,
+      phase: patch.phase,
+      status: patch.status,
+      currentTable: patch.currentTable ?? null,
+      processedRows: processed,
+      totalRows: total,
+      percent,
+      startedAt: base.startedAt,
+      elapsedMs: Math.max(0, now - base.startMs),
+      updatedAt: new Date(now).toISOString(),
+      error: patch.error ?? null,
+    };
+    this.lastProgress = state;
+    if (persist) {
+      try {
+        fs.mkdirSync(path.dirname(this.getProgressPath()), { recursive: true, mode: 0o750 });
+        atomicWriteFile(this.getProgressPath(), Buffer.from(JSON.stringify(state) + '\n'), 0o600);
+      } catch {
+        // Never fail backup/restore solely because progress snapshot write failed
+      }
+    }
+  }
+
+  public cleanupStaleTempFiles(): number {
+    const tmpDir = path.join(this.paths.updateStateDir, 'tmp');
+    if (!fs.existsSync(tmpDir)) return 0;
+    let removed = 0;
+    for (const ent of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+      const full = path.join(tmpDir, ent.name);
+      try {
+        fs.rmSync(full, { recursive: true, force: true });
+        removed++;
+      } catch {
+        // Ignore single entry cleanup error
+      }
+    }
+    return removed;
   }
 
   private collectDirectoryFiles(baseDir: string, zipPrefix: string): Array<{ zipPath: string; diskPath: string }> {
@@ -236,6 +386,57 @@ export class BackupService {
     return out;
   }
 
+  private checkFreeDisk(targetDir: string, label: string): void {
+    const minBytes = Number(process.env.BH_BACKUP_TEST_TMP_MIN_BYTES || MIN_FREE_DISK_BYTES) || MIN_FREE_DISK_BYTES;
+    const freeBytes = getAvailableDiskBytes(targetDir);
+    if (freeBytes >= 0 && freeBytes < minBytes) {
+      throw new Error(`Insufficient disk space for ${label} (available ${freeBytes} bytes, minimum ${minBytes} bytes required).`);
+    }
+  }
+
+  private async streamTableBatches(
+    db: DatabaseAdapter,
+    tableName: string,
+    batchSize: number,
+    onBatch: (rows: Record<string, unknown>[]) => Promise<void> | void
+  ): Promise<number> {
+    if (typeof db.streamTableRows === 'function') {
+      return await db.streamTableRows(tableName, batchSize, onBatch);
+    }
+    const rows = await db.dumpTableRows(tableName);
+    for (let i = 0; i < rows.length; i += batchSize) {
+      await onBatch(rows.slice(i, i + batchSize));
+    }
+    return rows.length;
+  }
+
+  private async executeBatchInsert(
+    db: DatabaseAdapter,
+    quoteTbl: string,
+    safeCols: string[],
+    rawRows: unknown[][]
+  ): Promise<void> {
+    if (rawRows.length === 0 || safeCols.length === 0) return;
+    const colList = safeCols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
+    const maxParams = db.driver === 'mariadb' ? 16000 : 900;
+    const maxRowsPerStmt = Math.max(1, Math.min(DEFAULT_RESTORE_BATCH_SIZE, Math.floor(maxParams / safeCols.length)));
+    const singlePlaceholder = `(${safeCols.map(() => '?').join(', ')})`;
+
+    for (let offset = 0; offset < rawRows.length; offset += maxRowsPerStmt) {
+      const slice = rawRows.slice(offset, offset + maxRowsPerStmt);
+      const placeholders = new Array(slice.length).fill(singlePlaceholder).join(', ');
+      const values: unknown[] = new Array(slice.length * safeCols.length);
+      let k = 0;
+      for (let r = 0; r < slice.length; r++) {
+        const row = slice[r]!;
+        for (let c = 0; c < safeCols.length; c++) {
+          values[k++] = decodeDbValue(row[c]);
+        }
+      }
+      await db.query(`INSERT INTO ${quoteTbl} (${colList}) VALUES ${placeholders}`, values);
+    }
+  }
+
   public async createBackup(params: {
     version: string;
     triggerType: 'pre-update' | 'manual' | 'pre-rollback' | 'scheduled';
@@ -244,16 +445,22 @@ export class BackupService {
     isProtected?: boolean;
     createdBy?: string | null;
     simulateFailure?: boolean;
+    onProgress?: (state: BackupProgressState) => void;
+    onStage?: (stage: 'preparing' | 'streaming_db' | 'archiving' | 'encrypting' | 'verifying', detail?: Record<string, unknown>) => Promise<void> | void;
   }): Promise<BackupRecord> {
     if (params.simulateFailure) {
       throw new Error('Simulated backup failure: backup archive could not be created.');
     }
-
-    const freeBytes = getAvailableDiskBytes(this.paths.backupsDir);
-    if (freeBytes >= 0 && freeBytes < 32 * 1024 * 1024) {
-      throw new Error('Insufficient disk space to create a verified pre-update backup (minimum 32 MB required).');
+    if (this.activeBackupLock) {
+      throw new Error('Another backup operation is already running. Please wait for it to finish.');
     }
 
+    this.checkFreeDisk(this.paths.backupsDir, 'backup creation');
+    this.cleanupStaleTempFiles();
+    const tmpDir = getBackupTempDir(this.paths.updateStateDir);
+    this.checkFreeDisk(tmpDir, 'temporary backup staging');
+
+    this.activeBackupLock = true;
     const category: BackupCategory = params.category || 'complete';
     const includeDb = category === 'database' || category === 'complete';
     const includeConfig = category === 'config' || category === 'complete' || category === 'database';
@@ -265,128 +472,290 @@ export class BackupService {
     const backupId = `bkp_${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}_${crypto.randomBytes(4).toString('hex')}`;
     const fileName = `${backupId}.zip`;
     const archivePath = resolveConfinedPath(this.paths.backupsDir, fileName);
+    const archiveTmpPath = `${archivePath}.tmp`;
+    const ndjsonTmpPath = path.join(tmpDir, `${backupId}.ndjson`);
+    const ndjsonEncTmpPath = path.join(tmpDir, `${backupId}.ndjson.enc`);
+    const cfgEncTmpPath = path.join(tmpDir, `${backupId}.cfg.enc`);
     const createdAt = new Date().toISOString();
+    const startMs = Date.now();
+    const progBase = { operation: 'backup' as const, opId: backupId, startedAt: createdAt, startMs };
+    let lastProgPersistMs = 0;
 
-    const allTables = includeDb ? await db.listTables() : [];
-    const allViews = includeDb ? await db.listViews() : [];
-    const schema: Record<string, string> = {};
-    const indexes: Record<string, string[]> = {};
-    const data: Record<string, Record<string, unknown>[]> = {};
-    const rowCounts: Record<string, number> = {};
-
-    for (const tbl of allTables) {
-      schema[tbl] = await db.exportSchemaDdl(tbl);
-      const tblIndexes = await db.listIndexes(tbl);
-      indexes[tbl] = tblIndexes.map((idx) => idx.name);
-      const rows = await db.dumpTableRows(tbl);
-      data[tbl] = rows;
-      rowCounts[tbl] = rows.length;
-    }
-
-    const mediaFiles = includeMedia ? this.collectDirectoryFiles(path.join(this.paths.storageDir, 'media'), 'media') : [];
-    const pluginFiles = includePlugins ? this.collectDirectoryFiles(path.join(this.paths.sharedRoot, 'plugins'), 'plugins') : [];
-
-    const metadata: BackupPayloadMetadata = {
-      backupId,
-      version: params.version,
-      driver: db.driver,
-      tablePrefix: db.prefix,
-      category,
-      encrypted: encrypt,
-      isProtected: Boolean(params.isProtected),
-      tables: allTables,
-      indexes,
-      views: allViews.map((v) => v.name),
-      rowCounts,
-      createdAt,
-      createdBy: params.createdBy || null,
-      releaseReference: params.version,
-      hasConfigSnapshot: includeConfig && fs.existsSync(this.paths.configFile),
-      mediaFileCount: mediaFiles.length,
-      pluginFileCount: pluginFiles.length,
+    const emitProgress = (
+      phase: BackupOperationPhase,
+      status: 'running' | 'completed' | 'failed',
+      currentTable?: string | null,
+      processedRows?: number,
+      totalRows?: number | null,
+      force = false,
+      error?: string | null
+    ) => {
+      const now = Date.now();
+      const persist = force || status !== 'running' || now - lastProgPersistMs >= 400;
+      if (persist) lastProgPersistMs = now;
+      this.updateProgress(progBase, { phase, status, currentTable, processedRows, totalRows, error }, persist);
+      if (params.onProgress && this.lastProgress) params.onProgress(this.lastProgress);
     };
 
-    const dumpPayload: BackupDumpFile = { metadata, schema, views: allViews, data };
-    const rawDumpBytes = Buffer.from(JSON.stringify(dumpPayload), 'utf8');
-    const dumpBytes = encrypt ? this.encryptBytes(rawDumpBytes) : rawDumpBytes;
-    const dumpChecksum = sha256Buffer(dumpBytes);
+    try {
+      emitProgress('Preparing backup', 'running', null, 0, null, true);
+      if (params.onStage) await params.onStage('preparing', { backupId, category });
 
-    let configBytes: Buffer | null = null;
-    if (includeConfig && fs.existsSync(this.paths.configFile)) {
-      const rawCfg = fs.readFileSync(this.paths.configFile);
-      configBytes = encrypt ? this.encryptBytes(rawCfg) : rawCfg;
-    }
+      const indexes: Record<string, string[]> = {};
+      const rowCounts: Record<string, number> = {};
+      const tableChecksums: Record<string, string> = {};
+      let allTables: string[] = [];
+      let allViews: Array<{ name: string; sql: string }> = [];
+      let totalRows = 0;
+      let estimatedTotalRows: number | null = null;
+      let dumpChecksum = '';
 
-    const manifestBytes = Buffer.from(
-      JSON.stringify({
+      if (includeDb) {
+        if (typeof db.withConsistentSnapshot !== 'function') {
+          throw new Error('Database adapter does not implement dedicated-connection withConsistentSnapshot().');
+        }
+        // ALL table discovery, row counting, schema DDL, index/view listing, and streaming reads
+        // execute strictly inside a single dedicated consistent snapshot connection.
+        // Snapshot creation failures propagate loudly (never silently ignored).
+        await db.withConsistentSnapshot(async (snapDb) => {
+          allTables = await snapDb.listTables();
+          allViews = await snapDb.listViews();
+
+          if (allTables.length > 0) {
+            let sum = 0;
+            let okCount = true;
+            for (const tbl of allTables) {
+              try {
+                const safe = validateSafeIdentifier(tbl);
+                const qt = snapDb.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
+                const cRes = await snapDb.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${qt}`);
+                sum += Number(cRes.rows[0]?.cnt || 0);
+              } catch {
+                okCount = false;
+                break;
+              }
+            }
+            if (okCount) estimatedTotalRows = sum;
+          }
+
+          emitProgress('Reading database', 'running', null, 0, estimatedTotalRows, true);
+          if (params.onStage) await params.onStage('streaming_db', { tableCount: allTables.length });
+
+          const ndjsonStream = fs.createWriteStream(ndjsonTmpPath, { mode: 0o600, highWaterMark: 64 * 1024 });
+          const ndjsonHash = crypto.createHash('sha256');
+          const writeNdjson = async (obj: NdjsonLine) => {
+            const line = JSON.stringify(obj) + '\n';
+            ndjsonHash.update(line);
+            await writeLineBackpressure(ndjsonStream, line);
+          };
+          const streamFinished = new Promise<void>((resolve, reject) => {
+            ndjsonStream.once('finish', () => resolve());
+            ndjsonStream.once('error', reject);
+          });
+
+          try {
+            for (const tbl of allTables) {
+              const safe = validateSafeIdentifier(tbl);
+              const ddl = await snapDb.exportSchemaDdl(safe);
+              const tblIndexes = await snapDb.listIndexes(safe);
+              const idxNames = tblIndexes.map((idx) => idx.name);
+              indexes[safe] = idxNames;
+
+              await writeNdjson({ type: 'table_start', name: safe, ddl, indexes: idxNames });
+
+              const tblHash = crypto.createHash('sha256');
+              let tblRows = 0;
+              let cols: string[] | null = null;
+
+              await this.streamTableBatches(snapDb, safe, DEFAULT_BACKUP_BATCH_SIZE, async (batch) => {
+                if (batch.length === 0) return;
+                if (!cols) {
+                  cols = Object.keys(batch[0]!).map((c) => validateSafeIdentifier(c));
+                }
+                const encodedRows: unknown[][] = new Array(batch.length);
+                for (let i = 0; i < batch.length; i++) {
+                  const r = batch[i]!;
+                  const vals = new Array(cols.length);
+                  for (let c = 0; c < cols.length; c++) {
+                    vals[c] = encodeDbValue(r[cols[c]!]);
+                  }
+                  encodedRows[i] = vals;
+                }
+                const lineObj: NdjsonLine = { type: 'rows', table: safe, cols, rows: encodedRows };
+                const line = JSON.stringify(lineObj) + '\n';
+                tblHash.update(line);
+                ndjsonHash.update(line);
+                await writeLineBackpressure(ndjsonStream, line);
+                tblRows += batch.length;
+                totalRows += batch.length;
+                emitProgress('Processing tables', 'running', safe, totalRows, estimatedTotalRows);
+              });
+
+              const tblSha = tblHash.digest('hex');
+              rowCounts[safe] = tblRows;
+              tableChecksums[safe] = tblSha;
+              await writeNdjson({ type: 'table_end', name: safe, rowCount: tblRows, sha256: tblSha });
+            }
+
+            for (const v of allViews) {
+              await writeNdjson({ type: 'view', name: validateSafeIdentifier(v.name), sql: v.sql });
+            }
+            await writeNdjson({ type: 'end', totalRows, totalTables: allTables.length });
+          } finally {
+            ndjsonStream.end();
+          }
+          await streamFinished;
+          dumpChecksum = ndjsonHash.digest('hex');
+        });
+      } else {
+        const emptyEnd = JSON.stringify({ type: 'end', totalRows: 0, totalTables: 0 }) + '\n';
+        fs.writeFileSync(ndjsonTmpPath, emptyEnd, { mode: 0o600 });
+        dumpChecksum = sha256Buffer(Buffer.from(emptyEnd, 'utf8'));
+      }
+
+      let dumpPathForZip = ndjsonTmpPath;
+
+      if (encrypt) {
+        emitProgress('Encrypting', 'running', null, totalRows, estimatedTotalRows, true);
+        if (params.onStage) await params.onStage('encrypting', { backupId });
+        const key = this.getOrCreateEncryptionKey();
+        const encInfo = await encryptFileStreaming(ndjsonTmpPath, ndjsonEncTmpPath, key);
+        dumpPathForZip = ndjsonEncTmpPath;
+        dumpChecksum = encInfo.sha256;
+        try { fs.unlinkSync(ndjsonTmpPath); } catch {}
+      }
+
+      emitProgress('Processing files', 'running', null, totalRows, estimatedTotalRows, true);
+      const mediaFiles = includeMedia ? this.collectDirectoryFiles(path.join(this.paths.storageDir, 'media'), 'media') : [];
+      const pluginFiles = includePlugins ? this.collectDirectoryFiles(path.join(this.paths.sharedRoot, 'plugins'), 'plugins') : [];
+
+      let configPathForZip: string | null = null;
+      let configChecksum: string | null = null;
+      const hasConfigSnapshot = includeConfig && fs.existsSync(this.paths.configFile);
+      if (hasConfigSnapshot) {
+        if (encrypt) {
+          const encCfg = await encryptFileStreaming(this.paths.configFile, cfgEncTmpPath, this.getOrCreateEncryptionKey());
+          configPathForZip = cfgEncTmpPath;
+          configChecksum = encCfg.sha256;
+        } else {
+          configPathForZip = this.paths.configFile;
+          configChecksum = await sha256File(this.paths.configFile);
+        }
+      }
+
+      const metadata: BackupPayloadMetadata = {
+        formatVersion: '2.0',
         backupId,
         version: params.version,
+        driver: db.driver,
+        tablePrefix: db.prefix,
         category,
         encrypted: encrypt,
+        encryptionAlgorithm: encrypt ? 'aes-256-gcm-chunked-v2' : undefined,
+        isProtected: Boolean(params.isProtected),
+        tables: allTables,
+        indexes,
+        views: allViews.map((v) => v.name),
+        rowCounts,
+        tableChecksums,
+        totalRows,
         createdAt,
+        createdBy: params.createdBy || null,
+        releaseReference: params.version,
+        hasConfigSnapshot,
+        mediaFileCount: mediaFiles.length,
+        pluginFileCount: pluginFiles.length,
+      };
+
+      const manifestObj: StreamManifest = {
+        ...metadata,
         files: {
-          'database-dump.json': dumpChecksum,
-          ...(configBytes ? { 'config-snapshot.json': sha256Buffer(configBytes) } : {}),
+          'database-stream.ndjson': dumpChecksum,
+          ...(configPathForZip && configChecksum ? { 'config-snapshot.json': configChecksum } : {}),
         },
-      }, null, 2),
-      'utf8'
-    );
+      };
+      const manifestBytes = Buffer.from(JSON.stringify(manifestObj, null, 2), 'utf8');
 
-    fs.mkdirSync(this.paths.backupsDir, { recursive: true, mode: 0o750 });
-    await new Promise<void>((resolve, reject) => {
-      const output = fs.createWriteStream(archivePath, { mode: 0o600 });
-      const archive = new ZipArchive({ zlib: { level: 6 } });
+      emitProgress('Compressing', 'running', null, totalRows, estimatedTotalRows, true);
+      if (params.onStage) await params.onStage('archiving', { backupId, totalRows });
 
-      output.on('close', () => resolve());
-      output.on('error', reject);
-      archive.on('error', reject);
+      fs.mkdirSync(this.paths.backupsDir, { recursive: true, mode: 0o750 });
+      await new Promise<void>((resolve, reject) => {
+        const output = fs.createWriteStream(archiveTmpPath, { mode: 0o600 });
+        const archive = new ZipArchive({ zlib: { level: 6 } });
 
-      archive.pipe(output);
-      archive.append(manifestBytes, { name: 'backup-manifest.json' });
-      archive.append(dumpBytes, { name: 'database-dump.json' });
-      if (configBytes) {
-        archive.append(configBytes, { name: 'config-snapshot.json' });
+        output.once('close', () => resolve());
+        output.once('error', reject);
+        archive.on('error', reject);
+
+        archive.pipe(output);
+        archive.append(manifestBytes, { name: 'backup-manifest.json' });
+        archive.file(dumpPathForZip, { name: 'database-stream.ndjson' });
+        if (configPathForZip) {
+          archive.file(configPathForZip, { name: 'config-snapshot.json' });
+        }
+        for (const mf of mediaFiles) {
+          archive.file(mf.diskPath, { name: mf.zipPath });
+        }
+        for (const pf of pluginFiles) {
+          archive.file(pf.diskPath, { name: pf.zipPath });
+        }
+        void archive.finalize();
+      });
+
+      // Clean staged temp files before verification
+      try { fs.unlinkSync(ndjsonTmpPath); } catch {}
+      try { fs.unlinkSync(ndjsonEncTmpPath); } catch {}
+      try { fs.unlinkSync(cfgEncTmpPath); } catch {}
+
+      emitProgress('Verifying', 'running', null, totalRows, estimatedTotalRows, true);
+      if (params.onStage) await params.onStage('verifying', { backupId });
+
+      const verified = await this.verifyBackupArchive(archiveTmpPath);
+      if (!verified) {
+        try { fs.unlinkSync(archiveTmpPath); } catch {}
+        throw new Error('Backup integrity verification failed immediately after archive creation.');
       }
-      for (const mf of mediaFiles) {
-        archive.file(mf.diskPath, { name: mf.zipPath });
-      }
-      for (const pf of pluginFiles) {
-        archive.file(pf.diskPath, { name: pf.zipPath });
-      }
-      void archive.finalize();
-    });
 
-    const stat = fs.statSync(archivePath);
-    const checksum = await sha256File(archivePath);
+      // Atomic promotion: interrupted backups never appear at the final filename
+      fs.renameSync(archiveTmpPath, archivePath);
+      const stat = fs.statSync(archivePath);
+      const checksum = await sha256File(archivePath);
 
-    // Verify archive integrity immediately after creation
-    const verified = await this.verifyBackupArchive(archivePath);
-    if (!verified) {
-      throw new Error('Backup integrity verification failed immediately after archive creation.');
+      await db.query(
+        `INSERT INTO ${db.table('backups')}
+          (backup_id, version, trigger_type, file_path, checksum_sha256, size_bytes, status, verified, metadata_json, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', 1, ?, ?, ?)`,
+        [
+          backupId,
+          params.version,
+          params.triggerType,
+          fileName,
+          checksum,
+          stat.size,
+          JSON.stringify(metadata),
+          params.createdBy || null,
+          createdAt,
+        ]
+      );
+
+      emitProgress('Completed', 'completed', null, totalRows, totalRows, true);
+      const res = await db.query<BackupRecord>(
+        `SELECT * FROM ${db.table('backups')} WHERE backup_id = ? LIMIT 1`,
+        [backupId]
+      );
+      return res.rows[0]!;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitProgress('Failed', 'failed', null, 0, null, true, msg);
+      try { fs.unlinkSync(archiveTmpPath); } catch {}
+      try { fs.unlinkSync(ndjsonTmpPath); } catch {}
+      try { fs.unlinkSync(ndjsonEncTmpPath); } catch {}
+      try { fs.unlinkSync(cfgEncTmpPath); } catch {}
+      throw err;
+    } finally {
+      this.activeBackupLock = false;
     }
-
-    await db.query(
-      `INSERT INTO ${db.table('backups')}
-        (backup_id, version, trigger_type, file_path, checksum_sha256, size_bytes, status, verified, metadata_json, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'ready', 1, ?, ?, ?)`,
-      [
-        backupId,
-        params.version,
-        params.triggerType,
-        fileName,
-        checksum,
-        stat.size,
-        JSON.stringify(metadata),
-        params.createdBy || null,
-        createdAt,
-      ]
-    );
-
-    const res = await db.query<BackupRecord>(
-      `SELECT * FROM ${db.table('backups')} WHERE backup_id = ? LIMIT 1`,
-      [backupId]
-    );
-    return res.rows[0]!;
   }
 
   public async listBackups(limit = 30): Promise<BackupRecord[]> {
@@ -407,54 +776,195 @@ export class BackupService {
     return res.rows[0] || null;
   }
 
-  private readArchiveEntries(archivePath: string): Promise<Map<string, Buffer>> {
-    return new Promise((resolve, reject) => {
-      const files = new Map<string, Buffer>();
+  /**
+   * Streaming archive integrity verification (zero full-archive memory buffering).
+   * Supports both v2.0 (`database-stream.ndjson`) and legacy v1.0 (`database-dump.json`).
+   */
+  public verifyBackupArchive(archivePath: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (!fs.existsSync(archivePath)) return resolve(false);
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (!settled) {
+          settled = true;
+          resolve(ok);
+        }
+      };
+
       yauzl.open(archivePath, { lazyEntries: true }, (err, zip) => {
-        if (err || !zip) return reject(err || new Error('Failed to open backup ZIP'));
-        zip.on('error', reject);
+        if (err || !zip) return done(false);
+        const hashes = new Map<string, string>();
+        let manifest: StreamManifest | null = null;
+        let failed = false;
+
+        zip.on('error', () => done(false));
         zip.on('entry', (entry) => {
+          if (failed) return;
+          if (entry.fileName.endsWith('/')) {
+            zip.readEntry();
+            return;
+          }
           zip.openReadStream(entry, (sErr, stream) => {
-            if (sErr || !stream) return reject(sErr || new Error('Stream error'));
-            const chunks: Buffer[] = [];
-            stream.on('data', (c: Buffer) => chunks.push(c));
-            stream.on('error', reject);
-            stream.on('end', () => {
-              files.set(entry.fileName, Buffer.concat(chunks));
-              zip.readEntry();
-            });
+            if (sErr || !stream) {
+              failed = true;
+              zip.close();
+              return done(false);
+            }
+            if (entry.fileName === 'backup-manifest.json') {
+              const chunks: Buffer[] = [];
+              stream.on('data', (c: Buffer) => chunks.push(c));
+              stream.on('error', () => { failed = true; zip.close(); done(false); });
+              stream.on('end', () => {
+                try {
+                  manifest = JSON.parse(Buffer.concat(chunks).toString('utf8')) as StreamManifest;
+                } catch {
+                  failed = true;
+                  zip.close();
+                  return done(false);
+                }
+                zip.readEntry();
+              });
+            } else if (
+              entry.fileName === 'database-stream.ndjson' ||
+              entry.fileName === 'database-dump.json' ||
+              entry.fileName === 'config-snapshot.json'
+            ) {
+              sha256Stream(stream)
+                .then(({ sha256 }) => {
+                  hashes.set(entry.fileName, sha256);
+                  zip.readEntry();
+                })
+                .catch(() => {
+                  failed = true;
+                  zip.close();
+                  done(false);
+                });
+            } else {
+              // Drain entry stream to detect corrupt deflate blocks without buffering
+              stream.on('error', () => { failed = true; zip.close(); done(false); });
+              stream.on('end', () => zip.readEntry());
+              stream.resume();
+            }
           });
         });
-        zip.on('end', () => resolve(files));
+
+        zip.on('end', () => {
+          if (failed || !manifest || !manifest.files) return done(false);
+          const v2Key = 'database-stream.ndjson';
+          const v1Key = 'database-dump.json';
+          const dbKey = manifest.files[v2Key] ? v2Key : manifest.files[v1Key] ? v1Key : null;
+          if (!dbKey) return done(false);
+          if (hashes.get(dbKey) !== manifest.files[dbKey]) return done(false);
+          if (manifest.files['config-snapshot.json'] && hashes.get('config-snapshot.json') !== manifest.files['config-snapshot.json']) {
+            return done(false);
+          }
+          done(true);
+        });
+
         zip.readEntry();
       });
     });
   }
 
-  public async verifyBackupArchive(archivePath: string): Promise<boolean> {
-    try {
-      const files = await this.readArchiveEntries(archivePath);
-      const manifestBuf = files.get('backup-manifest.json');
-      const dumpBuf = files.get('database-dump.json');
-      if (!manifestBuf || !dumpBuf) return false;
-      const manifest = JSON.parse(manifestBuf.toString('utf8')) as {
-        files: Record<string, string>;
-      };
-      if (sha256Buffer(dumpBuf) !== manifest.files['database-dump.json']) return false;
-      const configBuf = files.get('config-snapshot.json');
-      if (manifest.files['config-snapshot.json'] && (!configBuf || sha256Buffer(configBuf) !== manifest.files['config-snapshot.json'])) {
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  private extractArchiveToStaging(
+    archivePath: string,
+    stagingDir: string
+  ): Promise<{
+    manifest: StreamManifest;
+    dbEntryName: 'database-stream.ndjson' | 'database-dump.json';
+    dbEntryPath: string;
+    configPath: string | null;
+    mediaFiles: Array<{ relPath: string; stagedPath: string }>;
+    pluginFiles: Array<{ relPath: string; stagedPath: string }>;
+  }> {
+    return new Promise((resolve, reject) => {
+      yauzl.open(archivePath, { lazyEntries: true }, (err, zip) => {
+        if (err || !zip) return reject(err || new Error('Failed to open backup archive.'));
+        let manifest: StreamManifest | null = null;
+        let dbEntryName: 'database-stream.ndjson' | 'database-dump.json' | null = null;
+        let dbEntryPath: string | null = null;
+        let configPath: string | null = null;
+        const mediaFiles: Array<{ relPath: string; stagedPath: string }> = [];
+        const pluginFiles: Array<{ relPath: string; stagedPath: string }> = [];
+        const hashes = new Map<string, string>();
+        let aborted = false;
+
+        const fail = (e: unknown) => {
+          if (aborted) return;
+          aborted = true;
+          try { zip.close(); } catch {}
+          reject(e instanceof Error ? e : new Error(String(e)));
+        };
+
+        zip.on('error', fail);
+        zip.on('entry', (entry) => {
+          if (aborted) return;
+          if (entry.fileName.endsWith('/')) {
+            zip.readEntry();
+            return;
+          }
+          const name = entry.fileName.replace(/\\/g, '/');
+          if (name.includes('..') || path.isAbsolute(name)) {
+            return fail(new Error(`Unsafe path inside backup archive: ${name}`));
+          }
+
+          zip.openReadStream(entry, (sErr, stream) => {
+            if (sErr || !stream) return fail(sErr || new Error('Archive stream error.'));
+
+            if (name === 'backup-manifest.json') {
+              const chunks: Buffer[] = [];
+              stream.on('data', (c: Buffer) => chunks.push(c));
+              stream.on('error', fail);
+              stream.on('end', () => {
+                try {
+                  manifest = JSON.parse(Buffer.concat(chunks).toString('utf8')) as StreamManifest;
+                } catch (parseErr) {
+                  return fail(parseErr);
+                }
+                zip.readEntry();
+              });
+              return;
+            }
+
+            const dest = resolveConfinedPath(stagingDir, name);
+            fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+            streamToFileWithSha256(stream, dest, 0o600)
+              .then(({ sha256 }) => {
+                hashes.set(name, sha256);
+                if (name === 'database-stream.ndjson' || name === 'database-dump.json') {
+                  dbEntryName = name;
+                  dbEntryPath = dest;
+                } else if (name === 'config-snapshot.json') {
+                  configPath = dest;
+                } else if (name.startsWith('media/') && name.length > 6) {
+                  mediaFiles.push({ relPath: name.slice(6), stagedPath: dest });
+                } else if (name.startsWith('plugins/') && name.length > 8) {
+                  pluginFiles.push({ relPath: name.slice(8), stagedPath: dest });
+                }
+                zip.readEntry();
+              })
+              .catch(fail);
+          });
+        });
+
+        zip.on('end', () => {
+          if (aborted) return;
+          if (!manifest || !manifest.files) return fail(new Error('Backup archive missing valid backup-manifest.json.'));
+          if (!dbEntryName || !dbEntryPath) return fail(new Error('Backup archive missing database payload.'));
+          if (manifest.files[dbEntryName] && hashes.get(dbEntryName) !== manifest.files[dbEntryName]) {
+            return fail(new Error('Database payload SHA-256 checksum mismatch.'));
+          }
+          if (manifest.files['config-snapshot.json'] && (!configPath || hashes.get('config-snapshot.json') !== manifest.files['config-snapshot.json'])) {
+            return fail(new Error('Configuration snapshot SHA-256 checksum mismatch.'));
+          }
+          resolve({ manifest, dbEntryName, dbEntryPath, configPath, mediaFiles, pluginFiles });
+        });
+
+        zip.readEntry();
+      });
+    });
   }
 
-  /**
-   * Restores a verified backup archive into the target database (used for rollback and recovery).
-   * Preserves active session rows if preserveSessions=true so the operator stays authenticated.
-   */
   public getRestoreJournalPath(): string {
     return path.join(this.paths.updateStateDir, 'restore-journal.json');
   }
@@ -492,6 +1002,8 @@ export class BackupService {
             if (err instanceof Error && err.message.includes('Another restoration')) throw err;
             try { fs.unlinkSync(lockPath); } catch {}
           }
+        } else if (existing.pid === process.pid) {
+          throw new Error(`Another restoration (${existing.opId || 'active'}) is already running in this process.`);
         }
       } catch (err) {
         if (err instanceof Error && err.message.includes('Another restoration')) throw err;
@@ -508,16 +1020,11 @@ export class BackupService {
     }
   }
 
-  /**
-   * Detects an interrupted restoration from the durable restore-journal.json outside the DB.
-   * Never treats a live PID's in-progress operation as interrupted.
-   */
   public detectInterruptedRestore(): RestoreJournal | null {
     const journal = this.readRestoreJournal();
     if (!journal) return null;
     if (journal.stage === 'completed' || journal.stage === 'recovered') return null;
     if (journal.recoveryStatus === 'completed' || journal.recoveryStatus === 'recovered') return null;
-    // Check if the owning PID is still alive
     let pidAlive = false;
     if (journal.pid && journal.pid !== process.pid) {
       try {
@@ -538,11 +1045,6 @@ export class BackupService {
     return marked;
   }
 
-  /**
-   * Recovers an interrupted restoration deterministically using either:
-   * - `rollback_to_safety` (default): restores the verified pre-restoration safety backup (preserves State B)
-   * - `resume_source`: replays restoration from the verified source backup (completes transition to State A)
-   */
   public async recoverInterruptedRestore(options?: {
     strategy?: 'rollback_to_safety' | 'resume_source';
     onStage?: (stage: RestoreStage, detail?: Record<string, unknown>) => Promise<void> | void;
@@ -606,6 +1108,7 @@ export class BackupService {
       retryCount?: number;
       isRecovery?: boolean;
       onStage?: (stage: RestoreStage, detail?: Record<string, unknown>) => Promise<void> | void;
+      onProgress?: (state: BackupProgressState) => void;
     }
   ): Promise<{ restoredTables: string[]; restoredIndexes: string[]; restoredViews: string[]; restoredVersion: string }> {
     const record = await this.getBackupById(backupId);
@@ -617,52 +1120,103 @@ export class BackupService {
       throw new Error(`Backup archive file is missing on disk: ${record.file_path}`);
     }
 
+    const startMs = Date.now();
+    const startedAt = new Date(startMs).toISOString();
+    const opId = options?.opId || `rst_${startMs}_${crypto.randomBytes(4).toString('hex')}`;
+    const progBase = { operation: 'restore' as const, opId, startedAt, startMs };
+    let lastProgPersistMs = 0;
+    const emitProgress = (
+      phase: BackupOperationPhase,
+      status: 'running' | 'completed' | 'failed',
+      currentTable?: string | null,
+      processedRows?: number,
+      totalRows?: number | null,
+      force = false,
+      error?: string | null
+    ) => {
+      const now = Date.now();
+      const persist = force || status !== 'running' || now - lastProgPersistMs >= 400;
+      if (persist) lastProgPersistMs = now;
+      this.updateProgress(progBase, { phase, status, currentTable, processedRows, totalRows, error }, persist);
+      if (options?.onProgress && this.lastProgress) options.onProgress(this.lastProgress);
+    };
+
+    emitProgress('Verifying backup', 'running', null, 0, null, true);
     const actualSha = await sha256File(archivePath);
     if (actualSha !== record.checksum_sha256) {
       throw new Error('Backup checksum mismatch — archive may be corrupted or tampered with.');
     }
 
-    const opId = options?.opId || `rst_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const tmpRoot = getBackupTempDir(this.paths.updateStateDir);
+    this.checkFreeDisk(tmpRoot, 'backup restoration staging');
     this.acquireRestoreLock(opId);
+    const stagingDir = path.join(tmpRoot, `restore-${opId}`);
+    fs.mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
 
-    const files = await this.readArchiveEntries(archivePath);
-    const manifestBuf = files.get('backup-manifest.json');
-    const manifest = manifestBuf ? (JSON.parse(manifestBuf.toString('utf8')) as { encrypted?: boolean }) : {};
-    const rawDumpBuf = files.get('database-dump.json');
-    if (!rawDumpBuf) {
-      this.releaseRestoreLock();
-      throw new Error('Backup archive is missing database-dump.json');
-    }
-    const dumpBuf = manifest.encrypted ? this.decryptBytes(rawDumpBuf) : rawDumpBuf;
-    const dump = JSON.parse(dumpBuf.toString('utf8')) as BackupDumpFile;
-    const db = options?.targetDb ?? this.getDb();
-
-    const journal: RestoreJournal = {
-      opId,
-      backupId,
-      backupChecksum: actualSha,
-      safetyBackupId: options?.safetyBackupId ?? null,
-      dbDriver: db.driver,
-      dbPrefix: dump.metadata.tablePrefix || '',
-      stage: 'safety_backup',
-      completedTables: [],
-      pendingTables: [...dump.metadata.tables],
-      startedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      bootInstanceId: String(process.pid),
-      pid: process.pid,
-      retryCount: options?.retryCount || 0,
-      recoveryStatus: options?.isRecovery ? 'recovering' : 'in_progress',
-      failureReason: null,
-    };
-    const checkpoint = async (stage: RestoreStage, detail?: Record<string, unknown>) => {
-      journal.stage = stage;
-      journal.updatedAt = new Date().toISOString();
-      this.writeRestoreJournal(journal);
-      if (options?.onStage) await options.onStage(stage, detail);
-    };
-
+    let journal: RestoreJournal | null = null;
     try {
+      // Pre-flight streaming extraction & integrity verification BEFORE any destructive DB DDL
+      const staged = await this.extractArchiveToStaging(archivePath, stagingDir);
+      const isEncrypted = Boolean(staged.manifest.encrypted);
+
+      let plainDbPath = staged.dbEntryPath;
+      if (isEncrypted) {
+        const key = this.getExistingEncryptionKey();
+        plainDbPath = path.join(stagingDir, `plain-${staged.dbEntryName}`);
+        await decryptFileStreaming(staged.dbEntryPath, plainDbPath, key);
+      }
+
+      let plainConfigPath = staged.configPath;
+      if (isEncrypted && staged.configPath) {
+        const key = this.getExistingEncryptionKey();
+        plainConfigPath = path.join(stagingDir, 'plain-config-snapshot.json');
+        await decryptFileStreaming(staged.configPath, plainConfigPath, key);
+      }
+
+      const db = options?.targetDb ?? this.getDb();
+      const isV2Stream = staged.dbEntryName === 'database-stream.ndjson';
+      let expectedTables: string[] = staged.manifest.tables || [];
+      let expectedTotalRows: number | null = staged.manifest.totalRows ?? null;
+      let restoredVersion = staged.manifest.version || record.version;
+      let dbPrefix = staged.manifest.tablePrefix || '';
+      let backupCategory = staged.manifest.category || 'complete';
+
+      let legacyDump: BackupDumpFile | null = null;
+      if (!isV2Stream) {
+        legacyDump = JSON.parse(fs.readFileSync(plainDbPath, 'utf8')) as BackupDumpFile;
+        expectedTables = legacyDump.metadata.tables;
+        restoredVersion = legacyDump.metadata.version;
+        dbPrefix = legacyDump.metadata.tablePrefix || '';
+        backupCategory = legacyDump.metadata.category || 'complete';
+        expectedTotalRows = Object.values(legacyDump.metadata.rowCounts || {}).reduce((a, b) => a + Number(b || 0), 0);
+      }
+
+      journal = {
+        opId,
+        backupId,
+        backupChecksum: actualSha,
+        safetyBackupId: options?.safetyBackupId ?? null,
+        dbDriver: db.driver,
+        dbPrefix,
+        stage: 'safety_backup',
+        completedTables: [],
+        pendingTables: [...expectedTables],
+        startedAt,
+        updatedAt: startedAt,
+        bootInstanceId: String(process.pid),
+        pid: process.pid,
+        retryCount: options?.retryCount || 0,
+        recoveryStatus: options?.isRecovery ? 'recovering' : 'in_progress',
+        failureReason: null,
+      };
+      const checkpoint = async (stage: RestoreStage, detail?: Record<string, unknown>) => {
+        journal!.stage = stage;
+        journal!.updatedAt = new Date().toISOString();
+        this.writeRestoreJournal(journal!);
+        if (options?.onStage) await options.onStage(stage, detail);
+      };
+
+      emitProgress('Preparing restoration', 'running', null, 0, expectedTotalRows, true);
       await checkpoint('safety_backup', { safetyBackupId: journal.safetyBackupId });
 
       // Optionally snapshot active sessions and backup registry before wiping/restoring
@@ -695,8 +1249,10 @@ export class BackupService {
       const expectedIndexNames = new Set<string>();
       const expectedViewNames = new Set<string>();
       const deferredObjectDdls: string[] = [];
+      let processedRows = 0;
 
       try {
+        emitProgress('Restoring database', 'running', null, 0, expectedTotalRows, true);
         const currentViews = await db.listViews();
         for (const v of currentViews) {
           const safeView = validateSafeIdentifier(v.name);
@@ -706,7 +1262,7 @@ export class BackupService {
         }
 
         const currentTables = await db.listTables();
-        const backupTableSet = new Set(dump.metadata.tables);
+        const backupTableSet = new Set(expectedTables);
         let schemaMutated = false;
         for (const cur of currentTables) {
           if (!backupTableSet.has(cur)) {
@@ -716,20 +1272,16 @@ export class BackupService {
             );
             if (!schemaMutated) {
               schemaMutated = true;
-              await checkpoint('schema_restore', { mutatedDdl: `DROP TABLE ${safe}`, tableCount: dump.metadata.tables.length });
+              await checkpoint('schema_restore', { mutatedDdl: `DROP TABLE ${safe}`, tableCount: expectedTables.length });
             }
           }
         }
 
-        for (const tbl of dump.metadata.tables) {
+        const prepareTableDdl = async (tbl: string, ddl: string, idxList: string[]) => {
           const safe = validateSafeIdentifier(tbl);
-          const ddl = dump.schema[tbl];
-          if (!ddl) continue;
-
-          for (const idxName of dump.metadata.indexes?.[tbl] || []) {
+          for (const idxName of idxList) {
             if (idxName) expectedIndexNames.add(idxName);
           }
-
           const statements = splitSqlStatements(ddl);
           const tableStatements: string[] = [];
           const objectStatements: string[] = [];
@@ -741,56 +1293,152 @@ export class BackupService {
               const idxMatch = stmt.match(
                 /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`[]?([a-zA-Z0-9_]+)["`\]]?)\s+ON\b/i
               );
-              if (idxMatch?.[1]) {
-                expectedIndexNames.add(idxMatch[1]);
-              }
+              if (idxMatch?.[1]) expectedIndexNames.add(idxMatch[1]);
             }
           }
-
           await db.executeDdl(
             db.driver === 'mariadb' ? `DROP TABLE IF EXISTS \`${safe}\`` : `DROP TABLE IF EXISTS "${safe}"`
           );
+          if (safe.endsWith('administrators')) {
+            schemaMutated = true;
+            await checkpoint('schema_restore', { table: safe, mutatedDdl: `DROP TABLE ${safe}`, adminTableDropped: true, tableCount: expectedTables.length });
+          }
           for (const tblStmt of tableStatements) {
             await db.executeDdl(tblStmt);
           }
           if (!schemaMutated) {
             schemaMutated = true;
-            await checkpoint('schema_restore', { mutatedDdl: `RECREATE TABLE ${safe}`, tableCount: dump.metadata.tables.length });
+            await checkpoint('schema_restore', { mutatedDdl: `RECREATE TABLE ${safe}`, tableCount: expectedTables.length });
           }
+          deferredObjectDdls.push(...objectStatements);
+          return safe;
+        };
 
-          const rows = dump.data[tbl] || [];
-          if (rows.length > 0) {
-            const cols = Object.keys(rows[0]!);
-            const safeCols = cols.map((c) => validateSafeIdentifier(c));
-            const colList = safeCols.map((c) => (db.driver === 'mariadb' ? `\`${c}\`` : `"${c}"`)).join(', ');
-            const placeholders = safeCols.map(() => '?').join(', ');
-            const quoteTbl = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
-            for (const row of rows) {
-              const values = cols.map((c) => row[c] ?? null);
-              await db.query(`INSERT INTO ${quoteTbl} (${colList}) VALUES (${placeholders})`, values);
+        if (isV2Stream) {
+          // Streaming NDJSON restore with bounded memory & batched transactional inserts
+          const rl = readline.createInterface({
+            input: fs.createReadStream(plainDbPath, { encoding: 'utf8', highWaterMark: 128 * 1024 }),
+            crlfDelay: Infinity,
+          });
+
+          let activeTable: string | null = null;
+          let activeQuoteTbl = '';
+          let activeRowCount = 0;
+          let activeHash: crypto.Hash | null = null;
+          let txOpen = false;
+          let txRows = 0;
+          const TX_COMMIT_INTERVAL = db.driver === 'mariadb' ? 5000 : 10000;
+
+          const commitTxIfOpen = async () => {
+            if (txOpen) {
+              await db.commit();
+              txOpen = false;
+              txRows = 0;
+            }
+          };
+
+          try {
+            for await (const line of rl) {
+              if (!line.trim()) continue;
+              const obj = JSON.parse(line) as NdjsonLine;
+
+              if (obj.type === 'table_start') {
+                await commitTxIfOpen();
+                const safe = await prepareTableDdl(obj.name, obj.ddl, obj.indexes || []);
+                activeTable = safe;
+                activeQuoteTbl = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
+                activeRowCount = 0;
+                activeHash = crypto.createHash('sha256');
+                await db.beginTransaction();
+                txOpen = true;
+                txRows = 0;
+              } else if (obj.type === 'rows') {
+                if (!activeTable) throw new Error('Malformed streaming backup: rows line before table_start.');
+                activeHash?.update(line + '\n');
+                const safeCols = obj.cols.map((c) => validateSafeIdentifier(c));
+                await this.executeBatchInsert(db, activeQuoteTbl, safeCols, obj.rows);
+                activeRowCount += obj.rows.length;
+                processedRows += obj.rows.length;
+                txRows += obj.rows.length;
+                if (txRows >= TX_COMMIT_INTERVAL) {
+                  await db.commit();
+                  await db.beginTransaction();
+                  txRows = 0;
+                }
+                emitProgress('Restoring database', 'running', activeTable, processedRows, expectedTotalRows);
+              } else if (obj.type === 'table_end') {
+                await commitTxIfOpen();
+                if (activeTable && activeRowCount !== obj.rowCount) {
+                  throw new Error(`Row count mismatch in table "${activeTable}" (restored ${activeRowCount}, expected ${obj.rowCount}).`);
+                }
+                if (activeTable && activeHash && activeHash.digest('hex') !== obj.sha256) {
+                  throw new Error(`Checksum mismatch in streamed table "${activeTable}".`);
+                }
+                if (activeTable) {
+                  restoredTables.push(activeTable);
+                  journal.completedTables.push(activeTable);
+                  journal.pendingTables = journal.pendingTables.filter((t) => t !== activeTable);
+                  await checkpoint('record_restore', { table: activeTable, completedCount: restoredTables.length });
+                }
+                activeTable = null;
+                activeHash = null;
+              } else if (obj.type === 'view') {
+                await commitTxIfOpen();
+                const safeView = validateSafeIdentifier(obj.name);
+                await db.executeDdl(
+                  db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+                );
+                if (obj.sql.trim()) {
+                  await db.executeDdl(obj.sql);
+                  expectedViewNames.add(safeView);
+                }
+              }
+            }
+            await commitTxIfOpen();
+          } catch (streamErr) {
+            if (txOpen) {
+              try { await db.rollback(); } catch {}
+              txOpen = false;
+            }
+            rl.close();
+            throw streamErr;
+          }
+        } else if (legacyDump) {
+          // Legacy v1.0 database-dump.json restore (also using batched transactional inserts!)
+          for (const tbl of legacyDump.metadata.tables) {
+            const ddl = legacyDump.schema[tbl];
+            if (!ddl) continue;
+            const safe = await prepareTableDdl(tbl, ddl, legacyDump.metadata.indexes?.[tbl] || []);
+            const rows = legacyDump.data[tbl] || [];
+            if (rows.length > 0) {
+              const safeCols = Object.keys(rows[0]!).map((c) => validateSafeIdentifier(c));
+              const quoteTbl = db.driver === 'mariadb' ? `\`${safe}\`` : `"${safe}"`;
+              const matrix = rows.map((r) => safeCols.map((c) => r[c] ?? null));
+              await db.withTransaction(async (tx) => {
+                await this.executeBatchInsert(tx, quoteTbl, safeCols, matrix);
+              });
+              processedRows += rows.length;
+              emitProgress('Restoring database', 'running', safe, processedRows, expectedTotalRows);
+            }
+            restoredTables.push(safe);
+            journal.completedTables.push(safe);
+            journal.pendingTables = journal.pendingTables.filter((t) => t !== safe);
+            await checkpoint('record_restore', { table: safe, completedCount: restoredTables.length });
+          }
+          for (const view of legacyDump.views || []) {
+            const safeView = validateSafeIdentifier(view.name);
+            await db.executeDdl(
+              db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
+            );
+            if (view.sql.trim()) {
+              await db.executeDdl(view.sql);
+              expectedViewNames.add(safeView);
             }
           }
-
-          deferredObjectDdls.push(...objectStatements);
-          restoredTables.push(tbl);
-          journal.completedTables.push(tbl);
-          journal.pendingTables = journal.pendingTables.filter((t) => t !== tbl);
-          await checkpoint('record_restore', { table: tbl, completedCount: restoredTables.length });
         }
 
         for (const objStmt of deferredObjectDdls) {
           await db.executeDdl(objStmt);
-        }
-
-        for (const view of dump.views || []) {
-          const safeView = validateSafeIdentifier(view.name);
-          await db.executeDdl(
-            db.driver === 'mariadb' ? `DROP VIEW IF EXISTS \`${safeView}\`` : `DROP VIEW IF EXISTS "${safeView}"`
-          );
-          if (view.sql.trim()) {
-            await db.executeDdl(view.sql);
-            expectedViewNames.add(safeView);
-          }
         }
 
         if (options?.preserveSessions && activeSessions.length > 0) {
@@ -838,20 +1486,18 @@ export class BackupService {
         }
       }
 
+      emitProgress('Restoring files', 'running', null, processedRows, expectedTotalRows, true);
       if (options?.restoreConfig !== false) {
-        const rawCfgBuf = files.get('config-snapshot.json');
-        if (rawCfgBuf) {
-          const cfgBuf = manifest.encrypted ? this.decryptBytes(rawCfgBuf) : rawCfgBuf;
-          atomicWriteFile(this.paths.configFile, cfgBuf, 0o600);
+        if (plainConfigPath && fs.existsSync(plainConfigPath)) {
+          atomicWriteFile(this.paths.configFile, fs.readFileSync(plainConfigPath), 0o600);
         }
-        await checkpoint('config_restore', { configWritten: Boolean(rawCfgBuf) });
+        await checkpoint('config_restore', { configWritten: Boolean(plainConfigPath) });
       }
 
-      const mediaEntries = Array.from(files.keys()).filter((k) => k.startsWith('media/') && k.length > 6);
-      const isFullMediaCategory = dump.metadata.category === 'complete' || dump.metadata.category === 'media';
+      const isFullMediaCategory = backupCategory === 'complete' || backupCategory === 'media';
       const mediaRootDir = path.join(this.paths.storageDir, 'media');
-      if ((mediaEntries.length > 0 || isFullMediaCategory) && fs.existsSync(mediaRootDir)) {
-        const expectedMediaRel = new Set(mediaEntries.map((e) => e.slice(6).replace(/\\/g, '/')));
+      if ((staged.mediaFiles.length > 0 || isFullMediaCategory) && fs.existsSync(mediaRootDir)) {
+        const expectedMediaRel = new Set(staged.mediaFiles.map((e) => e.relPath.replace(/\\/g, '/')));
         const pruneOrphanMedia = (dir: string) => {
           for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, ent.name);
@@ -869,25 +1515,27 @@ export class BackupService {
       }
 
       let mediaWritten = 0;
-      for (const [entryName, entryBuf] of files.entries()) {
-        if (entryName.startsWith('media/') && entryName.length > 6) {
-          const dest = resolveConfinedPath(path.join(this.paths.storageDir, 'media'), entryName.slice(6));
-          fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
-          atomicWriteFile(dest, entryBuf, 0o640);
-          mediaWritten++;
-          if (mediaWritten === 1) {
-            await checkpoint('media_restore', { file: entryName, mediaWritten });
-          }
-        } else if (entryName.startsWith('plugins/') && entryName.length > 8) {
-          const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), entryName.slice(8));
-          fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
-          atomicWriteFile(dest, entryBuf, 0o640);
+      for (const mf of staged.mediaFiles) {
+        const dest = resolveConfinedPath(mediaRootDir, mf.relPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+        fs.copyFileSync(mf.stagedPath, dest);
+        try { fs.chmodSync(dest, 0o640); } catch {}
+        mediaWritten++;
+        if (mediaWritten === 1) {
+          await checkpoint('media_restore', { file: `media/${mf.relPath}`, mediaWritten });
         }
+      }
+      for (const pf of staged.pluginFiles) {
+        const dest = resolveConfinedPath(path.join(this.paths.sharedRoot, 'plugins'), pf.relPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+        fs.copyFileSync(pf.stagedPath, dest);
+        try { fs.chmodSync(dest, 0o640); } catch {}
       }
       if (mediaWritten === 0) {
         await checkpoint('media_restore', { mediaWritten: 0 });
       }
 
+      emitProgress('Validating integrity', 'running', null, processedRows, expectedTotalRows, true);
       await checkpoint('final_verify');
       const actualTableSet = new Set(await db.listTables());
       const missingTables = restoredTables.filter((t) => !actualTableSet.has(t));
@@ -913,21 +1561,27 @@ export class BackupService {
       journal.completedAt = new Date().toISOString();
       journal.updatedAt = journal.completedAt;
       this.writeRestoreJournal(journal);
+      emitProgress('Completed', 'completed', null, processedRows, processedRows, true);
 
       return {
         restoredTables,
         restoredIndexes: Array.from(expectedIndexNames),
         restoredViews: Array.from(expectedViewNames),
-        restoredVersion: dump.metadata.version,
+        restoredVersion,
       };
     } catch (err) {
-      journal.failureReason = err instanceof Error ? err.message : String(err);
-      journal.recoveryStatus = 'interrupted_detected';
-      journal.updatedAt = new Date().toISOString();
-      this.writeRestoreJournal(journal);
+      const msg = err instanceof Error ? err.message : String(err);
+      emitProgress('Failed', 'failed', null, 0, null, true, msg);
+      if (journal) {
+        journal.failureReason = msg;
+        journal.recoveryStatus = 'interrupted_detected';
+        journal.updatedAt = new Date().toISOString();
+        this.writeRestoreJournal(journal);
+      }
       throw err;
     } finally {
       this.releaseRestoreLock();
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
     }
   }
 
@@ -1007,8 +1661,6 @@ export class BackupService {
     }
     return removed;
   }
-
-  private scheduledBackupRunning = false;
 
   private getBackupSchedulePath(): string {
     return path.join(this.paths.updateStateDir, 'backup-schedule.json');

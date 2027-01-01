@@ -1,0 +1,1773 @@
+{
+  "generatedAt": "2026-12-31T12:05:09.081Z",
+  "mode": "external-http-app-cjs",
+  "dbEngine": "sqlite",
+  "connectionMode": "keep-alive",
+  "rampUpMode": "burst",
+  "nodeVersion": "v24.24.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpus": 10,
+  "totalMemMB": 16384,
+  "coldStartupMs": 307.72,
+  "concurrencyByRoute": {
+    "super_admin_dashboard": {
+      "path": "/super-admin",
+      "kind": "db-backed-app",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 2235.13,
+          "avgP95Ms": 0.52,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.12,
+          "avgReuseRatio": 0.9996,
+          "peakRssMB": 505.77,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2683,
+              "ok": 2683,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2683
+              },
+              "rps": 2235.13,
+              "avgMs": 0.44,
+              "p50Ms": 0.4,
+              "p95Ms": 0.52,
+              "p99Ms": 1.19,
+              "maxMs": 7.03,
+              "avgConnectMs": 0.12,
+              "reusedSocketRatio": 0.9996,
+              "maxActiveSockets": 0,
+              "serverRssMB": 505.77,
+              "serverCpuPct": 90.2
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 2693.47,
+          "avgP95Ms": 7.78,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.29,
+          "avgReuseRatio": 0.9969,
+          "peakRssMB": 689.34,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3249,
+              "ok": 3249,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3249
+              },
+              "rps": 2693.47,
+              "avgMs": 3.7,
+              "p50Ms": 2.96,
+              "p95Ms": 7.78,
+              "p99Ms": 12.47,
+              "maxMs": 21.35,
+              "avgConnectMs": 0.29,
+              "reusedSocketRatio": 0.9969,
+              "maxActiveSockets": 9,
+              "serverRssMB": 689.34,
+              "serverCpuPct": 98
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 2738.37,
+          "avgP95Ms": 15.71,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.76,
+          "avgReuseRatio": 0.9925,
+          "peakRssMB": 935.7,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3321,
+              "ok": 3321,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3321
+              },
+              "rps": 2738.37,
+              "avgMs": 9.07,
+              "p50Ms": 7.93,
+              "p95Ms": 15.71,
+              "p99Ms": 20.86,
+              "maxMs": 114.02,
+              "avgConnectMs": 0.76,
+              "reusedSocketRatio": 0.9925,
+              "maxActiveSockets": 24,
+              "serverRssMB": 935.7,
+              "serverCpuPct": 108
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 2599.6,
+          "avgP95Ms": 29.05,
+          "avgErrorRate": 0,
+          "avgConnectMs": 2.26,
+          "avgReuseRatio": 0.9842,
+          "peakRssMB": 945.33,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3161,
+              "ok": 3161,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3161
+              },
+              "rps": 2599.6,
+              "avgMs": 19.1,
+              "p50Ms": 15.8,
+              "p95Ms": 29.05,
+              "p99Ms": 138.72,
+              "maxMs": 507.47,
+              "avgConnectMs": 2.26,
+              "reusedSocketRatio": 0.9842,
+              "maxActiveSockets": 49,
+              "serverRssMB": 945.33,
+              "serverCpuPct": 98.5
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 2898.3,
+          "avgP95Ms": 35.84,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.96,
+          "avgReuseRatio": 0.9721,
+          "peakRssMB": 953.81,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3584,
+              "ok": 3584,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3584
+              },
+              "rps": 2898.3,
+              "avgMs": 34.03,
+              "p50Ms": 26.76,
+              "p95Ms": 35.84,
+              "p99Ms": 278.33,
+              "maxMs": 1235.64,
+              "avgConnectMs": 1.96,
+              "reusedSocketRatio": 0.9721,
+              "maxActiveSockets": 99,
+              "serverRssMB": 953.81,
+              "serverCpuPct": 101.6
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 2730.87,
+          "avgP95Ms": 114.1,
+          "avgErrorRate": 0,
+          "avgConnectMs": 4.99,
+          "avgReuseRatio": 0.9288,
+          "peakRssMB": 993.02,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3513,
+              "ok": 3513,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3513
+              },
+              "rps": 2730.87,
+              "avgMs": 88.3,
+              "p50Ms": 56.52,
+              "p95Ms": 114.1,
+              "p99Ms": 1271.88,
+              "maxMs": 1282.93,
+              "avgConnectMs": 4.99,
+              "reusedSocketRatio": 0.9288,
+              "maxActiveSockets": 249,
+              "serverRssMB": 993.02,
+              "serverCpuPct": 110.1
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 2790.96,
+          "avgP95Ms": 161.38,
+          "avgErrorRate": 0,
+          "avgConnectMs": 8.71,
+          "avgReuseRatio": 0.8697,
+          "peakRssMB": 1027.73,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3837,
+              "ok": 3837,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3837
+              },
+              "rps": 2790.96,
+              "avgMs": 167.38,
+              "p50Ms": 146.6,
+              "p95Ms": 161.38,
+              "p99Ms": 1356.06,
+              "maxMs": 1368.26,
+              "avgConnectMs": 8.71,
+              "reusedSocketRatio": 0.8697,
+              "maxActiveSockets": 499,
+              "serverRssMB": 1027.73,
+              "serverCpuPct": 102.6
+            }
+          ]
+        }
+      ]
+    },
+    "super_admin_tenants": {
+      "path": "/super-admin/tenants",
+      "kind": "db-backed-app",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 2136.02,
+          "avgP95Ms": 0.53,
+          "avgErrorRate": 0,
+          "avgConnectMs": 2.17,
+          "avgReuseRatio": 0.9996,
+          "peakRssMB": 985.13,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2564,
+              "ok": 2564,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2564
+              },
+              "rps": 2136.02,
+              "avgMs": 0.46,
+              "p50Ms": 0.42,
+              "p95Ms": 0.53,
+              "p99Ms": 1.13,
+              "maxMs": 11.78,
+              "avgConnectMs": 2.17,
+              "reusedSocketRatio": 0.9996,
+              "maxActiveSockets": 0,
+              "serverRssMB": 985.13,
+              "serverCpuPct": 85
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 2719.35,
+          "avgP95Ms": 7.18,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.3,
+          "avgReuseRatio": 0.9969,
+          "peakRssMB": 975.45,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3272,
+              "ok": 3272,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3272
+              },
+              "rps": 2719.35,
+              "avgMs": 3.67,
+              "p50Ms": 2.96,
+              "p95Ms": 7.18,
+              "p99Ms": 12.73,
+              "maxMs": 28.38,
+              "avgConnectMs": 0.3,
+              "reusedSocketRatio": 0.9969,
+              "maxActiveSockets": 9,
+              "serverRssMB": 975.45,
+              "serverCpuPct": 115.7
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 2772.01,
+          "avgP95Ms": 15.61,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.01,
+          "avgReuseRatio": 0.9925,
+          "peakRssMB": 986.42,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3349,
+              "ok": 3349,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3349
+              },
+              "rps": 2772.01,
+              "avgMs": 8.98,
+              "p50Ms": 7.93,
+              "p95Ms": 15.61,
+              "p99Ms": 20.83,
+              "maxMs": 22.38,
+              "avgConnectMs": 1.01,
+              "reusedSocketRatio": 0.9925,
+              "maxActiveSockets": 24,
+              "serverRssMB": 986.42,
+              "serverCpuPct": 104.4
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 2763.94,
+          "avgP95Ms": 22.81,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.37,
+          "avgReuseRatio": 0.9851,
+          "peakRssMB": 997.3,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3364,
+              "ok": 3364,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3364
+              },
+              "rps": 2763.94,
+              "avgMs": 17.96,
+              "p50Ms": 16.47,
+              "p95Ms": 22.81,
+              "p99Ms": 33.57,
+              "maxMs": 39.94,
+              "avgConnectMs": 1.37,
+              "reusedSocketRatio": 0.9851,
+              "maxActiveSockets": 49,
+              "serverRssMB": 997.3,
+              "serverCpuPct": 102.2
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 2693.7,
+          "avgP95Ms": 33.86,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.68,
+          "avgReuseRatio": 0.9704,
+          "peakRssMB": 968.08,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3381,
+              "ok": 3381,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3381
+              },
+              "rps": 2693.7,
+              "avgMs": 36.1,
+              "p50Ms": 21.43,
+              "p95Ms": 33.86,
+              "p99Ms": 821.92,
+              "maxMs": 1254.3,
+              "avgConnectMs": 1.68,
+              "reusedSocketRatio": 0.9704,
+              "maxActiveSockets": 99,
+              "serverRssMB": 968.08,
+              "serverCpuPct": 104.2
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 2722.99,
+          "avgP95Ms": 79.62,
+          "avgErrorRate": 0,
+          "avgConnectMs": 4.18,
+          "avgReuseRatio": 0.9297,
+          "peakRssMB": 998.72,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 3556,
+              "ok": 3556,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 3556
+              },
+              "rps": 2722.99,
+              "avgMs": 87.73,
+              "p50Ms": 60.39,
+              "p95Ms": 79.62,
+              "p99Ms": 1291.18,
+              "maxMs": 1302.61,
+              "avgConnectMs": 4.18,
+              "reusedSocketRatio": 0.9297,
+              "maxActiveSockets": 249,
+              "serverRssMB": 998.72,
+              "serverCpuPct": 108.5
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 23838.24,
+          "avgP95Ms": 48.51,
+          "avgErrorRate": 0.8987,
+          "avgConnectMs": 7.42,
+          "avgReuseRatio": 0.0902,
+          "peakRssMB": 976.34,
+          "errorBuckets": {
+            "ECONNRESET": 28325
+          },
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 31517,
+              "ok": 3192,
+              "failed": 28325,
+              "errorRate": 0.8987,
+              "errorBuckets": {
+                "ECONNRESET": 28325
+              },
+              "statusDist": {
+                "200": 3192,
+                "ECONNRESET": 28325
+              },
+              "rps": 23838.24,
+              "avgMs": 19.52,
+              "p50Ms": 9.88,
+              "p95Ms": 48.51,
+              "p99Ms": 84.8,
+              "maxMs": 1307.19,
+              "avgConnectMs": 7.42,
+              "reusedSocketRatio": 0.0902,
+              "maxActiveSockets": 500,
+              "serverRssMB": 976.34,
+              "serverCpuPct": 107.7
+            }
+          ]
+        }
+      ]
+    },
+    "super_admin_plugins": {
+      "path": "/super-admin/plugins",
+      "kind": "db-backed-app",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 1743.65,
+          "avgP95Ms": 0.65,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.41,
+          "avgReuseRatio": 0.9995,
+          "peakRssMB": 1041.08,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2093,
+              "ok": 2093,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2093
+              },
+              "rps": 1743.65,
+              "avgMs": 0.57,
+              "p50Ms": 0.51,
+              "p95Ms": 0.65,
+              "p99Ms": 1.43,
+              "maxMs": 9.78,
+              "avgConnectMs": 0.41,
+              "reusedSocketRatio": 0.9995,
+              "maxActiveSockets": 0,
+              "serverRssMB": 1041.08,
+              "serverCpuPct": 90.4
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 2168.09,
+          "avgP95Ms": 8.09,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.34,
+          "avgReuseRatio": 0.9962,
+          "peakRssMB": 1000.58,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2610,
+              "ok": 2610,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2610
+              },
+              "rps": 2168.09,
+              "avgMs": 4.6,
+              "p50Ms": 3.87,
+              "p95Ms": 8.09,
+              "p99Ms": 11.75,
+              "maxMs": 26.51,
+              "avgConnectMs": 0.34,
+              "reusedSocketRatio": 0.9962,
+              "maxActiveSockets": 9,
+              "serverRssMB": 1000.58,
+              "serverCpuPct": 106.1
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 2158.87,
+          "avgP95Ms": 19.03,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.52,
+          "avgReuseRatio": 0.9904,
+          "peakRssMB": 1025.2,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2613,
+              "ok": 2613,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2613
+              },
+              "rps": 2158.87,
+              "avgMs": 11.53,
+              "p50Ms": 10.32,
+              "p95Ms": 19.03,
+              "p99Ms": 23.19,
+              "maxMs": 146.55,
+              "avgConnectMs": 0.52,
+              "reusedSocketRatio": 0.9904,
+              "maxActiveSockets": 24,
+              "serverRssMB": 1025.2,
+              "serverCpuPct": 102.9
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 2157.3,
+          "avgP95Ms": 29.25,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.46,
+          "avgReuseRatio": 0.981,
+          "peakRssMB": 1008.22,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2634,
+              "ok": 2634,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2634
+              },
+              "rps": 2157.3,
+              "avgMs": 22.97,
+              "p50Ms": 20.97,
+              "p95Ms": 29.25,
+              "p99Ms": 125.34,
+              "maxMs": 564.95,
+              "avgConnectMs": 1.46,
+              "reusedSocketRatio": 0.981,
+              "maxActiveSockets": 49,
+              "serverRssMB": 1008.22,
+              "serverCpuPct": 104.2
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 2014.51,
+          "avgP95Ms": 48.12,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.6,
+          "avgReuseRatio": 0.9611,
+          "peakRssMB": 1041.34,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2571,
+              "ok": 2571,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2571
+              },
+              "rps": 2014.51,
+              "avgMs": 48.01,
+              "p50Ms": 24.46,
+              "p95Ms": 48.12,
+              "p99Ms": 1251.64,
+              "maxMs": 1275.49,
+              "avgConnectMs": 1.6,
+              "reusedSocketRatio": 0.9611,
+              "maxActiveSockets": 99,
+              "serverRssMB": 1041.34,
+              "serverCpuPct": 102.1
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 1602.78,
+          "avgP95Ms": 180.1,
+          "avgErrorRate": 0,
+          "avgConnectMs": 5.23,
+          "avgReuseRatio": 0.8867,
+          "peakRssMB": 908.48,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 2206,
+              "ok": 2206,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 2206
+              },
+              "rps": 1602.78,
+              "avgMs": 145.89,
+              "p50Ms": 146.06,
+              "p95Ms": 180.1,
+              "p99Ms": 190.48,
+              "maxMs": 325.53,
+              "avgConnectMs": 5.23,
+              "reusedSocketRatio": 0.8867,
+              "maxActiveSockets": 249,
+              "serverRssMB": 908.48,
+              "serverCpuPct": 105.1
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 14513.74,
+          "avgP95Ms": 208.08,
+          "avgErrorRate": 0.9173,
+          "avgConnectMs": 7.53,
+          "avgReuseRatio": 0.0641,
+          "peakRssMB": 883.69,
+          "errorBuckets": {
+            "ECONNRESET": 19732
+          },
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 21512,
+              "ok": 1780,
+              "failed": 19732,
+              "errorRate": 0.9173,
+              "errorBuckets": {
+                "ECONNRESET": 19732
+              },
+              "statusDist": {
+                "200": 1780,
+                "ECONNRESET": 19732
+              },
+              "rps": 14513.74,
+              "avgMs": 30.36,
+              "p50Ms": 6.97,
+              "p95Ms": 208.08,
+              "p99Ms": 247.65,
+              "maxMs": 1470.12,
+              "avgConnectMs": 7.53,
+              "reusedSocketRatio": 0.0641,
+              "maxActiveSockets": 500,
+              "serverRssMB": 883.69,
+              "serverCpuPct": 94.3
+            }
+          ]
+        }
+      ]
+    },
+    "super_admin_updates": {
+      "path": "/super-admin/updates",
+      "kind": "db-backed-app",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 71.14,
+          "avgP95Ms": 16.18,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.23,
+          "avgReuseRatio": 0.9884,
+          "peakRssMB": 917.5,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 86,
+              "ok": 86,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 86
+              },
+              "rps": 71.14,
+              "avgMs": 14.03,
+              "p50Ms": 14.38,
+              "p95Ms": 16.18,
+              "p99Ms": 18.25,
+              "maxMs": 18.25,
+              "avgConnectMs": 0.23,
+              "reusedSocketRatio": 0.9884,
+              "maxActiveSockets": 0,
+              "serverRssMB": 917.5,
+              "serverCpuPct": 20.5
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 88.71,
+          "avgP95Ms": 195.51,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.15,
+          "avgReuseRatio": 0.913,
+          "peakRssMB": 884.23,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 115,
+              "ok": 115,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 115
+              },
+              "rps": 88.71,
+              "avgMs": 108.69,
+              "p50Ms": 94.58,
+              "p95Ms": 195.51,
+              "p99Ms": 283.05,
+              "maxMs": 397.92,
+              "avgConnectMs": 0.15,
+              "reusedSocketRatio": 0.913,
+              "maxActiveSockets": 9,
+              "serverRssMB": 884.23,
+              "serverCpuPct": 20.2
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 96.97,
+          "avgP95Ms": 1390.28,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.68,
+          "avgReuseRatio": 0.8239,
+          "peakRssMB": 856.45,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 142,
+              "ok": 142,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 142
+              },
+              "rps": 96.97,
+              "avgMs": 235.21,
+              "p50Ms": 131.92,
+              "p95Ms": 1390.28,
+              "p99Ms": 1453.96,
+              "maxMs": 1464.09,
+              "avgConnectMs": 0.68,
+              "reusedSocketRatio": 0.8239,
+              "maxActiveSockets": 24,
+              "serverRssMB": 856.45,
+              "serverCpuPct": 27.9
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 97.31,
+          "avgP95Ms": 1615.41,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.88,
+          "avgReuseRatio": 0.697,
+          "peakRssMB": 921.14,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 165,
+              "ok": 165,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 165
+              },
+              "rps": 97.31,
+              "avgMs": 438.83,
+              "p50Ms": 132.07,
+              "p95Ms": 1615.41,
+              "p99Ms": 1685.53,
+              "maxMs": 1695.29,
+              "avgConnectMs": 1.88,
+              "reusedSocketRatio": 0.697,
+              "maxActiveSockets": 49,
+              "serverRssMB": 921.14,
+              "serverCpuPct": 21.7
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 89.52,
+          "avgP95Ms": 2174.52,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.55,
+          "avgReuseRatio": 0.5098,
+          "peakRssMB": 922.61,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 204,
+              "ok": 204,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 204
+              },
+              "rps": 89.52,
+              "avgMs": 862.24,
+              "p50Ms": 302.09,
+              "p95Ms": 2174.52,
+              "p99Ms": 2255.14,
+              "maxMs": 2278.15,
+              "avgConnectMs": 1.55,
+              "reusedSocketRatio": 0.5098,
+              "maxActiveSockets": 99,
+              "serverRssMB": 922.61,
+              "serverCpuPct": 20.2
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 9542.83,
+          "avgP95Ms": 2.62,
+          "avgErrorRate": 0.9907,
+          "avgConnectMs": 3.4,
+          "avgReuseRatio": 0.0023,
+          "peakRssMB": 885.95,
+          "errorBuckets": {
+            "ECONNRESET": 31961
+          },
+          "stoppedDueToErrors": true,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 32262,
+              "ok": 301,
+              "failed": 31961,
+              "errorRate": 0.9907,
+              "errorBuckets": {
+                "ECONNRESET": 31961
+              },
+              "statusDist": {
+                "200": 301,
+                "ECONNRESET": 31961
+              },
+              "rps": 9542.83,
+              "avgMs": 16.47,
+              "p50Ms": 1.27,
+              "p95Ms": 2.62,
+              "p99Ms": 8.62,
+              "maxMs": 3356.2,
+              "avgConnectMs": 3.4,
+              "reusedSocketRatio": 0.0023,
+              "maxActiveSockets": 250,
+              "serverRssMB": 885.95,
+              "serverCpuPct": 20.2
+            }
+          ]
+        }
+      ]
+    },
+    "tenant_admin_users": {
+      "path": "/admin/users",
+      "kind": "db-backed-app",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 3482.46,
+          "avgP95Ms": 0.32,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.39,
+          "avgReuseRatio": 0.9998,
+          "peakRssMB": 853.52,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 4179,
+              "ok": 4179,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 4179
+              },
+              "rps": 3482.46,
+              "avgMs": 0.28,
+              "p50Ms": 0.26,
+              "p95Ms": 0.32,
+              "p99Ms": 0.8,
+              "maxMs": 3.17,
+              "avgConnectMs": 1.39,
+              "reusedSocketRatio": 0.9998,
+              "maxActiveSockets": 0,
+              "serverRssMB": 853.52,
+              "serverCpuPct": 83.6
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 4699.63,
+          "avgP95Ms": 3.66,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.25,
+          "avgReuseRatio": 0.9982,
+          "peakRssMB": 863.73,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 5648,
+              "ok": 5648,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 5648
+              },
+              "rps": 4699.63,
+              "avgMs": 2.12,
+              "p50Ms": 1.82,
+              "p95Ms": 3.66,
+              "p99Ms": 4.08,
+              "maxMs": 7.8,
+              "avgConnectMs": 0.25,
+              "reusedSocketRatio": 0.9982,
+              "maxActiveSockets": 9,
+              "serverRssMB": 863.73,
+              "serverCpuPct": 108.6
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 4692.94,
+          "avgP95Ms": 7.04,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.43,
+          "avgReuseRatio": 0.9956,
+          "peakRssMB": 867.23,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 5656,
+              "ok": 5656,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 5656
+              },
+              "rps": 4692.94,
+              "avgMs": 5.31,
+              "p50Ms": 4.91,
+              "p95Ms": 7.04,
+              "p99Ms": 10,
+              "maxMs": 12.76,
+              "avgConnectMs": 0.43,
+              "reusedSocketRatio": 0.9956,
+              "maxActiveSockets": 24,
+              "serverRssMB": 867.23,
+              "serverCpuPct": 102.5
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 4693.35,
+          "avgP95Ms": 12.36,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.65,
+          "avgReuseRatio": 0.9912,
+          "peakRssMB": 867.13,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 5679,
+              "ok": 5679,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 5679
+              },
+              "rps": 4693.35,
+              "avgMs": 10.6,
+              "p50Ms": 10.03,
+              "p95Ms": 12.36,
+              "p99Ms": 20.12,
+              "maxMs": 23.91,
+              "avgConnectMs": 0.65,
+              "reusedSocketRatio": 0.9912,
+              "maxActiveSockets": 49,
+              "serverRssMB": 867.13,
+              "serverCpuPct": 109.9
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 3628.82,
+          "avgP95Ms": 53.3,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.14,
+          "avgReuseRatio": 0.9775,
+          "peakRssMB": 745.14,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 4442,
+              "ok": 4442,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 4442
+              },
+              "rps": 3628.82,
+              "avgMs": 27.26,
+              "p50Ms": 22.97,
+              "p95Ms": 53.3,
+              "p99Ms": 103.89,
+              "maxMs": 151.64,
+              "avgConnectMs": 1.14,
+              "reusedSocketRatio": 0.9775,
+              "maxActiveSockets": 99,
+              "serverRssMB": 745.14,
+              "serverCpuPct": 102.3
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 4430.74,
+          "avgP95Ms": 65.99,
+          "avgErrorRate": 0,
+          "avgConnectMs": 3.12,
+          "avgReuseRatio": 0.9551,
+          "peakRssMB": 758.75,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 5565,
+              "ok": 5565,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 5565
+              },
+              "rps": 4430.74,
+              "avgMs": 55.13,
+              "p50Ms": 54.26,
+              "p95Ms": 65.99,
+              "p99Ms": 71.38,
+              "maxMs": 106.85,
+              "avgConnectMs": 3.12,
+              "reusedSocketRatio": 0.9551,
+              "maxActiveSockets": 249,
+              "serverRssMB": 758.75,
+              "serverCpuPct": 107.6
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 4533.54,
+          "avgP95Ms": 113.66,
+          "avgErrorRate": 0,
+          "avgConnectMs": 5.96,
+          "avgReuseRatio": 0.9157,
+          "peakRssMB": 752.75,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 5930,
+              "ok": 5930,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 5930
+              },
+              "rps": 4533.54,
+              "avgMs": 105.56,
+              "p50Ms": 108.63,
+              "p95Ms": 113.66,
+              "p99Ms": 174.81,
+              "maxMs": 218.23,
+              "avgConnectMs": 5.96,
+              "reusedSocketRatio": 0.9157,
+              "maxActiveSockets": 499,
+              "serverRssMB": 752.75,
+              "serverCpuPct": 110.3
+            }
+          ]
+        }
+      ]
+    },
+    "plugin_api": {
+      "path": "/api/v1/plugins/bh-bench-plugin",
+      "kind": "db-backed-plugin-api",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 6355.48,
+          "avgP95Ms": 0.17,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.35,
+          "avgReuseRatio": 0.9999,
+          "peakRssMB": 730.8,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 7627,
+              "ok": 7627,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 7627
+              },
+              "rps": 6355.48,
+              "avgMs": 0.15,
+              "p50Ms": 0.14,
+              "p95Ms": 0.17,
+              "p99Ms": 0.27,
+              "maxMs": 4.46,
+              "avgConnectMs": 0.35,
+              "reusedSocketRatio": 0.9999,
+              "maxActiveSockets": 0,
+              "serverRssMB": 730.8,
+              "serverCpuPct": 87.1
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 8165.37,
+          "avgP95Ms": 2.08,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.11,
+          "avgReuseRatio": 0.999,
+          "peakRssMB": 709.56,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 9807,
+              "ok": 9807,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 9807
+              },
+              "rps": 8165.37,
+              "avgMs": 1.22,
+              "p50Ms": 0.98,
+              "p95Ms": 2.08,
+              "p99Ms": 5.07,
+              "maxMs": 15.51,
+              "avgConnectMs": 0.11,
+              "reusedSocketRatio": 0.999,
+              "maxActiveSockets": 9,
+              "serverRssMB": 709.56,
+              "serverCpuPct": 103.4
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 8555.51,
+          "avgP95Ms": 5.27,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.28,
+          "avgReuseRatio": 0.9976,
+          "peakRssMB": 717.22,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 10289,
+              "ok": 10289,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 10289
+              },
+              "rps": 8555.51,
+              "avgMs": 2.92,
+              "p50Ms": 2.61,
+              "p95Ms": 5.27,
+              "p99Ms": 7.05,
+              "maxMs": 15.95,
+              "avgConnectMs": 0.28,
+              "reusedSocketRatio": 0.9976,
+              "maxActiveSockets": 24,
+              "serverRssMB": 717.22,
+              "serverCpuPct": 102.8
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 7675.89,
+          "avgP95Ms": 11.23,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.52,
+          "avgReuseRatio": 0.9946,
+          "peakRssMB": 722.3,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 9258,
+              "ok": 9258,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 9258
+              },
+              "rps": 7675.89,
+              "avgMs": 6.49,
+              "p50Ms": 5.57,
+              "p95Ms": 11.23,
+              "p99Ms": 17.84,
+              "maxMs": 33.68,
+              "avgConnectMs": 0.52,
+              "reusedSocketRatio": 0.9946,
+              "maxActiveSockets": 49,
+              "serverRssMB": 722.3,
+              "serverCpuPct": 102
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 8178.28,
+          "avgP95Ms": 16.59,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.29,
+          "avgReuseRatio": 0.9899,
+          "peakRssMB": 711.02,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 9909,
+              "ok": 9909,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 9909
+              },
+              "rps": 8178.28,
+              "avgMs": 12.16,
+              "p50Ms": 11.23,
+              "p95Ms": 16.59,
+              "p99Ms": 23.28,
+              "maxMs": 38.38,
+              "avgConnectMs": 1.29,
+              "reusedSocketRatio": 0.9899,
+              "maxActiveSockets": 99,
+              "serverRssMB": 711.02,
+              "serverCpuPct": 104.4
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 8504.28,
+          "avgP95Ms": 33.31,
+          "avgErrorRate": 0,
+          "avgConnectMs": 2.51,
+          "avgReuseRatio": 0.9761,
+          "peakRssMB": 714.48,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 10479,
+              "ok": 10479,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 10479
+              },
+              "rps": 8504.28,
+              "avgMs": 28.93,
+              "p50Ms": 28,
+              "p95Ms": 33.31,
+              "p99Ms": 33.97,
+              "maxMs": 274.19,
+              "avgConnectMs": 2.51,
+              "reusedSocketRatio": 0.9761,
+              "maxActiveSockets": 249,
+              "serverRssMB": 714.48,
+              "serverCpuPct": 103.5
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 8196.56,
+          "avgP95Ms": 70.54,
+          "avgErrorRate": 0,
+          "avgConnectMs": 5.33,
+          "avgReuseRatio": 0.9517,
+          "peakRssMB": 709.64,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 10343,
+              "ok": 10343,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 10343
+              },
+              "rps": 8196.56,
+              "avgMs": 59.3,
+              "p50Ms": 59.82,
+              "p95Ms": 70.54,
+              "p99Ms": 75.05,
+              "maxMs": 79.97,
+              "avgConnectMs": 5.33,
+              "reusedSocketRatio": 0.9517,
+              "maxActiveSockets": 499,
+              "serverRssMB": 709.64,
+              "serverCpuPct": 103.2
+            }
+          ]
+        }
+      ]
+    },
+    "livez": {
+      "path": "/livez",
+      "kind": "supplementary-health",
+      "stages": [
+        {
+          "concurrency": 1,
+          "avgRps": 19729.75,
+          "avgP95Ms": 0.06,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.92,
+          "avgReuseRatio": 1,
+          "peakRssMB": 756.66,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 23676,
+              "ok": 23676,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 23676
+              },
+              "rps": 19729.75,
+              "avgMs": 0.05,
+              "p50Ms": 0.04,
+              "p95Ms": 0.06,
+              "p99Ms": 0.11,
+              "maxMs": 2.6,
+              "avgConnectMs": 0.92,
+              "reusedSocketRatio": 1,
+              "maxActiveSockets": 0,
+              "serverRssMB": 756.66,
+              "serverCpuPct": 63.9
+            }
+          ]
+        },
+        {
+          "concurrency": 10,
+          "avgRps": 38614.78,
+          "avgP95Ms": 0.61,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.12,
+          "avgReuseRatio": 0.9998,
+          "peakRssMB": 681.66,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 46342,
+              "ok": 46342,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 46342
+              },
+              "rps": 38614.78,
+              "avgMs": 0.26,
+              "p50Ms": 0.18,
+              "p95Ms": 0.61,
+              "p99Ms": 1.65,
+              "maxMs": 5.28,
+              "avgConnectMs": 0.12,
+              "reusedSocketRatio": 0.9998,
+              "maxActiveSockets": 9,
+              "serverRssMB": 681.66,
+              "serverCpuPct": 106
+            }
+          ]
+        },
+        {
+          "concurrency": 25,
+          "avgRps": 39954.24,
+          "avgP95Ms": 1.36,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.39,
+          "avgReuseRatio": 0.9995,
+          "peakRssMB": 640.91,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 47962,
+              "ok": 47962,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 47962
+              },
+              "rps": 39954.24,
+              "avgMs": 0.62,
+              "p50Ms": 0.43,
+              "p95Ms": 1.36,
+              "p99Ms": 3.14,
+              "maxMs": 22.6,
+              "avgConnectMs": 0.39,
+              "reusedSocketRatio": 0.9995,
+              "maxActiveSockets": 24,
+              "serverRssMB": 640.91,
+              "serverCpuPct": 119
+            }
+          ]
+        },
+        {
+          "concurrency": 50,
+          "avgRps": 51055.82,
+          "avgP95Ms": 1.77,
+          "avgErrorRate": 0,
+          "avgConnectMs": 0.86,
+          "avgReuseRatio": 0.9992,
+          "peakRssMB": 631.88,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 61307,
+              "ok": 61307,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 61307
+              },
+              "rps": 51055.82,
+              "avgMs": 0.98,
+              "p50Ms": 0.84,
+              "p95Ms": 1.77,
+              "p99Ms": 3.23,
+              "maxMs": 5.54,
+              "avgConnectMs": 0.86,
+              "reusedSocketRatio": 0.9992,
+              "maxActiveSockets": 49,
+              "serverRssMB": 631.88,
+              "serverCpuPct": 128.4
+            }
+          ]
+        },
+        {
+          "concurrency": 100,
+          "avgRps": 50536.89,
+          "avgP95Ms": 3.71,
+          "avgErrorRate": 0,
+          "avgConnectMs": 1.23,
+          "avgReuseRatio": 0.9984,
+          "peakRssMB": 628.78,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 60733,
+              "ok": 60733,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 60733
+              },
+              "rps": 50536.89,
+              "avgMs": 1.97,
+              "p50Ms": 1.73,
+              "p95Ms": 3.71,
+              "p99Ms": 4.58,
+              "maxMs": 7.67,
+              "avgConnectMs": 1.23,
+              "reusedSocketRatio": 0.9984,
+              "maxActiveSockets": 99,
+              "serverRssMB": 628.78,
+              "serverCpuPct": 128.8
+            }
+          ]
+        },
+        {
+          "concurrency": 250,
+          "avgRps": 36077.31,
+          "avgP95Ms": 15.6,
+          "avgErrorRate": 0,
+          "avgConnectMs": 2.87,
+          "avgReuseRatio": 0.9942,
+          "peakRssMB": 507.83,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 43423,
+              "ok": 43423,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 43423
+              },
+              "rps": 36077.31,
+              "avgMs": 6.91,
+              "p50Ms": 5.12,
+              "p95Ms": 15.6,
+              "p99Ms": 25.49,
+              "maxMs": 43.48,
+              "avgConnectMs": 2.87,
+              "reusedSocketRatio": 0.9942,
+              "maxActiveSockets": 249,
+              "serverRssMB": 507.83,
+              "serverCpuPct": 104.2
+            }
+          ]
+        },
+        {
+          "concurrency": 500,
+          "avgRps": 47322.56,
+          "avgP95Ms": 15.66,
+          "avgErrorRate": 0,
+          "avgConnectMs": 7.33,
+          "avgReuseRatio": 0.9913,
+          "peakRssMB": 506.92,
+          "errorBuckets": {},
+          "stoppedDueToErrors": false,
+          "runs": [
+            {
+              "run": 1,
+              "requests": 57189,
+              "ok": 57189,
+              "failed": 0,
+              "errorRate": 0,
+              "errorBuckets": {},
+              "statusDist": {
+                "200": 57189
+              },
+              "rps": 47322.56,
+              "avgMs": 10.5,
+              "p50Ms": 9.6,
+              "p95Ms": 15.66,
+              "p99Ms": 22.09,
+              "maxMs": 31.05,
+              "avgConnectMs": 7.33,
+              "reusedSocketRatio": 0.9913,
+              "maxActiveSockets": 499,
+              "serverRssMB": 506.92,
+              "serverCpuPct": 122.8
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "recovery": {
+    "requests": 1948,
+    "ok": 1948,
+    "failed": 0,
+    "errorRate": 0,
+    "errorBuckets": {},
+    "statusDist": {
+      "200": 1948
+    },
+    "rps": 1947.17,
+    "avgMs": 0.51,
+    "p50Ms": 0.42,
+    "p95Ms": 0.74,
+    "p99Ms": 1.88,
+    "maxMs": 10.96,
+    "avgConnectMs": 0.21,
+    "reusedSocketRatio": 0.9995,
+    "maxActiveSockets": 0,
+    "serverRssMB": 682.13,
+    "serverCpuPct": 89.7
+  }
+}

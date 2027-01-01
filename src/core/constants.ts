@@ -5,7 +5,7 @@
 
 export const PRODUCT_ID = 'baskethunt-cms';
 export const PRODUCT_NAME = 'BasketHunt Enterprise CMS';
-export const CMS_VERSION = '1.1.8';
+export const CMS_VERSION = '1.1.10';
 export const PACKAGE_FORMAT_VERSION = 1;
 export const MIN_NODE_MAJOR = 20;
 export const MAX_UPLOAD_SIZE_BYTES = 150 * 1024 * 1024; // 150 MB

@@ -1,8 +1,22 @@
 import crypto from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
+import { BoundedTtlMap } from '../core/bounded-cache.js';
 import { PRIMARY_TENANT_ID } from './bootstrap.js';
 import type { DirectoryAppItem } from './enterprise-context.js';
+
+export interface OidcBannerState {
+  enabled: boolean;
+  providerLabel: string;
+  preset: OidcPreset;
+}
+
+const oidcBannerCache = new BoundedTtlMap<string, OidcBannerState>(100, 10_000);
+
+export function invalidateOidcBannerCache(appRoot?: string): void {
+  if (appRoot) oidcBannerCache.delete(appRoot);
+  else oidcBannerCache.clear();
+}
 
 export type OidcPreset = 'baskethunt' | 'google' | 'custom';
 
@@ -173,6 +187,29 @@ function normalizeOidcConfig(rawJson: string | null | undefined): OidcModuleConf
   }
 }
 
+export async function getOidcBannerState(ctx: AppContext): Promise<OidcBannerState> {
+  const fallback: OidcBannerState = {
+    enabled: false,
+    providerLabel: OIDC_PRESETS.baskethunt.label,
+    preset: 'baskethunt',
+  };
+  if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
+    return fallback;
+  }
+  const cacheKey = ctx.paths.appRoot;
+  const hit = oidcBannerCache.get(cacheKey);
+  if (hit !== undefined) return hit;
+
+  const s = await getOidcState(ctx);
+  const banner: OidcBannerState = {
+    enabled: s.enabled,
+    providerLabel: s.providerLabel,
+    preset: s.preset,
+  };
+  oidcBannerCache.set(cacheKey, banner, 10_000);
+  return banner;
+}
+
 export async function getOidcState(ctx: AppContext): Promise<OidcPublicState> {
   const fallback: OidcPublicState = {
     enabled: false,
@@ -334,6 +371,7 @@ export async function saveOidcConfiguration(
     summary: `Configured OIDC identity provider ${label}`,
     metadata: { preset, issuerUrl: safeIssuer, clientId },
   });
+  invalidateOidcBannerCache(ctx.paths.appRoot);
 
   return nextConfig;
 }
@@ -427,6 +465,7 @@ export async function testOidcDiscovery(
     actorEmail,
     summary: `Verified OIDC Discovery & JWKS for ${updated.providerLabel}`,
   });
+  invalidateOidcBannerCache(ctx.paths.appRoot);
 
   return { config: updated, jwkCount: keys.length };
 }
@@ -460,6 +499,7 @@ export async function activateCentralIdentity(ctx: AppContext, actorEmail: strin
     actorEmail,
     summary: `Activated Central OIDC provider ${state.providerLabel}`,
   });
+  invalidateOidcBannerCache(ctx.paths.appRoot);
 }
 
 export async function resetToLocalIdentity(ctx: AppContext, actorEmail: string): Promise<void> {
@@ -480,6 +520,7 @@ export async function resetToLocalIdentity(ctx: AppContext, actorEmail: string):
      VALUES ('identity', 'reset_local', 'local_active', ?, 'Switched identity back to Local Accounts Directory (Central OIDC config preserved).', ?)`,
     [actorEmail, now]
   );
+  invalidateOidcBannerCache(ctx.paths.appRoot);
   await ctx.audit.log({
     eventType: 'module.identity.reset_local',
     actorEmail,

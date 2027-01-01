@@ -1,0 +1,35 @@
+{
+  "generatedAt": "2026-12-31T21:16:00.663Z",
+  "status": "VERIFIED",
+  "note": "Executed all compiled CMS files (161+) with local macOS ARM64 node_modules via NODE_PATH; Linux x64 native sharp binaries cannot execute on macOS.",
+  "steps": [
+    {
+      "name": "build_signed_full_cms_tarball",
+      "status": "VERIFIED",
+      "fileCount": 161,
+      "archiveBytes": 486922
+    },
+    {
+      "name": "empty_dir_contains_only_app_cjs",
+      "status": "VERIFIED",
+      "appCjsBytes": 33633
+    },
+    {
+      "name": "bootstrap_downloaded_verified_extracted_and_launched_install",
+      "status": "VERIFIED",
+      "distRequests": 3,
+      "extractedFiles": 161
+    },
+    {
+      "name": "chromium_rendered_install_wizard",
+      "status": "VERIFIED",
+      "hasInstallTitle": true
+    },
+    {
+      "name": "offline_restart_zero_redownload",
+      "status": "VERIFIED",
+      "distRequestsDuringRestart": 0,
+      "stderrLogExists": true
+    }
+  ]
+}

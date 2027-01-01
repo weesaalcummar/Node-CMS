@@ -1027,10 +1027,12 @@ export class GitReleaseService {
         buildTimestamp = bi.buildTimestampUtc || null;
       }
 
-      // Verify release signature (fail closed when BH_REQUIRE_GIT_SIGNATURES=true or RELEASE-SIGNATURE.sig is present) (UPD-09)
+      // Verify release signature AND full-tree signed checksum manifest (Phase 6.6A / AUD-01)
       let signatureVerified = false;
       const sigFile = path.join(tempCloneDir, 'RELEASE-SIGNATURE.sig');
       const sigManifest = path.join(tempCloneDir, 'BUILD-INFO.json');
+      const csFile = path.join(tempCloneDir, 'RELEASE-CHECKSUMS.sha256');
+      const csSigFile = path.join(tempCloneDir, 'RELEASE-CHECKSUMS.sig');
       const requireSig = process.env.BH_REQUIRE_GIT_SIGNATURES === 'true';
       if (fs.existsSync(sigFile) && fs.existsSync(sigManifest)) {
         const trustedKeys = loadTrustedPublicKeys(this.opts.paths.appRoot, [], this.opts.paths.configDir);
@@ -1041,6 +1043,61 @@ export class GitReleaseService {
         );
         if (!sigRes.valid) {
           throw new UpdateError(sigRes.reason || 'Release signature verification failed.', 'signature-validation');
+        }
+        // When RELEASE-CHECKSUMS.sig is present (or strict mode enabled), cryptographically bind ALL files
+        if (fs.existsSync(csSigFile) || requireSig) {
+          if (!fs.existsSync(csFile) || !fs.existsSync(csSigFile)) {
+            throw new UpdateError(
+              'Missing RELEASE-CHECKSUMS.sha256 or RELEASE-CHECKSUMS.sig; unsigned checksum manifest rejected.',
+              'signature-validation'
+            );
+          }
+          const csBytes = fs.readFileSync(csFile);
+          const csSigRes = verifyManifestSignature(csBytes, fs.readFileSync(csSigFile, 'utf8'), trustedKeys);
+          if (!csSigRes.valid) {
+            throw new UpdateError(
+              csSigRes.reason || 'RELEASE-CHECKSUMS.sig verification failed.',
+              'signature-validation'
+            );
+          }
+          const expectedFiles = new Map<string, string>();
+          for (const line of csBytes.toString('utf8').trim().split('\n')) {
+            if (!line) continue;
+            const m = /^([a-f0-9]{64})\s\s(.+)$/.exec(line);
+            if (!m) {
+              throw new UpdateError(`Malformed entry in signed RELEASE-CHECKSUMS.sha256: ${line}`, 'signature-validation');
+            }
+            const rel = m[2]!;
+            const diskPath = path.join(tempCloneDir, rel);
+            if (!fs.existsSync(diskPath) || fs.lstatSync(diskPath).isSymbolicLink()) {
+              throw new UpdateError(`Missing or symlinked file referenced in signed manifest: ${rel}`, 'signature-validation');
+            }
+            const actualHash = crypto.createHash('sha256').update(fs.readFileSync(diskPath)).digest('hex');
+            if (actualHash !== m[1]) {
+              throw new UpdateError(`SHA-256 checksum mismatch for signed release file: ${rel}`, 'signature-validation');
+            }
+            expectedFiles.set(rel, m[1]!);
+          }
+          // Reject any unexpected file not listed in the signed checksum manifest
+          const walkCheck = (dir: string, relPrefix: string) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+              if (rel === '.git' || rel.startsWith('.git/')) continue;
+              if (entry.isSymbolicLink()) {
+                throw new UpdateError(`Unexpected symlink in signed release tree: ${rel}`, 'signature-validation');
+              }
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walkCheck(full, rel);
+              } else if (entry.isFile()) {
+                if (rel === 'RELEASE-CHECKSUMS.sha256' || rel === 'RELEASE-CHECKSUMS.sig' || rel === 'RELEASE-SIGNATURE.sig') continue;
+                if (!expectedFiles.has(rel)) {
+                  throw new UpdateError(`Unexpected unsigned file in release tree: ${rel}`, 'signature-validation');
+                }
+              }
+            }
+          };
+          walkCheck(tempCloneDir, '');
         }
         signatureVerified = true;
       } else if (requireSig) {

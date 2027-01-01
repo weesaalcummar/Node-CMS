@@ -1,0 +1,205 @@
+{
+  "generatedAt": "2026-12-31T18:46:46.367Z",
+  "nodeVersion": "v24.24.0",
+  "chromiumLocal30": {
+    "totalLoginToDashboardMs": {
+      "n": 30,
+      "p50": 103.35,
+      "p95": 112.74,
+      "p99": 128.45,
+      "max": 128.45
+    },
+    "authPostServerAndRttMs": {
+      "n": 30,
+      "p50": 24.07,
+      "p95": 24.94,
+      "p99": 27.62,
+      "max": 27.62
+    },
+    "externalRequestCount": 0,
+    "externalSample": [],
+    "stuckLoaderCount": 0
+  },
+  "webkitLocal30": {
+    "totalLoginToDashboardMs": {
+      "n": 30,
+      "p50": 136.41,
+      "p95": 182.9,
+      "p99": 207.26,
+      "max": 207.26
+    },
+    "authPostServerAndRttMs": {
+      "n": 30,
+      "p50": 32.52,
+      "p95": 50.63,
+      "p99": 52.58,
+      "max": 52.58
+    },
+    "externalRequestCount": 0,
+    "externalSample": [],
+    "stuckLoaderCount": 0
+  },
+  "networkProfiles": {
+    "50ms-latency": {
+      "totalLoginToDashboardMs": {
+        "n": 5,
+        "p50": 222.03,
+        "p95": 224.63,
+        "p99": 224.63,
+        "max": 224.63
+      },
+      "authPostServerAndRttMs": {
+        "n": 5,
+        "p50": 52.76,
+        "p95": 55.9,
+        "p99": 55.9,
+        "max": 55.9
+      },
+      "externalRequestCount": 0,
+      "externalSample": [],
+      "stuckLoaderCount": 0
+    },
+    "100ms-latency": {
+      "totalLoginToDashboardMs": {
+        "n": 5,
+        "p50": 372.33,
+        "p95": 377.89,
+        "p99": 377.89,
+        "max": 377.89
+      },
+      "authPostServerAndRttMs": {
+        "n": 5,
+        "p50": 102.27,
+        "p95": 102.92,
+        "p99": 102.92,
+        "max": 102.92
+      },
+      "externalRequestCount": 0,
+      "externalSample": [],
+      "stuckLoaderCount": 0
+    },
+    "200ms-latency": {
+      "totalLoginToDashboardMs": {
+        "n": 3,
+        "p50": 682.13,
+        "p95": 684.26,
+        "p99": 684.26,
+        "max": 684.26
+      },
+      "authPostServerAndRttMs": {
+        "n": 3,
+        "p50": 205.26,
+        "p95": 205.9,
+        "p99": 205.9,
+        "max": 205.9
+      },
+      "externalRequestCount": 0,
+      "externalSample": [],
+      "stuckLoaderCount": 0
+    },
+    "fast-4g": {
+      "totalLoginToDashboardMs": {
+        "n": 3,
+        "p50": 148.36,
+        "p95": 154.82,
+        "p99": 154.82,
+        "max": 154.82
+      },
+      "authPostServerAndRttMs": {
+        "n": 3,
+        "p50": 41.69,
+        "p95": 44.13,
+        "p99": 44.13,
+        "max": 44.13
+      },
+      "externalRequestCount": 0,
+      "externalSample": [],
+      "stuckLoaderCount": 0
+    },
+    "slow-4g": {
+      "totalLoginToDashboardMs": {
+        "n": 3,
+        "p50": 542.27,
+        "p95": 545.45,
+        "p99": 545.45,
+        "max": 545.45
+      },
+      "authPostServerAndRttMs": {
+        "n": 3,
+        "p50": 164.18,
+        "p95": 170.28,
+        "p99": 170.28,
+        "max": 170.28
+      },
+      "externalRequestCount": 0,
+      "externalSample": [],
+      "stuckLoaderCount": 0
+    }
+  },
+  "pageMetrics": [
+    {
+      "route": "/super-admin",
+      "ttfbMs": 19.1,
+      "fcpMs": null,
+      "domReadyMs": 73.8,
+      "requests": 7,
+      "transferredBytes": 74788,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/updates",
+      "ttfbMs": 58.9,
+      "fcpMs": null,
+      "domReadyMs": 74.8,
+      "requests": 9,
+      "transferredBytes": 33373,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/plugins",
+      "ttfbMs": 25.2,
+      "fcpMs": null,
+      "domReadyMs": 33.6,
+      "requests": 7,
+      "transferredBytes": 8740,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/media",
+      "ttfbMs": 40.6,
+      "fcpMs": null,
+      "domReadyMs": 53.3,
+      "requests": 7,
+      "transferredBytes": 17302,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/organization-profile",
+      "ttfbMs": 14.9,
+      "fcpMs": null,
+      "domReadyMs": 26.9,
+      "requests": 7,
+      "transferredBytes": 9028,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/security",
+      "ttfbMs": 17.9,
+      "fcpMs": null,
+      "domReadyMs": 27.9,
+      "requests": 7,
+      "transferredBytes": 11412,
+      "skelActiveOnLoad": false
+    },
+    {
+      "route": "/super-admin/migrations",
+      "ttfbMs": 25.7,
+      "fcpMs": null,
+      "domReadyMs": 34.1,
+      "requests": 7,
+      "transferredBytes": 8480,
+      "skelActiveOnLoad": false
+    }
+  ],
+  "externalRequestsAcrossRoutes": 0
+}

@@ -1,0 +1,3 @@
+dbEngine,targetRows,dbSizeBytes,archiveSizeBytes,compressionRatio,backupMs,restoreMs,verifyMs,backupRowsPerSec,restoreRowsPerSec,peakRssMiB,peakHeapMiB,peakTmpMiB,eventLoopP95Ms,integrityVerified
+sqlite,100000,19025920,1712214,11.11,350,365,27,285714,273973,330.5,85.1,16.4,27.59,true
+sqlite,1000000,187998208,17091503,11,7812,2579,195,128008,387747,541.9,161.3,164.9,23.82,true

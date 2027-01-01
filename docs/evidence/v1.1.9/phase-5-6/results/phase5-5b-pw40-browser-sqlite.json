@@ -1,0 +1,136 @@
+{
+  "dbEngine": "sqlite",
+  "suite": "PW-40-BROWSER-2X",
+  "installations": 2,
+  "total": 10,
+  "passed": 10,
+  "failed": 0,
+  "transitions": {
+    "install1": {
+      "afterPkgA": {
+        "before": "1798718973109",
+        "after": "1798718986335",
+        "supervisorPid": 25055
+      },
+      "afterPkgC": {
+        "before": "1798718986335",
+        "after": "1798718999049",
+        "supervisorPid": 25055
+      },
+      "afterPkgD": {
+        "before": "1798718999049",
+        "after": "1798719006667",
+        "supervisorPid": 25055
+      },
+      "afterPkgE": {
+        "before": "1798719006667",
+        "after": "1798719014059",
+        "supervisorPid": 25055
+      }
+    },
+    "install2": {
+      "afterPkgA": {
+        "before": "1798719015254",
+        "after": "1798719028134",
+        "supervisorPid": 25954
+      },
+      "afterPkgC": {
+        "before": "1798719028134",
+        "after": "1798719040749",
+        "supervisorPid": 25954
+      },
+      "afterPkgD": {
+        "before": "1798719040749",
+        "after": "1798719048174",
+        "supervisorPid": 25954
+      },
+      "afterPkgE": {
+        "before": "1798719048174",
+        "after": "1798719055915",
+        "supervisorPid": 25954
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "I1-BR-PW40-A",
+      "install": 1,
+      "title": "Install & activate Package A (v1.0.0) + unrelated plugin, assign RBAC, auth 3 users, seed 2 tenants",
+      "status": "pass",
+      "durationMs": 10627,
+      "detail": "v1.0.0 live with 3 authenticated contexts (UserA, UserB, ViewerA), server-resolved isolation & RBAC"
+    },
+    {
+      "id": "I1-BR-PW40-B",
+      "install": 1,
+      "title": "Upload Package B (migration failure) & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 5984,
+      "detail": "9/9 recovery assertions passed after migration failure"
+    },
+    {
+      "id": "I1-BR-PW40-C",
+      "install": 1,
+      "title": "Upload Package C (init failure), restart via UI & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 7598,
+      "detail": "9/9 recovery assertions passed after init failure (bootId 1798718986335 -> 1798718999049)"
+    },
+    {
+      "id": "I1-BR-PW40-D",
+      "install": 1,
+      "title": "Upload Package D (healthCheck failure), restart via UI & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 7563,
+      "detail": "9/9 recovery assertions passed after healthCheck failure (bootId 1798718999049 -> 1798719006667)"
+    },
+    {
+      "id": "I1-BR-PW40-E",
+      "install": 1,
+      "title": "Upload corrected Package E (v1.0.1), restart via UI & verify upgrade + data",
+      "status": "pass",
+      "durationMs": 2836,
+      "detail": "Corrected v1.0.1 live (bootId 1798719006667 -> 1798719014059)"
+    },
+    {
+      "id": "I2-BR-PW40-A",
+      "install": 2,
+      "title": "Install & activate Package A (v1.0.0) + unrelated plugin, assign RBAC, auth 3 users, seed 2 tenants",
+      "status": "pass",
+      "durationMs": 10485,
+      "detail": "v1.0.0 live with 3 authenticated contexts (UserA, UserB, ViewerA), server-resolved isolation & RBAC"
+    },
+    {
+      "id": "I2-BR-PW40-B",
+      "install": 2,
+      "title": "Upload Package B (migration failure) & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 5936,
+      "detail": "9/9 recovery assertions passed after migration failure"
+    },
+    {
+      "id": "I2-BR-PW40-C",
+      "install": 2,
+      "title": "Upload Package C (init failure), restart via UI & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 7606,
+      "detail": "9/9 recovery assertions passed after init failure (bootId 1798719028134 -> 1798719040749)"
+    },
+    {
+      "id": "I2-BR-PW40-D",
+      "install": 2,
+      "title": "Upload Package D (healthCheck failure), restart via UI & run 9-point verifyRecoveredPlugin()",
+      "status": "pass",
+      "durationMs": 7579,
+      "detail": "9/9 recovery assertions passed after healthCheck failure (bootId 1798719040749 -> 1798719048174)"
+    },
+    {
+      "id": "I2-BR-PW40-E",
+      "install": 2,
+      "title": "Upload corrected Package E (v1.0.1), restart via UI & verify upgrade + data",
+      "status": "pass",
+      "durationMs": 2822,
+      "detail": "Corrected v1.0.1 live (bootId 1798719048174 -> 1798719055915)"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "dbEngine": "sqlite",
+  "total": 6,
+  "passed": 6,
+  "failed": 0,
+  "transitions": {
+    "initial": {
+      "bootInstanceId": "1798753115919",
+      "version": "1.1.9",
+      "supervisorPid": 66397
+    },
+    "afterActivate119": {
+      "beforeBootInstanceId": "1798753115919",
+      "afterBootInstanceId": "1798753132431",
+      "beforeVersion": "1.1.9",
+      "afterVersion": "1.1.10",
+      "supervisorPid": 66397
+    },
+    "afterActivate1110": {
+      "beforeBootInstanceId": "1798753132431",
+      "afterBootInstanceId": "1798753138912",
+      "beforeVersion": "1.1.10",
+      "afterVersion": "1.1.11",
+      "supervisorPid": 66397
+    },
+    "afterRollback119": {
+      "beforeBootInstanceId": "1798753138912",
+      "afterBootInstanceId": "1798753141957",
+      "beforeVersion": "1.1.11",
+      "afterVersion": "1.1.10",
+      "supervisorPid": 66397
+    },
+    "afterRollback118": {
+      "beforeBootInstanceId": "1798753141957",
+      "afterBootInstanceId": "1798753144760",
+      "beforeVersion": "1.1.10",
+      "afterVersion": "1.1.9",
+      "supervisorPid": 66397
+    }
+  },
+  "results": [
+    {
+      "id": "GH-05",
+      "title": "CMS Update Center selects, downloads & verifies exact signed update ZIP from multiple GitHub Release assets",
+      "status": "pass",
+      "durationMs": 644,
+      "detail": "CMS called /releases/latest (Bearer), selected & downloaded BasketHunt-CMS-v1.1.10-update.zip, verified Ed25519 + SHA-256 (0 decoys hit)"
+    },
+    {
+      "id": "GH-08",
+      "title": "Reject tampered RELEASE-SIGNATURE.sig on actual downloaded release",
+      "status": "pass",
+      "durationMs": 893,
+      "detail": "Tampered RELEASE-SIGNATURE.sig rejected by live app.cjs with BH_REQUIRE_GIT_SIGNATURES=true"
+    },
+    {
+      "id": "COMP-04",
+      "title": "Reject uploaded signed incompatible CMS ZIP in real Chromium UI",
+      "status": "pass",
+      "durationMs": 3847,
+      "detail": "Browser manual ZIP upload blocked due to bh-compat-browser@1.0.0; upgraded plugin to v1.0.1"
+    },
+    {
+      "id": "GH-10/GH-11/COMP-10",
+      "title": "Activate v1.1.10 via Chromium & verify real supervisor restart changes bootInstanceId and serves v1.1.10",
+      "status": "pass",
+      "durationMs": 4272,
+      "detail": "bootInstanceId 1798753115919 -> 1798753132431, version 1.1.9 -> 1.1.10"
+    },
+    {
+      "id": "GH-14",
+      "title": "Second sequential update v1.1.10 -> v1.1.11 via Chromium & real supervisor restart",
+      "status": "pass",
+      "durationMs": 6759,
+      "detail": "bootInstanceId 1798753132431 -> 1798753138912, version 1.1.10 -> 1.1.11"
+    },
+    {
+      "id": "GH-15",
+      "title": "Roll back sequentially v1.1.11 -> v1.1.10 -> v1.1.9 via Chromium & real supervisor restarts",
+      "status": "pass",
+      "durationMs": 5535,
+      "detail": "1.1.11(1798753138912) -> 1.1.10(1798753141957) -> 1.1.9(1798753144760)"
+    }
+  ]
+}

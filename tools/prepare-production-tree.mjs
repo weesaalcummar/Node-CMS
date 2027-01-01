@@ -23,13 +23,18 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok && tok.startsWith('--')) {
-      const k = tok.slice(2);
-      const next = argv[i + 1];
-      if (next && !next.startsWith('--')) {
-        out[k] = next;
-        i++;
+      const raw = tok.slice(2);
+      const eqIdx = raw.indexOf('=');
+      if (eqIdx >= 0) {
+        out[raw.slice(0, eqIdx)] = raw.slice(eqIdx + 1);
       } else {
-        out[k] = 'true';
+        const next = argv[i + 1];
+        if (next && !next.startsWith('--')) {
+          out[raw] = next;
+          i++;
+        } else {
+          out[raw] = 'true';
+        }
       }
     }
   }
@@ -75,6 +80,10 @@ function scanTreeForViolations(treeDir, allowBundledNodeModules = false) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        violations.push(`Forbidden symlink in production tree: ${nextRel}`);
+        continue;
+      }
       if (entry.isDirectory()) {
         if (allowBundledNodeModules && nextRel === 'node_modules') {
           continue;
@@ -193,6 +202,7 @@ const prodPkg = {
     bhcms: 'node dist/src/cli/bhcms.js',
   },
   dependencies: pkg.dependencies || {},
+  ...(pkg.overrides ? { overrides: pkg.overrides } : {}),
 };
 fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(prodPkg, null, 2) + '\n');
 fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(outDir, 'package-lock.json'));
@@ -212,12 +222,19 @@ function pruneNonLinuxPrebuilds(nodeModulesDir) {
   const walk = (dir) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
+      // Remove ALL symlinks (e.g., node_modules/.bin/*) because extractTarGzSecure()
+      // strictly rejects symlinks inside downloaded production release archives.
+      if (entry.isSymbolicLink()) {
+        fs.rmSync(full, { force: true });
+        removed += 1;
+        continue;
+      }
       if (entry.isDirectory()) {
-        // Remove non-Linux prebuilds AND third-party test fixture dirs containing non-ASCII/symlink filenames
-        // that break `unzip` on GitHub branch archives (e.g., @fastify/send/test/fixtures).
+        // Remove non-Linux prebuilds AND third-party test fixture dirs containing spaces/non-ASCII/symlinks
+        // that break `unzip` or checksum tools on GitHub branch archives.
         if (
+          entry.name === '.bin' ||
           /^(win32|darwin|android|ios)-/i.test(entry.name) ||
           /^(sharp-libvips-linuxmusl-x64|sharp-linuxmusl-x64|sharp-wasm32)$/i.test(entry.name) ||
           (entry.name === 'fixtures' && /\/test\/fixtures$/.test(full.replace(/\\/g, '/')))
@@ -306,8 +323,21 @@ fs.writeFileSync(
 );
 fs.writeFileSync(path.join(outDir, 'DEPLOYMENT.md'), buildDeploymentMd(version, bundleDeps));
 
-// 6. Strict validation scan
+// 6. Strict validation scan (+ complete bundled dependency inventory check)
 const violations = scanTreeForViolations(outDir, bundleDeps);
+if (bundleDeps) {
+  const nmDir = path.join(outDir, 'node_modules');
+  if (!fs.existsSync(nmDir)) {
+    violations.push('Missing bundled node_modules/ directory when --bundle-deps is enabled.');
+  } else {
+    for (const depName of Object.keys(pkg.dependencies || {})) {
+      const depPkgPath = path.join(nmDir, depName, 'package.json');
+      if (!fs.existsSync(depPkgPath)) {
+        violations.push(`Missing required production dependency in bundled node_modules/: ${depName}`);
+      }
+    }
+  }
+}
 if (violations.length > 0) {
   console.error('[prod:prepare] Production tree validation FAILED:');
   for (const v of violations) console.error('  -', v);
