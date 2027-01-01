@@ -125,7 +125,7 @@ test('v1.1.8: /cms-assets/<fingerprint>/* bypasses upstream /assets/* intercepti
 
     // 5. All CMS-owned static assets (images, fonts, CSS, JS) contribute to fingerprint invalidation
     const fpBeforeImage = getBuildFingerprint(ctx.paths);
-    const logoPath = path.join(root, 'public/assets/images/logo-mark.svg');
+    const logoPath = path.join(root, 'public/assets/images/brand/site-icon-64.png');
     fs.appendFileSync(logoPath, '\n<!-- image-change -->\n');
     clearReleaseAssetCaches();
     const fpAfterImage = getBuildFingerprint(ctx.paths);
@@ -398,7 +398,7 @@ test(`v1.1.7 (af5fa3d) upgrades to v${CMS_VERSION} and /cms-assets/<fp>/ deliver
     fs.rmSync(path.join(prodStage2, 'node_modules'), { recursive: true, force: true });
     fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/css/baskethunt.css'), '\n/* replacement-build-v118 */\n');
     fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/js/cms.js'), '\n/* replacement-build-v118 */\n');
-    fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/images/logo-mark.svg'), '\n<!-- replacement-build-v118 -->\n');
+    fs.appendFileSync(path.join(prodStage2, 'dist/public/assets/images/brand/site-icon-64.png'), '\n');
     const replacementCssHash = sha256Prefix(fs.readFileSync(path.join(prodStage2, 'dist/public/assets/css/baskethunt.css')));
     const replacementJsHash = sha256Prefix(fs.readFileSync(path.join(prodStage2, 'dist/public/assets/js/cms.js')));
 

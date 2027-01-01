@@ -42,7 +42,7 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.equal(installGet.statusCode, 200);
     assert.ok(installGet.headers['content-security-policy']);
     assert.match(installGet.body, /bh-light-only/);
-    assert.match(installGet.body, /baskethunt-wordmark\.svg/);
+    assert.match(installGet.body, /brand\/web-logo-330\.png/);
     assert.ok(!installGet.body.includes('setup_token'));
     assert.ok(!installGet.body.includes('toggleTheme'));
     assert.ok(!installGet.body.includes('Installation ID'));
@@ -51,9 +51,9 @@ test('End-to-end installer, authentication, CSRF, rate limiting, security header
     assert.ok(preCsrf);
 
     // Logo assets serve cleanly before installation completes
-    const logoRes = await app.inject({ method: 'GET', url: '/assets/images/baskethunt-wordmark.svg' });
+    const logoRes = await app.inject({ method: 'GET', url: '/assets/images/brand/web-logo-330.png' });
     assert.equal(logoRes.statusCode, 200);
-    assert.match(String(logoRes.headers['content-type']), /svg/i);
+    assert.match(String(logoRes.headers['content-type']), /png/i);
 
     for (const privatePath of ['/private/config/app.json', '/shared/config/app.json', '/.env', '/src/server.ts', '/package.json']) {
       const blocked = await app.inject({ method: 'GET', url: privatePath });

@@ -64,13 +64,13 @@ jobs:
           DB_ENGINE: ${{ matrix.db }}
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-          RESULT_DIR: docs/evidence/v1.1.9/phase-5-5c/results-n${{ matrix.node }}
+          RESULT_DIR: /tmp/ci-results/phase5-5c-str20-${{ matrix.db }}-n${{ matrix.node }}
         run: node tests/e2e/phase5-5c-streaming-failures.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase5-5c-str20-${{ matrix.db }}-n${{ matrix.node }}
-          path: docs/evidence/v1.1.9/phase-5-5c/results-n${{ matrix.node }}/
+          path: /tmp/ci-results/phase5-5c-str20-${{ matrix.db }}-n${{ matrix.node }}/
 
   bui30-browser-matrix:
     runs-on: ubuntu-latest
@@ -123,16 +123,14 @@ jobs:
           PLAYWRIGHT_MODULE: /tmp/pw-runner/node_modules/playwright-core
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-          RESULT_DIR: docs/evidence/v1.1.9/phase-5-5c/results
-          SHOT_DIR: docs/evidence/v1.1.9/phase-5-5c/screenshots
+          RESULT_DIR: /tmp/ci-results/phase5-5c-bui30-${{ matrix.db }}
+          SHOT_DIR: /tmp/ci-results/phase5-5c-bui30-${{ matrix.db }}/screenshots
         run: node tests/e2e/phase5-5c-browser-backup-30.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase5-5c-bui30-${{ matrix.db }}
-          path: |
-            docs/evidence/v1.1.9/phase-5-5c/results/
-            docs/evidence/v1.1.9/phase-5-5c/screenshots/
+          path: /tmp/ci-results/phase5-5c-bui30-${{ matrix.db }}/
 
   large-db-bench-matrix:
     runs-on: ubuntu-latest
@@ -180,13 +178,13 @@ jobs:
           BENCH_SIZES: '1000,10000,100000,1000000'
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-          RESULT_DIR: docs/evidence/v1.1.9/phase-5-5c/results
+          RESULT_DIR: /tmp/ci-results/phase5-5c-bench-${{ matrix.db }}
         run: node tests/e2e/phase5-5c-large-db-bench.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase5-5c-bench-${{ matrix.db }}
-          path: docs/evidence/v1.1.9/phase-5-5c/results/
+          path: /tmp/ci-results/phase5-5c-bench-${{ matrix.db }}/
 
   summary-gate:
     needs: [str20-matrix, bui30-browser-matrix, large-db-bench-matrix]
@@ -202,7 +200,15 @@ jobs:
           node -e "
             const fs = require('node:fs');
             const path = require('node:path');
-            let bui = 0, buiEngines = 0, str = 0, strEngines = 0, bench = 0, benchEngines = 0;
+            const REQUIRED = ['sqlite', 'mariadb', 'mysql'];
+            const buiSeen = new Set();
+            const strSeen = new Set();
+            const benchSeen = new Set();
+            let bui = 0, str = 0, bench = 0;
+            const ensureUnique = (set, key, label) => {
+              if (set.has(key)) throw new Error('Duplicate result detected for ' + label + ': ' + key);
+              set.add(key);
+            };
             const walk = (d) => {
               if (!fs.existsSync(d)) return;
               for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -210,26 +216,34 @@ jobs:
                 if (e.isDirectory()) walk(f);
                 else if (e.name.startsWith('phase5-5c-bui30-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  ensureUnique(buiSeen, j.dbEngine, 'BUI-30');
                   console.log('[BUI-30]', j.dbEngine, j.passed + '/' + j.total);
                   if (j.passed !== 30 || j.total !== 30) throw new Error('[BUI-30] ' + j.dbEngine + ' failed');
-                  bui += j.passed; buiEngines++;
+                  bui += j.passed;
                 } else if (e.name.startsWith('phase5-5c-str20-') && e.name.endsWith('.json') && f.includes('-n26')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  ensureUnique(strSeen, j.dbEngine, 'STR-20');
                   console.log('[STR-20]', j.dbEngine, j.passed + '/' + j.total);
                   if (j.passed !== 20 || j.total !== 20) throw new Error('[STR-20] ' + j.dbEngine + ' failed');
-                  str += j.passed; strEngines++;
+                  str += j.passed;
                 } else if (e.name.startsWith('phase5-5c-bench-') && e.name.endsWith('.json')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  ensureUnique(benchSeen, j.dbEngine, 'BENCH');
                   const ok = j.reports.filter(r => r.integrityVerified === true);
                   console.log('[BENCH]', j.dbEngine, ok.length + '/4', j.reports.map(r => r.targetRows + ':' + r.backupMs + 'ms/' + r.restoreMs + 'ms/' + r.peakRssMiB + 'MiB').join(' '));
                   if (ok.length !== 4) throw new Error('[BENCH] ' + j.dbEngine + ' incomplete');
-                  bench += ok.length; benchEngines++;
+                  bench += ok.length;
                 }
               }
             };
             walk('all-results');
-            if (buiEngines !== 3 || bui !== 90) throw new Error('Expected 90/90 BUI-30, got ' + bui);
-            if (strEngines !== 3 || str !== 60) throw new Error('Expected 60/60 STR-20, got ' + str);
-            if (benchEngines !== 3 || bench !== 12) throw new Error('Expected 12/12 Large-DB Benchmarks, got ' + bench);
+            for (const eng of REQUIRED) {
+              if (!buiSeen.has(eng)) throw new Error('Missing BUI-30 result for ' + eng);
+              if (!strSeen.has(eng)) throw new Error('Missing STR-20 result for ' + eng);
+              if (!benchSeen.has(eng)) throw new Error('Missing BENCH result for ' + eng);
+            }
+            if (bui !== 90) throw new Error('Expected 90/90 BUI-30, got ' + bui);
+            if (str !== 60) throw new Error('Expected 60/60 STR-20, got ' + str);
+            if (bench !== 12) throw new Error('Expected 12/12 Large-DB Benchmarks, got ' + bench);
             console.log('VERIFIED: 90 BUI + 60 STR + 12 Large-DB Benchmarks = 162/162 PASS!');
           "

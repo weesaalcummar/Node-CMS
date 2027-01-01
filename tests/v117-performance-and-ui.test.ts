@@ -466,7 +466,7 @@ test('v1.1.7: Maintenance page renders official BasketHunt branding with 503 and
     assert.match(res.body, /We're making BasketHunt better\./);
     assert.match(res.body, /Refresh Now/);
     assert.match(res.body, /#FF6B00/);
-    assert.match(res.body, /aria-label="BasketHunt"/);
+    assert.match(res.body, /alt="BasketHunt"/);
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });

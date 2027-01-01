@@ -199,7 +199,9 @@ test('AUD-01 (Runtime): GitReleaseService verifies RELEASE-CHECKSUMS.sig & rejec
   const { createCmsApp } = await import('../src/core/app-factory.js');
   const { ConfigStore } = await import('../src/config/config-store.js');
   const { createAppPaths } = await import('../src/core/paths.js');
-  const { PRODUCT_ID } = await import('../src/core/constants.js');
+  const { CMS_VERSION, PRODUCT_ID } = await import('../src/core/constants.js');
+  const [maj = 1, min = 1, pat = 0] = CMS_VERSION.split('.').map(Number);
+  const nextVer = `${maj}.${min}.${pat + 1}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-p66a-grs-'));
   const bareRepo = path.join(tmpDir, 'remote.git');
   const workRepo = path.join(tmpDir, 'work');
@@ -225,17 +227,17 @@ test('AUD-01 (Runtime): GitReleaseService verifies RELEASE-CHECKSUMS.sig & rejec
     fs.writeFileSync(path.join(workRepo, 'app.cjs'), '// stub\n');
     fs.writeFileSync(path.join(workRepo, 'ecosystem.config.cjs'), '// stub\n');
     fs.writeFileSync(path.join(workRepo, 'bootstrap', 'supervisor.mjs'), '// stub\n');
-    fs.writeFileSync(path.join(workRepo, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.10' }));
-    fs.writeFileSync(path.join(workRepo, 'package-lock.json'), JSON.stringify({ name: 'baskethunt-cms', version: '1.1.10', lockfileVersion: 3, packages: { '': { name: 'baskethunt-cms', version: '1.1.10' } } }));
-    fs.writeFileSync(path.join(workRepo, 'release-metadata.json'), JSON.stringify({ version: '1.1.10', minCompatibleVersion: '1.1.4', cumulativeUpgradeSupported: true, restartRequired: true, migrationRequired: false }));
-    fs.writeFileSync(path.join(workRepo, 'VERSION'), '1.1.10\n');
-    fs.writeFileSync(path.join(workRepo, 'BUILD-INFO.json'), JSON.stringify({ product: 'baskethunt-cms', version: '1.1.10', commitSha: 'b'.repeat(40), buildTimestampUtc: new Date().toISOString() }) + '\n');
+    fs.writeFileSync(path.join(workRepo, 'package.json'), JSON.stringify({ name: 'baskethunt-cms', version: nextVer }));
+    fs.writeFileSync(path.join(workRepo, 'package-lock.json'), JSON.stringify({ name: 'baskethunt-cms', version: nextVer, lockfileVersion: 3, packages: { '': { name: 'baskethunt-cms', version: nextVer } } }));
+    fs.writeFileSync(path.join(workRepo, 'release-metadata.json'), JSON.stringify({ version: nextVer, minCompatibleVersion: '1.1.4', cumulativeUpgradeSupported: true, restartRequired: true, migrationRequired: false }));
+    fs.writeFileSync(path.join(workRepo, 'VERSION'), `${nextVer}\n`);
+    fs.writeFileSync(path.join(workRepo, 'BUILD-INFO.json'), JSON.stringify({ product: 'baskethunt-cms', version: nextVer, commitSha: 'b'.repeat(40), buildTimestampUtc: new Date().toISOString() }) + '\n');
     fs.writeFileSync(path.join(workRepo, 'dist', 'src', 'server.js'), 'export async function startServer() {}\n');
     fs.writeFileSync(path.join(workRepo, 'dist', 'migrations', '0001_initial_schema.js'), 'export const migration = { id: "0001_initial_schema" };\n');
     fs.writeFileSync(path.join(workRepo, 'log', 'stderr.log'), '');
     execFileSync(process.execPath, [SIGN_TOOL, 'sign', '--tree', workRepo, '--key', privPath], { stdio: 'ignore' });
     execFileSync('git', ['-C', workRepo, 'add', '-A']);
-    execFileSync('git', ['-C', workRepo, 'commit', '-m', `chore(production): publish v1.1.10 from ${'b'.repeat(40)}`], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workRepo, 'commit', '-m', `chore(production): publish v${nextVer} from ${'b'.repeat(40)}`], { stdio: 'ignore' });
     execFileSync('git', ['-C', workRepo, 'push', 'origin', 'production'], { stdio: 'ignore' });
     const goodSha = execFileSync('git', ['-C', workRepo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
@@ -253,7 +255,7 @@ test('AUD-01 (Runtime): GitReleaseService verifies RELEASE-CHECKSUMS.sig & rejec
       installed: true,
       installedAt: new Date().toISOString(),
       installationId: 'p66a-grs',
-      version: '1.1.9',
+      version: CMS_VERSION,
       siteName: 'GRS Sig Test',
       siteUrl: 'http://127.0.0.1:0',
       adminPath: '/super-admin',
@@ -274,12 +276,12 @@ test('AUD-01 (Runtime): GitReleaseService verifies RELEASE-CHECKSUMS.sig & rejec
     // 1. Valid signed release with intact RELEASE-CHECKSUMS.sig -> ACCEPTED
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ targetSha: goodSha, skipNpmInstall: true, actor: 'owner@test' });
     assert.equal(staged.signatureVerified, true);
-    assert.equal(staged.version, '1.1.10');
+    assert.equal(staged.version, nextVer);
 
     // 2. Add unexpected unsigned executable file WITHOUT re-signing -> REJECTED!
     fs.writeFileSync(path.join(workRepo, 'evil.js'), 'console.log("tampered");\n');
     execFileSync('git', ['-C', workRepo, 'add', 'evil.js']);
-    execFileSync('git', ['-C', workRepo, 'commit', '-m', `chore(production): publish v1.1.10 from ${'c'.repeat(40)}`], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workRepo, 'commit', '-m', `chore(production): publish v${nextVer} from ${'c'.repeat(40)}`], { stdio: 'ignore' });
     execFileSync('git', ['-C', workRepo, 'push', 'origin', 'production'], { stdio: 'ignore' });
     const badSha = execFileSync('git', ['-C', workRepo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     await assert.rejects(() => ctx.gitReleaseService.downloadAndStageUpdate({ targetSha: badSha, skipNpmInstall: true, actor: 'owner@test' }), /Unexpected unsigned file/i);

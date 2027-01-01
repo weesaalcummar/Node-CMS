@@ -130,6 +130,8 @@ jobs:
   build-and-validate-artifacts:
     needs: [validate-release-gate, mariadb-mysql-integration]
     runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,13 +151,17 @@ jobs:
           npm run release:build
           npm run update:release
 
-      - name: Require signing key, build signed update package & verify cryptographically
+      - name: Sign update package when BH_RELEASE_SIGNING_KEY is configured (optional for checksum-based Git releases)
+        id: sign
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$BH_RELEASE_SIGNING_KEY" ]; then
-            echo "ERROR: BH_RELEASE_SIGNING_KEY secret is required for official production releases. Unsigned fallback is forbidden."
-            exit 1
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "NOTICE: BH_RELEASE_SIGNING_KEY is not configured; using owner-approved checksum-based Git release policy."
+            echo "Unsigned manual update ZIPs will be excluded from public GitHub Release assets."
+            echo "Strict-signature installations (BH_REQUIRE_GIT_SIGNATURES=true) and signed manual ZIP verification remain unchanged."
+            exit 0
           fi
           printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
           chmod 600 /tmp/ci-release.priv.pem
@@ -165,6 +171,7 @@ jobs:
           # Full cryptographic verification (Ed25519 signature + manifest binding + every file SHA-256 checksum)
           npm run update:validate -- --zip "$UPDATE_ZIP" --pub /tmp/ci-release.pub.pem
           rm -f /tmp/ci-release.priv.pem /tmp/ci-release.pub.pem
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Run complete automated test suite
         run: npm test
@@ -202,11 +209,16 @@ jobs:
           rm -rf "$ZIP_TEST"
 
       - name: Upload exact validated production tree tarball & release artifacts
+        env:
+          IS_SIGNED: ${{ steps.sign.outputs.signed }}
         run: |
           mkdir -p "$RUNNER_TEMP/validated-release"
           tar -czf "$RUNNER_TEMP/validated-release/production-tree.tar.gz" -C "$RUNNER_TEMP/bh-prod-stage" .
           cp -R artifacts/production "$RUNNER_TEMP/validated-release/"
-          cp -R artifacts/updates "$RUNNER_TEMP/validated-release/"
+          cp "$RUNNER_TEMP/bh-prod-stage/RELEASE-CHECKSUMS.sha256" "$RUNNER_TEMP/validated-release/production/RELEASE-CHECKSUMS.sha256"
+          if [ "$IS_SIGNED" = "true" ] && [ -d artifacts/updates ]; then
+            cp -R artifacts/updates "$RUNNER_TEMP/validated-release/"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: validated-stable-release
@@ -256,6 +268,23 @@ jobs:
             git push origin production
           fi
 
+      - name: Stage GitHub Release assets (exclude unsigned manual update ZIPs)
+        env:
+          IS_SIGNED: ${{ needs.build-and-validate-artifacts.outputs.signed }}
+        run: |
+          rm -rf "$RUNNER_TEMP/gh-release-assets"
+          mkdir -p "$RUNNER_TEMP/gh-release-assets"
+          cp "$RUNNER_TEMP/validated-release/production/BasketHunt-CMS-"*.zip "$RUNNER_TEMP/gh-release-assets/"
+          cp "$RUNNER_TEMP/validated-release/production/BasketHunt-CMS-"*.zip.sha256 "$RUNNER_TEMP/gh-release-assets/"
+          cp "$RUNNER_TEMP/validated-release/production/release-manifest.json" "$RUNNER_TEMP/gh-release-assets/"
+          cp "$RUNNER_TEMP/validated-release/production/RELEASE-CHECKSUMS.sha256" "$RUNNER_TEMP/gh-release-assets/"
+          if [ "$IS_SIGNED" = "true" ] && [ -d "$RUNNER_TEMP/validated-release/updates" ]; then
+            cp "$RUNNER_TEMP/validated-release/updates/BasketHunt-CMS-"*-update.zip "$RUNNER_TEMP/gh-release-assets/"
+            cp "$RUNNER_TEMP/validated-release/updates/BasketHunt-CMS-"*-update.zip.sha256 "$RUNNER_TEMP/gh-release-assets/"
+          else
+            echo "NOTICE: No production signing key configured; unsigned manual update ZIPs excluded from public GitHub Release assets."
+          fi
+
       - name: Publish stable GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -264,8 +293,4 @@ jobs:
           prerelease: false
           fail_on_unmatched_files: true
           files: |
-            ${{ runner.temp }}/validated-release/production/BasketHunt-CMS-*.zip
-            ${{ runner.temp }}/validated-release/production/BasketHunt-CMS-*.zip.sha256
-            ${{ runner.temp }}/validated-release/production/release-manifest.json
-            ${{ runner.temp }}/validated-release/updates/BasketHunt-CMS-*-update.zip
-            ${{ runner.temp }}/validated-release/updates/BasketHunt-CMS-*-update.zip.sha256
+            ${{ runner.temp }}/gh-release-assets/*

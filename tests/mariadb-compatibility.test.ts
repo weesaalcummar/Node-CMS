@@ -308,8 +308,8 @@ test('MariaDbAdapter strict prepared-statement protocol simulation verifies info
     assert.equal(await columnExists(adapter, 'audit_logs', 'tenant_id'), true);
     assert.equal(await indexExists(adapter, 'audit_logs', 'idx_audit_tenant'), true);
     assert.equal(await indexExists(adapter, 'vpn_connections', 'idx_vpn_tenant_status'), true);
-    assert.equal(await foreignKeyExists(adapter, 'sessions', 'fk_sessions_admin'), true);
-    assert.equal(await constraintExists(adapter, 'sessions', 'fk_sessions_admin'), true);
+    assert.equal(await foreignKeyExists(adapter, 'sessions', adapter.table('fk_sessions_admin')), true);
+    assert.equal(await constraintExists(adapter, 'sessions', adapter.table('fk_sessions_admin')), true);
 
     // Verify 0003 split compound ALTER into independent column and index checks
     const auditAlterCalls = executedCalls.filter(

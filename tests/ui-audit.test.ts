@@ -148,9 +148,9 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
     for (const assetUrl of [
       '/assets/css/baskethunt.css',
       '/assets/js/cms.js',
-      '/assets/images/baskethunt-wordmark.svg',
-      '/assets/images/site-icon.svg',
-      '/assets/images/logo-mark.svg',
+      '/assets/images/brand/web-logo-330.png',
+      '/assets/images/brand/site-icon-32.png',
+      '/assets/images/brand/site-icon-64.png',
     ]) {
       const aRes = await appInstance.app.inject({ method: 'GET', url: assetUrl });
       assert.equal(aRes.statusCode, 200, `${assetUrl} must return 200`);
