@@ -59,12 +59,34 @@ const STATE_FILE = path.join(BOOTSTRAP_DIR, 'state.json');
 const LOG_DIR = path.join(APP_ROOT, 'log');
 const STDERR_LOG = path.join(LOG_DIR, 'stderr.log');
 
+// Earliest possible OpenLiteSpeed / OLSPanel stderr.log initialization.
+// Never truncates an existing log file and never crashes if permissions are restricted.
+(function ensureStderrLogEarly() {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true, mode: 0o755 });
+    const fd = fs.openSync(STDERR_LOG, 'a', 0o644);
+    fs.closeSync(fd);
+  } catch {}
+})();
+
+function appendStderrLog(message) {
+  try {
+    fs.appendFileSync(STDERR_LOG, `[${new Date().toISOString()}] ${String(message || '')}\n`, { mode: 0o644 });
+  } catch {}
+}
+
 // ---------------------------------------------------------------------------
 // Utilities & safe logging (never leaks secrets or internal paths to browser)
 // ---------------------------------------------------------------------------
 function ensureRuntimeDirs() {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true, mode: 0o755 });
+  } catch {}
+  try {
+    const fd = fs.openSync(STDERR_LOG, 'a', 0o644);
+    fs.closeSync(fd);
+  } catch {}
   const dirs = [
-    LOG_DIR,
     SHARED_ROOT,
     CONFIG_DIR,
     path.join(SHARED_ROOT, 'data'),
@@ -77,11 +99,9 @@ function ensureRuntimeDirs() {
     RELEASES_ROOT,
   ];
   for (const d of dirs) {
-    fs.mkdirSync(d, { recursive: true, mode: 0o750 });
-  }
-  // Never truncate an existing stderr.log
-  if (!fs.existsSync(STDERR_LOG)) {
-    fs.writeFileSync(STDERR_LOG, '', { mode: 0o640 });
+    try {
+      fs.mkdirSync(d, { recursive: true, mode: 0o750 });
+    } catch {}
   }
 }
 
@@ -556,6 +576,7 @@ function renderProgressPage() {
 
 function startStatusServer(host, port) {
   return new Promise((resolve, reject) => {
+    const sockets = new Set();
     const server = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0];
       if (urlPath === '/__bh_bootstrap/status') {
@@ -580,6 +601,31 @@ function startStatusServer(host, port) {
       }
       res.writeHead(state.failed ? 503 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(renderProgressPage());
+    });
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    });
+    server.forceClose = () => new Promise((done) => {
+      let settled = false;
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          done();
+        }
+      };
+      const timer = setTimeout(finish, 1500);
+      if (typeof timer.unref === 'function') timer.unref();
+      server.close(() => {
+        clearTimeout(timer);
+        finish();
+      });
+      if (typeof server.closeAllConnections === 'function') {
+        try { server.closeAllConnections(); } catch {}
+      }
+      for (const s of sockets) {
+        try { s.destroy(); } catch {}
+      }
     });
     server.on('error', reject);
     server.listen(port, host, () => resolve(server));
@@ -820,11 +866,12 @@ async function main() {
     releaseLock();
     // Brief pause so browser polling catches ready=true cleanly before handoff
     await new Promise((r) => setTimeout(r, 400));
-    await new Promise((r) => statusServer.close(() => r()));
+    await statusServer.forceClose();
     await launchInstalledCms(installed);
   } catch (err) {
     releaseLock();
     const msg = err instanceof Error ? err.message : 'Installation failed.';
+    appendStderrLog(`bootstrap-installer error: ${msg}`);
     logEvent('error', 'Bootstrap installation failed', { error: msg });
     updateState({
       stage: 'error',
@@ -835,9 +882,19 @@ async function main() {
   }
 }
 
+process.on('uncaughtException', (err) => {
+  appendStderrLog(`uncaughtException: ${err && err.message ? err.message : String(err)}`);
+  process.exit(1);
+});
+process.on('unhandledRejection', (err) => {
+  appendStderrLog(`unhandledRejection: ${err && err.message ? err.message : String(err)}`);
+});
+
 main().catch((err) => {
   try {
-    logEvent('error', 'Fatal bootstrap error', { error: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    appendStderrLog(`fatal bootstrap error: ${msg}`);
+    logEvent('error', 'Fatal bootstrap error', { error: msg });
   } catch {}
   process.exit(1);
 });

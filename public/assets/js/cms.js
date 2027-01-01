@@ -312,18 +312,13 @@
       };
     });
 
-    window.Alpine.data('installerWizard', function (initialHasFailures, allowSqlitePreview, ownershipRequired, ownershipVerified) {
+    window.Alpine.data('installerWizard', function (initialHasFailures, allowSqlitePreview) {
       var initialDriver = allowSqlitePreview ? 'sqlite' : 'mariadb';
       window.__bhInstallerDriver = initialDriver;
       return {
         step: 1,
         stepLabels: ['Requirements', 'Database', 'CMS', 'Organization', 'Admin', 'Update Key', 'Review', 'Complete'],
         hasFailures: Boolean(initialHasFailures),
-        ownershipRequired: Boolean(ownershipRequired),
-        ownershipVerified: ownershipRequired ? Boolean(ownershipVerified) : true,
-        installToken: '',
-        verifyingOwnership: false,
-        ownershipError: '',
         stepError: '',
         dbDriver: initialDriver,
         dbHost: '127.0.0.1',
@@ -399,28 +394,6 @@
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-+|-+$/g, '')
             .slice(0, 64);
-        },
-        verifyOwnership: function () {
-          var self = this;
-          self.verifyingOwnership = true;
-          self.ownershipError = '';
-          installerPost('/install/verify-ownership', { install_token: self.installToken })
-            .then(function (r) {
-              return r.json().then(function (d) { return { ok: r.ok, d: d }; });
-            })
-            .then(function (res) {
-              self.verifyingOwnership = false;
-              if (!res.ok || !res.d.ok) {
-                self.ownershipError = (res.d && res.d.error) || 'Invalid installation ownership token.';
-                return;
-              }
-              self.ownershipVerified = true;
-              self.installToken = '';
-            })
-            .catch(function () {
-              self.verifyingOwnership = false;
-              self.ownershipError = 'Network error verifying ownership token.';
-            });
         },
         goStep: function (n) {
           this.stepError = '';

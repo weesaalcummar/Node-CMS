@@ -83,7 +83,6 @@ function startApp(appRoot, port, envExtra = {}) {
       PORT: String(port),
       NODE_ENV: 'production',
       COOKIE_SECURE: 'false',
-      BH_REQUIRE_INSTALL_TOKEN: 'true',
       BH_ALLOW_SQLITE_TEST: DB_ENGINE === 'sqlite' ? 'true' : 'false',
       ...envExtra,
     },
@@ -230,13 +229,7 @@ async function run() {
     recordStep(10, 'Started app.cjs directly (zero-install)');
     recordStep(11, 'Health endpoint /livez returned live:true');
 
-    // Read auto-generated per-installation ownership token (hosting panel File Manager flow)
-    const tokenFile = path.join(appRoot, 'private', 'config', 'install-token.txt');
-    assert.ok(fs.existsSync(tokenFile), 'Expected per-installation ownership token file');
-    const installToken = fs.readFileSync(tokenFile, 'utf8').trim();
-    assert.ok(installToken.length >= 32, 'Install token too short');
-
-    // 12–23. Drive Playwright through complete installation wizard
+    // 12–23. Drive Playwright through complete installation wizard (automatic first-owner session lock)
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -248,9 +241,20 @@ async function run() {
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     assert.ok(page.url().includes('/install'), `Expected redirect to /install, got ${page.url()}`);
     recordStep(12, 'Opened website in Playwright');
-    recordStep(13, 'Installation wizard rendered automatically');
+    recordStep(13, 'Installation wizard rendered automatically without manual token UI');
 
-    // Verify unauthorized POST /install/execute is rejected before ownership verification
+    // Confirm manual 64-char token UI is NOT present
+    assert.equal(await page.locator('#install_token').count(), 0, 'Manual #install_token input must be removed');
+    assert.equal(await page.getByRole('button', { name: 'Verify Ownership' }).count(), 0, 'Verify Ownership button must be removed');
+
+    // Verify a second unauthorized browser context is blocked from claiming /install
+    const unauthContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const unauthPage = await unauthContext.newPage();
+    const unauthGetResp = await unauthPage.goto(`${baseUrl}/install`, { waitUntil: 'domcontentloaded' });
+    assert.equal(unauthGetResp.status(), 403, 'Second browser session must be blocked from claiming /install');
+    await unauthContext.close();
+
+    // Verify unauthorized POST /install/execute is rejected
     const unauthCheck = await fetch(`${baseUrl}/install/execute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: baseUrl },
@@ -258,13 +262,10 @@ async function run() {
     });
     assert.equal(unauthCheck.status, 403, 'Unauthorized install attempt must be rejected');
 
-    // Complete ownership verification + Step 1
-    await page.fill('#install_token', installToken);
-    await page.getByRole('button', { name: 'Verify Ownership' }).click();
-    await page.waitForSelector('text=Installation ownership verified');
+    // First owner proceeds directly from Step 1 to Step 2
     await page.locator('section:visible').getByRole('button', { name: 'Next' }).click();
     await page.waitForSelector('text=Step 2');
-    recordStep(14, 'System requirements & ownership verification completed');
+    recordStep(14, 'System requirements & automatic first-owner session claim verified');
 
     // Step 2: Database credentials + Test Connection
     if (DB_ENGINE === 'sqlite') {
@@ -326,8 +327,9 @@ async function run() {
     recordStep(22, 'Database initialized successfully');
     recordStep(23, 'Installation Complete screen verified');
 
-    // Verify token deleted on completion
-    assert.ok(!fs.existsSync(tokenFile), 'Install token must be deleted after installation');
+    // Verify setup session lock and any legacy install token are deleted on completion
+    assert.ok(!fs.existsSync(path.join(appRoot, 'private', 'config', 'install-session.json')), 'Install session lock must be deleted after installation');
+    assert.ok(!fs.existsSync(path.join(appRoot, 'private', 'config', 'install-token.txt')), 'Install token must not remain after installation');
 
     // 24–27. Login, verify Super Admin dashboard, Plugin Center, Update Center
     await page.getByRole('link', { name: 'Go to Login' }).click();

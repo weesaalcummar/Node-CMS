@@ -134,10 +134,9 @@ function prepareRuntimeEnvironment(rootDir) {
   // Create log/stderr.log only if absent; never truncate existing production logs
   const stderrLogPath = path.join(rootDir, 'log', 'stderr.log');
   try {
-    if (!fs.existsSync(stderrLogPath)) {
-      const fd = fs.openSync(stderrLogPath, 'a', 0o640);
-      fs.closeSync(fd);
-    }
+    fs.mkdirSync(path.join(rootDir, 'log'), { recursive: true, mode: 0o755 });
+    const fd = fs.openSync(stderrLogPath, 'a', 0o644);
+    fs.closeSync(fd);
   } catch (err) {
     warnings.push(`Unable to initialize log/stderr.log: ${sanitizeStartupError(err)}`);
   }

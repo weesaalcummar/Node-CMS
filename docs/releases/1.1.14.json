@@ -1,0 +1,26 @@
+{
+  "version": "1.1.14",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Automatic First-Owner Installer Lock & OLSPanel Startup Hardening",
+  "releaseType": "Patch",
+  "summary": "Removes the manual 64-character installation token entry and Verify Ownership UI from the browser installation wizard, replacing it with automatic exclusive first-owner session locking (bh_install_session + atomic wx lock). Also hardens OpenLiteSpeed / OLSPanel log/stderr.log initialization and bootstrap keep-alive socket handoff to eliminate initial 503 issues.",
+  "newFeatures": [
+    "Automatic exclusive first-owner installation session lock: the first browser to open /install claims ownership automatically via an HMAC-signed HttpOnly cookie and atomic wx lockfile (private/config/install-session.json).",
+    "Unauthorized or concurrent browser sessions attempting to access /install, /install/csrf, or /install/execute while setup is in progress are blocked with HTTP 403."
+  ],
+  "improvements": [
+    "Customer installation flow is now strictly: Upload app.cjs -> Restart Node.js -> Open website -> Complete installation, with zero manual token copying.",
+    "Added forceClose() / closeAllConnections() in the bootstrap status server so browser polling keep-alive sockets never delay or stall the handoff to Fastify."
+  ],
+  "bugFixes": [
+    "Removed the manual 64-character setup token input and Verify Ownership button from the installation wizard.",
+    "Added synchronous early append-only log/stderr.log creation (mode 0755 dir / 0644 file, never truncating existing logs) in app.cjs and the standalone bootstrap installer."
+  ],
+  "securityImprovements": [
+    "Preserved signed CSRF verification, same-origin checks, atomic exclusive session claiming, permanent installer lockout on completion, and Ed25519 bootstrap manifest verification."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}

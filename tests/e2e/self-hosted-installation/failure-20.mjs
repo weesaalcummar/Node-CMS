@@ -258,8 +258,8 @@ async function run() {
     await runCase('INST-11', 'Browser refresh during installation', async () => {
       await page.reload({ waitUntil: 'networkidle' });
       assert.ok(page.url().includes('/install'));
-      const verifiedBanner = await page.locator('text=Installation ownership verified').isVisible();
-      assert.equal(verifiedBanner, true, 'Ownership session should persist across refresh');
+      const nextVisible = await page.locator('section:visible').getByRole('button', { name: 'Next' }).isVisible();
+      assert.equal(nextVisible, true, 'Ownership session should persist across refresh');
       return 'Wizard reloaded cleanly and kept verified session';
     });
 
