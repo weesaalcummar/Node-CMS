@@ -210,9 +210,9 @@ export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
         header_logo_ref: null,
         collapse_logo_ref: null,
         favicon_ref: null,
-        headerLogoUrl: cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
-        collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
-        faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
+        headerLogoUrl: cmsAssetUrl(ctx.paths, 'images/brand/web-logo-330.png'),
+        collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/brand/site-icon-64.png'),
+        faviconUrl: cmsAssetUrl(ctx.paths, 'images/brand/site-icon-32.png'),
         hasCustomHeaderLogo: false,
         hasCustomCollapseLogo: false,
         hasCustomFavicon: false,
@@ -237,9 +237,9 @@ export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
         header_logo_ref: headerRef,
         collapse_logo_ref: collapseRef,
         favicon_ref: faviconRef,
-        headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
-        collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
-        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
+        headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : cmsAssetUrl(ctx.paths, 'images/brand/web-logo-330.png'),
+        collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/brand/site-icon-64.png'),
+        faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/brand/site-icon-32.png'),
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,
@@ -308,13 +308,13 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
         favicon_ref: faviconRef,
         headerLogoUrl: hasHeader
             ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}&variant=header_logo`
-            : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
+            : cmsAssetUrl(ctx.paths, 'images/brand/web-logo-330.png'),
         collapseLogoUrl: hasCollapse
             ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
-            : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+            : cmsAssetUrl(ctx.paths, 'images/brand/site-icon-64.png'),
         faviconUrl: hasFavicon
             ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-            : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
+            : cmsAssetUrl(ctx.paths, 'images/brand/site-icon-32.png'),
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,

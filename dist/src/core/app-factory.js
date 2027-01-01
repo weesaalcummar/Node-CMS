@@ -590,7 +590,7 @@ export async function createCmsApp(options = {}) {
     });
     // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
     // Notice fastifyStatic serves from paths.publicDir + '/assets/'
-    app.get('/favicon.ico', async (_req, reply) => reply.redirect(cmsAssetUrl(buildFingerprint, 'images/site-icon.svg')));
+    app.get('/favicon.ico', async (_req, reply) => reply.redirect(cmsAssetUrl(buildFingerprint, 'images/brand/site-icon-32.png')));
     // Register modular route groups
     registerCommWorkerHandler(ctx);
     registerInstallerRoutes(app, ctx);

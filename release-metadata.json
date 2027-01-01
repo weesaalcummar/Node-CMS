@@ -1,30 +1,25 @@
 {
-  "version": "1.1.10",
+  "version": "1.1.11",
   "releaseDate": "2027-01-01",
-  "releaseTitle": "Release Signing, Dedicated Vault Key, Single-File Bootstrap & Performance Optimization",
-  "releaseType": "Minor",
-  "summary": "Delivers full Phase 6.1-6.6 enterprise hardening: single-source version synchronization, stationary fixed admin header, compact mobile UI, zero external default branding assets with strict CSP, local Ed25519 full-tree release signing and verification, automatic dedicated vault.key migration with durable SIGKILL crash recovery, standalone single-file app.cjs bootstrap installer, and validated private GitHub PAT distribution against weesaalcummar/Node-CMS.",
+  "releaseTitle": "Official Optimized Branding, Prefixed FK Constraints & CI Release Hardening",
+  "releaseType": "Patch",
+  "summary": "Bundles official optimized BasketHunt PNG branding and favicon assets with zero external runtime requests, prefixes database foreign key constraints for multi-prefix MariaDB/MySQL safety, fixes backup index integrity verification, introduces version-independent regression fixtures, isolates CI artifacts, and aligns GitHub Release publication with the checksum-based Git release policy (excluding unsigned manual update ZIPs when no production signing key is configured).",
   "newFeatures": [
-    "Standalone single-file app.cjs bootstrap installer (~33 KB, built-in Node.js modules only) supporting private GitHub PAT auth via hosting environment or protected config file, Ed25519 signature verification, safe POSIX ustar tar.gz extraction, live browser progress page, and zero-redownload offline restarts.",
-    "Local Ed25519 production release signing utility (tools/sign-production-release.mjs) covering BUILD-INFO.json (RELEASE-SIGNATURE.sig) and full-tree RELEASE-CHECKSUMS.sha256 (RELEASE-CHECKSUMS.sig) with bundled-dependency signing safeguards.",
-    "Automatic dedicated vault.key (0600) provisioning and transactional migration from legacy sessionSecret encryption with fsync-backed vault.key.pending crash recovery."
+    "Bundled official optimized BasketHunt horizontal logo (165px/200px/330px/400px) and square site icon/favicon assets (16px–512px) locally under public/assets/images/brand/, with embedded official logo data URI on maintenance, supervisor, and bootstrap installer screens."
   ],
   "improvements": [
-    "Eliminated default external logo dependencies using locally bundled fingerprinted SVG assets and tightened CSP img-src to 'self' data:.",
-    "Stationary position: fixed admin shell (0.00px drift), 200px dark sidebar, compact mobile account popover, and 16px mobile inputs.",
-    "Vault KEK caching, constant-time dummy password verification, and split indexed rate-limit queries.",
-    "1800s sustained authenticated stability verified at 6.2M requests, 0 failures, and prompt idle memory recovery (215.92 MB RSS / 31.95 MB heap)."
+    "Version-independent E2E regression fixtures deriving baseline and candidate versions dynamically from package.json via semver.inc().",
+    "Isolated streaming backup, browser restoration, and benchmark CI artifacts in dedicated temporary directories with unique Set-based per-engine validation gates.",
+    "Updated production publication workflow to preserve checksum-based Git releases when BH_RELEASE_SIGNING_KEY is absent and exclude unsigned manual update ZIPs from public GitHub Release assets."
   ],
   "bugFixes": [
-    "Fixed vault migration SIGKILL crash window after db.commit() and before key rename via durable vault.key.pending journal.",
-    "Fixed retired /settings/update-security/validate URL in Update Security Validate Key action (now canonical /super-admin/settings/update-security/validate).",
-    "Fixed concurrent restoration test race assumption (STR-11 50/50) and keep-alive shutdown hang in PW-01..40 (40/40).",
-    "Fixed prepare-production-tree.mjs flag parsing (--bundle-deps=true) and added required production dependency inventory checks."
+    "Prefixed fk_sessions_admin foreign key constraint in migrations/0001_initial_schema.ts to prevent MariaDB errno 121 and MySQL ER_FK_DUP_NAME (1826) collisions when multiple installations share a database with distinct table prefixes.",
+    "Scoped listIndexes() verification by table prefix in backup/restoration integrity tests (SK-01-safety).",
+    "Updated branding and FK unit test assertions across installer, UI audit, release asset, and MariaDB compatibility suites."
   ],
   "securityImprovements": [
-    "Full-tree RELEASE-CHECKSUMS.sig verification in GitReleaseService rejecting tampered, symlinked, or unexpected unsigned files.",
-    "Bootstrap installer strips Authorization headers on cross-origin redirects and refuses to embed private keys or GitHub PATs.",
-    "Zero production dependency vulnerabilities (npm audit --omit=dev)."
+    "Unsigned manual update ZIPs are excluded from public GitHub Release assets when no production signing key is configured; strict Ed25519 signature verification remains available when BH_RELEASE_SIGNING_KEY is configured.",
+    "Maintains zero external runtime asset dependencies for default branding under strict CSP."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
