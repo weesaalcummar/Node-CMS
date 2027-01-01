@@ -327,8 +327,9 @@ async function run() {
     recordStep(22, 'Database initialized successfully');
     recordStep(23, 'Installation Complete screen verified');
 
-    // Verify token deleted on completion
-    assert.ok(!fs.existsSync(tokenFile), 'Install token must be deleted after installation');
+    // Verify setup session lock and any legacy install token are deleted on completion
+    assert.ok(!fs.existsSync(path.join(appRoot, 'private', 'config', 'install-session.json')), 'Install session lock must be deleted after installation');
+    assert.ok(!fs.existsSync(path.join(appRoot, 'private', 'config', 'install-token.txt')), 'Install token must not remain after installation');
 
     // 24–27. Login, verify Super Admin dashboard, Plugin Center, Update Center
     await page.getByRole('link', { name: 'Go to Login' }).click();
