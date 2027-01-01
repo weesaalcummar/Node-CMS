@@ -580,8 +580,24 @@
     });
 
     window.Alpine.data('updateCenter', function () {
+      var initialTab = 'install';
+      try {
+        var qs = new URLSearchParams(window.location.search).get('tab');
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        var cand = qs || hash;
+        if (cand === 'install' || cand === 'history' || cand === 'recovery') initialTab = cand;
+      } catch (err) {}
       return {
-        activeTab: 'install',
+        activeTab: initialTab,
+        init: function () {
+          this.$watch('activeTab', function (val) {
+            try {
+              var u = new URL(window.location.href);
+              u.searchParams.set('tab', val);
+              window.history.replaceState({}, '', u.toString());
+            } catch (err) {}
+          });
+        },
         dragover: false,
         selectedFile: '',
         uploading: false,
@@ -815,10 +831,116 @@
     }
   });
 
+  // Centralized accessible confirmation dialog (replaces native window.confirm)
+  var bhConfirmActive = false;
+  function showBhConfirmDialog(form, message, title, confirmLabel, onConfirm) {
+    if (bhConfirmActive) return;
+    bhConfirmActive = true;
+    var triggerEl = document.activeElement;
+
+    var overlay = document.createElement('div');
+    overlay.className = 'bh-confirm-backdrop';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'bh-confirm-title');
+
+    var card = document.createElement('div');
+    card.className = 'bh-confirm-dialog';
+
+    var h = document.createElement('h3');
+    h.id = 'bh-confirm-title';
+    h.className = 'bh-confirm-title';
+    h.textContent = title || 'Confirm Destructive Action';
+
+    var p = document.createElement('p');
+    p.className = 'bh-confirm-body';
+    p.textContent = message || 'Are you sure you want to proceed? This action may be irreversible.';
+
+    var actions = document.createElement('div');
+    actions.className = 'bh-confirm-actions';
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'bh-btn bh-btn-secondary bh-btn-sm';
+    cancelBtn.textContent = 'Cancel';
+
+    var okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'bh-btn bh-btn-danger bh-btn-sm';
+    okBtn.textContent = confirmLabel || 'Confirm';
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(okBtn);
+    card.appendChild(h);
+    card.appendChild(p);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    var closed = false;
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      bhConfirmActive = false;
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (triggerEl && typeof triggerEl.focus === 'function') {
+        try { triggerEl.focus(); } catch (err) {}
+      }
+    }
+
+    function onKeyDown(ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cleanup();
+      } else if (ev.key === 'Tab') {
+        var focusable = [cancelBtn, okBtn];
+        var idx = focusable.indexOf(document.activeElement);
+        if (ev.shiftKey) {
+          ev.preventDefault();
+          focusable[idx <= 0 ? focusable.length - 1 : idx - 1].focus();
+        } else {
+          ev.preventDefault();
+          focusable[(idx + 1) % focusable.length].focus();
+        }
+      }
+    }
+
+    cancelBtn.addEventListener('click', cleanup);
+    overlay.addEventListener('click', function (ev) {
+      if (ev.target === overlay) cleanup();
+    });
+    okBtn.addEventListener('click', function () {
+      if (okBtn.disabled) return;
+      okBtn.disabled = true;
+      cleanup();
+      onConfirm();
+    });
+
+    document.addEventListener('keydown', onKeyDown, true);
+    // Default keyboard focus to safe Cancel button
+    cancelBtn.focus();
+  }
+
   document.addEventListener('submit', function (ev) {
     var t = ev.target;
-    if (t && t.dataset && t.dataset.confirm) {
-      if (!window.confirm(t.dataset.confirm)) ev.preventDefault();
+    if (t && t.dataset && t.dataset.confirm && t.dataset.confirmBypass !== '1') {
+      ev.preventDefault();
+      var submitter = ev.submitter || null;
+      showBhConfirmDialog(
+        t,
+        t.dataset.confirm,
+        t.dataset.confirmTitle || 'Confirm Action',
+        t.dataset.confirmLabel || 'Confirm',
+        function () {
+          t.dataset.confirmBypass = '1';
+          if (typeof t.requestSubmit === 'function' && submitter) {
+            t.requestSubmit(submitter);
+          } else {
+            t.submit();
+          }
+        }
+      );
     }
   });
 
@@ -830,5 +952,52 @@
     else if (action === 'asset-diag-run' && typeof window.runBhAssetDeliveryCheck === 'function') {
       window.runBhAssetDeliveryCheck();
     }
+  });
+
+  // Accessible Show/Hide toggle for password and secret inputs (CSP-compliant, never prepopulates secrets)
+  function enhanceSecretInputs(root) {
+    var scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' && document ? document : null);
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
+    var inputs = scope.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < inputs.length; i++) {
+      var input = inputs[i];
+      if (!input || input.dataset.secretToggleReady === '1' || input.dataset.noSecretToggle === 'true') continue;
+      if (input.closest && input.closest('.bh-secret-wrap')) continue;
+      var parent = input.parentNode;
+      if (!parent) continue;
+      input.dataset.secretToggleReady = '1';
+
+      var wrap = document.createElement('div');
+      wrap.className = 'bh-secret-wrap';
+      parent.insertBefore(wrap, input);
+      wrap.appendChild(input);
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bh-secret-toggle';
+      btn.setAttribute('aria-label', 'Show secret');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = 'Show';
+      (function (target, toggleBtn) {
+        toggleBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          var showing = target.type === 'text';
+          target.type = showing ? 'password' : 'text';
+          toggleBtn.setAttribute('aria-pressed', showing ? 'false' : 'true');
+          toggleBtn.setAttribute('aria-label', showing ? 'Show secret' : 'Hide secret');
+          toggleBtn.textContent = showing ? 'Show' : 'Hide';
+        });
+      })(input, btn);
+      wrap.appendChild(btn);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { enhanceSecretInputs(document); });
+  } else {
+    enhanceSecretInputs(document);
+  }
+  document.addEventListener('htmx:afterSwap', function (ev) {
+    enhanceSecretInputs((ev && ev.detail && ev.detail.elt) || document);
   });
 })();

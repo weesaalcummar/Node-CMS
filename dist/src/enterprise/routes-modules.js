@@ -849,6 +849,13 @@ export function registerModuleRoutes(app, ctx) {
             visibility === 'private' ? 'tenant:app:read' : null,
             new Date().toISOString(),
         ]);
+        await ctx.audit.log({
+            eventType: 'search.entry_indexed',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Indexed search entry "${title.slice(0, 80)}" (${visibility})`,
+        });
         return reply.redirect('/super-admin/modules/search?status=entry_indexed');
     });
     app.post('/modules/search/:entryId/delete', async (req, reply) => {
@@ -862,6 +869,13 @@ export function registerModuleRoutes(app, ctx) {
         const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
         const db = ctx.dbManager.get();
         await db.query(`DELETE FROM ${db.table('search_index_entries')} WHERE entry_id = ? AND tenant_id = ?`, [entryId, enterprise.activeTenant.tenant_id]);
+        await ctx.audit.log({
+            eventType: 'search.entry_deleted',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Deleted search index entry ${entryId}`,
+        });
         return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent('Removed entry from tenant search index.'));
     });
     app.post('/modules/search/rebuild', async (req, reply) => {
@@ -879,6 +893,13 @@ export function registerModuleRoutes(app, ctx) {
         await db.query(`UPDATE ${db.table('search_index_entries')} SET updated_at = ? WHERE tenant_id = ?`, [now, tenantId]);
         await db.query(`INSERT INTO ${db.table('module_events')} (module_key, action, status, actor_email, details, created_at)
        VALUES ('search', 'rebuild_index', 'passed', ?, ?, ?)`, [session.email, `Rebuilt tenant search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`, now]);
+        await ctx.audit.log({
+            eventType: 'search.index_rebuilt',
+            tenantId,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Rebuilt search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`,
+        });
         return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent(`Search index rebuilt for ${enterprise.activeTenant.name} (${cnt.rows[0]?.cnt || 0} record(s)).`));
     });
     // --- Module 5: Media Optimization (NO local video transcoding!) ---
@@ -929,8 +950,16 @@ export function registerModuleRoutes(app, ctx) {
         const derivatives = mediaType === 'video'
             ? { policy: 'No local video transcoding. Serve original until Central outputs 360p/480p/720p.', variants: [] }
             : { variants: ['original', 'webp-optimized-ready'] };
+        const mediaIdNew = `med_${crypto.randomBytes(6).toString('hex')}`;
         await db.query(`INSERT INTO ${db.table('media_assets')} (media_id, file_id, tenant_id, app_id, media_type, original_ref, processing_status, derivatives_json, processor_mode, updated_at)
-       VALUES (?, ?, ?, 'app_central_cms', ?, ?, ?, ?, 'local', ?)`, [`med_${crypto.randomBytes(6).toString('hex')}`, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]);
+       VALUES (?, ?, ?, 'app_central_cms', ?, ?, ?, ?, 'local', ?)`, [mediaIdNew, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]);
+        await ctx.audit.log({
+            eventType: 'media.asset_registered',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Registered ${mediaType} asset ${mediaIdNew} (${fileId})`,
+        });
         return reply.redirect('/super-admin/modules/media?status=asset_registered');
     });
     app.post('/modules/media/:mediaId/webp', async (req, reply) => {
@@ -956,6 +985,13 @@ export function registerModuleRoutes(app, ctx) {
               derivatives_json = ?,
               updated_at = ?
         WHERE media_id = ? AND tenant_id = ?`, [JSON.stringify({ variants: ['original', `${row.rows[0].original_ref}.webp`], fallback: 'original' }), now, mediaId, tenantId]);
+        await ctx.audit.log({
+            eventType: 'media.webp_prepared',
+            tenantId,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Prepared WebP derivative for media asset ${mediaId}`,
+        });
         return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent(`WebP derivative prepared with original fallback for ${mediaId}.`));
     });
     app.post('/modules/media/:mediaId/delete', async (req, reply) => {
@@ -969,6 +1005,13 @@ export function registerModuleRoutes(app, ctx) {
         const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
         const db = ctx.dbManager.get();
         await db.query(`DELETE FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ?`, [mediaId, enterprise.activeTenant.tenant_id]);
+        await ctx.audit.log({
+            eventType: 'media.asset_deleted',
+            tenantId: enterprise.activeTenant.tenant_id,
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Deleted media optimization record ${mediaId}`,
+        });
         return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent('Media asset policy record removed.'));
     });
     // --- Module 6: Quotas, Entitlements & Idempotent Metering ---
@@ -1456,8 +1499,18 @@ export function registerModuleRoutes(app, ctx) {
         const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
         const body = (req.body || {});
         const testIp = String(body.test_ip || getClientIp(req)).trim();
-        const evalRes = await ctx.ipPolicy.evaluate(enterprise.activeTenant.tenant_id, 'app_central_cms', testIp);
+        const parsedIp = parseIpRuleInput('static_ip', testIp);
+        if (!parsedIp.valid) {
+            return reply.redirect('/super-admin/modules/ip-security?error=' +
+                encodeURIComponent(`Invalid IP address "${testIp}": ${parsedIp.error}`) +
+                '&test_ip=' +
+                encodeURIComponent(testIp));
+        }
+        const evalRes = await ctx.ipPolicy.evaluate(enterprise.activeTenant.tenant_id, 'app_central_cms', parsedIp.normalized);
         const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
-        return reply.redirect('/super-admin/modules/ip-security?ip_result=' + encodeURIComponent(summary));
+        return reply.redirect('/super-admin/modules/ip-security?ip_result=' +
+            encodeURIComponent(summary) +
+            '&test_ip=' +
+            encodeURIComponent(testIp));
     });
 }

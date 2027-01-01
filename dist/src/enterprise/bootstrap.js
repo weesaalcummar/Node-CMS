@@ -36,6 +36,10 @@ const DEFAULT_PERMISSIONS = [
     { code: 'platform:update:execute', label: 'Execute CMS Updates & Rollback', resource: 'updates', scope: 'global' },
     { code: 'platform:migration:execute', label: 'Create & Restore Migration Archives', resource: 'migrations', scope: 'global' },
     { code: 'tenant:app:read', label: 'View Assigned Applications', resource: 'applications', scope: 'tenant' },
+    { code: 'tenant:app:write', label: 'Modify Assigned Applications & Operations', resource: 'applications', scope: 'tenant' },
+    { code: 'media:write', label: 'Upload & Edit Media Assets', resource: 'media', scope: 'tenant' },
+    { code: 'media:delete', label: 'Delete Media Assets', resource: 'media', scope: 'tenant' },
+    { code: 'analytics:write', label: 'Ingest Analytics Events', resource: 'analytics', scope: 'tenant' },
     { code: 'tenant:users:manage', label: 'Manage Tenant Users & Roles', resource: 'users', scope: 'tenant' },
     { code: 'tenant:branding:edit', label: 'Edit Permitted Colors & Logo', resource: 'branding', scope: 'tenant' },
     { code: 'tenant:ip:manage', label: 'Manage Tenant/App IP Policies', resource: 'ip_security', scope: 'tenant' },
@@ -98,7 +102,7 @@ const DEFAULT_API_OPS = [
         pluginId: 'baskethunt-core',
         method: 'POST',
         path: '/api/v1/analytics/events',
-        permissionCode: 'tenant:app:read',
+        permissionCode: 'analytics:write',
         enabled: 1,
         description: 'Emit a standard Universal Analytics event.',
     },
@@ -125,7 +129,7 @@ const DEFAULT_API_OPS = [
         pluginId: 'baskethunt-core',
         method: 'POST',
         path: '/api/v1/media/upload',
-        permissionCode: 'tenant:app:read',
+        permissionCode: 'media:write',
         enabled: 1,
         description: 'Upload media through Central Media Management into active Cloud/Local storage.',
     },
@@ -143,7 +147,7 @@ const DEFAULT_API_OPS = [
         pluginId: 'baskethunt-core',
         method: 'PATCH',
         path: '/api/v1/media/:fileId',
-        permissionCode: 'tenant:app:read',
+        permissionCode: 'media:write',
         enabled: 1,
         description: 'Update media title, alt text, caption, and visibility.',
     },
@@ -152,7 +156,7 @@ const DEFAULT_API_OPS = [
         pluginId: 'baskethunt-core',
         method: 'DELETE',
         path: '/api/v1/media/:fileId',
-        permissionCode: 'tenant:app:read',
+        permissionCode: 'media:delete',
         enabled: 1,
         description: 'Delete media asset from Cloud/Local storage and Media Library.',
     },
@@ -261,7 +265,7 @@ export async function seedEnterpriseBaseline(db, siteName, primaryOrg) {
     const grantMap = {
         super_admin: DEFAULT_PERMISSIONS.map((p) => p.code),
         tenant_admin: DEFAULT_PERMISSIONS.filter((p) => p.scope === 'tenant').map((p) => p.code),
-        app_admin: ['tenant:app:read', 'tenant:branding:edit', 'tenant:usage:read', 'tenant:settings:edit'],
+        app_admin: ['tenant:app:read', 'tenant:app:write', 'media:write', 'media:delete', 'analytics:write', 'tenant:branding:edit', 'tenant:usage:read', 'tenant:settings:edit'],
         operator: ['tenant:app:read', 'tenant:audit:read', 'tenant:usage:read'],
         viewer: ['tenant:app:read', 'tenant:audit:read', 'tenant:usage:read'],
     };
@@ -337,12 +341,15 @@ export async function seedEnterpriseBaseline(db, siteName, primaryOrg) {
         await db.query(`INSERT INTO ${db.table('tenant_branding')} (tenant_id, app_id, theme_slug, primary_color, accent_color, logo_file_id, updated_by, updated_at)
        VALUES (?, ?, 'baskethunt-enterprise', '#FF6B00', '#111318', NULL, 'system', ?)`, [effectivePrimaryTenantId, DEFAULT_APP_ID, now]);
     }
-    // Default API Operation Registry
+    // Default API Operation Registry (also upgrades stale read-only permission codes on mutating ops)
     for (const op of DEFAULT_API_OPS) {
-        const ex = await db.query(`SELECT operation_id FROM ${db.table('api_operations')} WHERE operation_id = ? LIMIT 1`, [op.operationId]);
+        const ex = await db.query(`SELECT operation_id, permission_code FROM ${db.table('api_operations')} WHERE operation_id = ? LIMIT 1`, [op.operationId]);
         if (ex.rows.length === 0) {
             await db.query(`INSERT INTO ${db.table('api_operations')} (operation_id, plugin_id, method, path, permission_code, enabled, rate_limit_rpm, idempotent, description, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 60, 1, ?, ?)`, [op.operationId, op.pluginId, op.method, op.path, op.permissionCode, op.enabled, op.description, now]);
+        }
+        else if (op.permissionCode !== 'tenant:app:read' && ex.rows[0]?.permission_code === 'tenant:app:read') {
+            await db.query(`UPDATE ${db.table('api_operations')} SET permission_code = ?, updated_at = ? WHERE operation_id = ?`, [op.permissionCode, now, op.operationId]);
         }
     }
     // Seed one initial Universal Search entry for the primary tenant

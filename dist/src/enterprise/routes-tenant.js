@@ -290,10 +290,16 @@ export function registerTenantAdminRoutes(app, ctx) {
         const fullName = String(body.full_name || '').trim();
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '');
-        const requestedRole = String(body.role_slug || 'app_admin').trim();
+        const requestedRole = String(body.role_slug || 'viewer').trim();
+        if (requestedRole === 'super_admin') {
+            return reply.redirect('/admin/users?error=' + encodeURIComponent('Tenant administrators cannot assign the Super Administrator role.'));
+        }
         const dbCheck = ctx.dbManager.get();
         const roleCheck = await dbCheck.query(`SELECT slug, scope FROM ${dbCheck.table('roles')} WHERE slug = ? AND scope = 'tenant' LIMIT 1`, [requestedRole]);
-        const safeRole = roleCheck.rows[0]?.slug || 'app_admin';
+        if (!roleCheck.rows[0]) {
+            return reply.redirect('/admin/users?error=' + encodeURIComponent('Select a valid tenant-scoped role.'));
+        }
+        const safeRole = roleCheck.rows[0].slug;
         if (fullName.length < 2 || !email.includes('@')) {
             return reply.redirect('/admin/users?error=' + encodeURIComponent('Provide a valid full name and email address.'));
         }
@@ -562,8 +568,18 @@ export function registerTenantAdminRoutes(app, ctx) {
         }
         const body = (req.body || {});
         const testIp = String(body.test_ip || getClientIp(req)).trim();
-        const evalRes = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', testIp);
+        const parsedIp = parseIpRuleInput('static_ip', testIp);
+        if (!parsedIp.valid) {
+            return reply.redirect('/admin/ip-security?error=' +
+                encodeURIComponent(`Invalid IP address "${testIp}": ${parsedIp.error}`) +
+                '&test_ip=' +
+                encodeURIComponent(testIp));
+        }
+        const evalRes = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', parsedIp.normalized);
         const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
-        return reply.redirect('/admin/ip-security?ip_result=' + encodeURIComponent(summary));
+        return reply.redirect('/admin/ip-security?ip_result=' +
+            encodeURIComponent(summary) +
+            '&test_ip=' +
+            encodeURIComponent(testIp));
     });
 }

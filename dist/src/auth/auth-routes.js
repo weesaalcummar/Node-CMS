@@ -933,4 +933,27 @@ export function registerProfileRoutes(app, ctx) {
         });
         return reply.redirect(`${profileBase(req)}?` + 'status=sessions_revoked');
     });
+    app.post('/profile/sessions/:sessionPrefix/revoke', async (req, reply) => {
+        if (!requireAuth(req, reply, ctx))
+            return;
+        const session = req.cmsSession;
+        requireValidCsrf(req, session.csrfToken);
+        const prefix = String(req.params.sessionPrefix || '').trim();
+        if (!/^[a-f0-9]{8,12}$/i.test(prefix)) {
+            return reply.redirect(`${profileBase(req)}?error=` + encodeURIComponent('Invalid session identifier.'));
+        }
+        const sessions = await ctx.sessions.listForAdmin(session.adminId, session.idHash);
+        const target = sessions.find((s) => s.idHashPrefix === prefix);
+        if (!target) {
+            return reply.redirect(`${profileBase(req)}?error=` + encodeURIComponent('Session not found or already revoked.'));
+        }
+        await ctx.sessions.revokeByHash(target.fullHash);
+        await ctx.audit.log({
+            eventType: 'auth.session_revoked',
+            actorEmail: session.email,
+            ipAddress: getClientIp(req),
+            summary: `Revoked browser session ${target.idHashPrefix} (${target.deviceSummary})`,
+        });
+        return reply.redirect(`${profileBase(req)}?status=sessions_revoked`);
+    });
 }

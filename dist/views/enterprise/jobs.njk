@@ -25,23 +25,34 @@
 <section class="bh-panel" style="margin-bottom:20px;">
   <div class="bh-panel-header"><h2 class="bh-panel-title">Enqueue Background Job ({{ activeTenant.name }})</h2></div>
   <div class="bh-panel-body">
-    <form method="post" action="/super-admin/operations/jobs/enqueue" class="bh-actions-row">
+    <form method="post" action="/super-admin/operations/jobs/enqueue" class="bh-form-grid" style="grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; align-items:end;">
       <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
-      <select name="queue_name" class="bh-select" style="width:160px;">
-        <option value="default">default</option>
-        <option value="notifications">notifications</option>
-        <option value="search">search</option>
-        <option value="analytics">analytics</option>
-        <option value="maintenance">maintenance</option>
-      </select>
-      <select name="job_type" class="bh-select" style="width:220px;">
-        <option value="cache_warmup">cache_warmup</option>
-        <option value="search_reindex">search_reindex</option>
-        <option value="analytics_flush">analytics_flush</option>
-        <option value="communication_dispatch">communication_dispatch</option>
-      </select>
-      <input type="number" name="priority" class="bh-input" style="width:90px;" value="5" min="1" max="10" />
-      <button type="submit" class="bh-btn bh-btn-primary">Enqueue Job</button>
+      <div class="bh-field">
+        <label class="bh-label" for="job_queue_name">Queue</label>
+        <select id="job_queue_name" name="queue_name" class="bh-select">
+          <option value="default">default</option>
+          <option value="notifications">notifications</option>
+          <option value="search">search</option>
+          <option value="analytics">analytics</option>
+          <option value="maintenance">maintenance</option>
+        </select>
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="job_type_select">Job Type</label>
+        <select id="job_type_select" name="job_type" class="bh-select">
+          <option value="cache_warmup">cache_warmup</option>
+          <option value="search_reindex">search_reindex</option>
+          <option value="analytics_flush">analytics_flush</option>
+          <option value="communication_dispatch">communication_dispatch</option>
+        </select>
+      </div>
+      <div class="bh-field">
+        <label class="bh-label" for="job_priority_input">Priority (1–10)</label>
+        <input id="job_priority_input" type="number" name="priority" class="bh-input" value="5" min="1" max="10" />
+      </div>
+      <div>
+        <button type="submit" class="bh-btn bh-btn-primary">Enqueue Job</button>
+      </div>
     </form>
     <p class="bh-hint" style="margin-top:8px;">Local video transcoding jobs (<span class="mono">video_transcode_local</span>) are strictly blocked by policy and require a verified Central Media Processor.</p>
   </div>

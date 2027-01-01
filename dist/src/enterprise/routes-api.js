@@ -225,8 +225,8 @@ export function registerApiRoutes(app, ctx) {
         const caller = await authenticateApiCaller(req, reply, ctx);
         if (!caller)
             return;
-        if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
-            return reply.code(403).send({ error: 'Forbidden.' });
+        if (!(await callerCanAccess(ctx, caller, 'media:write'))) {
+            return reply.code(403).send({ error: 'Forbidden: missing media:write permission.' });
         }
         if (caller.authType === 'session' && req.cmsSession) {
             const hdr = req.headers['x-csrf-token'];
@@ -289,8 +289,8 @@ export function registerApiRoutes(app, ctx) {
         const caller = await authenticateApiCaller(req, reply, ctx);
         if (!caller)
             return;
-        if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
-            return reply.code(403).send({ error: 'Forbidden.' });
+        if (!(await callerCanAccess(ctx, caller, 'media:write'))) {
+            return reply.code(403).send({ error: 'Forbidden: missing media:write permission.' });
         }
         if (caller.authType === 'session' && req.cmsSession) {
             const hdr = req.headers['x-csrf-token'];
@@ -316,8 +316,8 @@ export function registerApiRoutes(app, ctx) {
         const caller = await authenticateApiCaller(req, reply, ctx);
         if (!caller)
             return;
-        if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
-            return reply.code(403).send({ error: 'Forbidden.' });
+        if (!(await callerCanAccess(ctx, caller, 'media:delete'))) {
+            return reply.code(403).send({ error: 'Forbidden: missing media:delete permission.' });
         }
         if (caller.authType === 'session' && req.cmsSession) {
             const hdr = req.headers['x-csrf-token'];
@@ -335,14 +335,8 @@ export function registerApiRoutes(app, ctx) {
         const caller = await authenticateApiCaller(req, reply, ctx);
         if (!caller)
             return;
-        if (caller.authType === 'api_key') {
-            const scopes = caller.scopes || [];
-            if (!scopes.includes('platform:super:all') && !scopes.includes('analytics:write') && !scopes.includes('tenant:app:read')) {
-                return reply.code(403).send({ error: 'Forbidden: API key lacks analytics:write scope.' });
-            }
-        }
-        else if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
-            return reply.code(403).send({ error: 'Forbidden.' });
+        if (!(await callerCanAccess(ctx, caller, 'analytics:write'))) {
+            return reply.code(403).send({ error: 'Forbidden: missing analytics:write permission.' });
         }
         const body = (req.body || {});
         const eventName = String(body.event_name || '').trim();
@@ -463,8 +457,8 @@ export function registerApiRoutes(app, ctx) {
         const caller = await authenticateApiCaller(req, reply, ctx);
         if (!caller)
             return;
-        if (!(await callerCanAccess(ctx, caller, 'tenant:app:read'))) {
-            return reply.code(403).send({ error: 'Forbidden.' });
+        if (!(await callerCanAccess(ctx, caller, 'tenant:app:write'))) {
+            return reply.code(403).send({ error: 'Forbidden: missing tenant:app:write permission.' });
         }
         const report = await reconcileTenantStorage(ctx, caller.tenantId);
         return reply.send({ ok: true, tenantId: caller.tenantId, ...report });
