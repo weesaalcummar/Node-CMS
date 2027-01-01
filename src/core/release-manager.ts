@@ -62,7 +62,28 @@ export class ReleaseManager {
   }
 
   public getPointer(): ReleasePointer | null {
-    return readJsonIfExists<ReleasePointer>(this.paths.pointerFile);
+    const raw = readJsonIfExists<Record<string, unknown>>(this.paths.pointerFile);
+    if (!raw) return null;
+    const versionRe = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/;
+    let activeVersion: string | null = null;
+    if (typeof raw.activeVersion === 'string' && versionRe.test(raw.activeVersion)) {
+      activeVersion = raw.activeVersion;
+    } else if (typeof raw.releaseId === 'string' && versionRe.test(raw.releaseId)) {
+      activeVersion = raw.releaseId;
+    } else if (typeof raw.version === 'string' && versionRe.test(raw.version)) {
+      activeVersion = raw.version;
+    } else if (typeof raw.releaseDir === 'string' && raw.releaseDir.trim()) {
+      const base = path.basename(raw.releaseDir.trim());
+      if (versionRe.test(base)) activeVersion = base;
+    }
+    if (!activeVersion) return null;
+    const prevRaw = raw.previousVersion ?? raw.previousReleaseId ?? null;
+    const previousVersion = typeof prevRaw === 'string' && versionRe.test(prevRaw) ? prevRaw : null;
+    return {
+      ...(raw as unknown as ReleasePointer),
+      activeVersion,
+      previousVersion,
+    };
   }
 
   public getActiveVersion(fallback = CMS_VERSION): string {

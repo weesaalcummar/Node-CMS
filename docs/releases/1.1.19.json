@@ -1,0 +1,17 @@
+{
+  "version": "1.1.19",
+  "releaseDate": "2027-01-02",
+  "channel": "stable",
+  "minCompatibleVersion": "1.0.0",
+  "cumulativeUpgradeSupported": true,
+  "title": "Unified Release Pointer, Deterministic Supervisor Lifecycle & Backward-Compatible Standalone Recovery",
+  "highlights": [
+    "Unified authoritative release pointer resolution across supervisor.mjs, app.cjs, standalone template.cjs, paths.ts, and release-manager.ts, respecting BH_POINTER_FILE and reconciling current-release.json and active-release.json.",
+    "Exported deterministic singleton runSupervisor() contract from bootstrap/supervisor.mjs with fixed app root resolution when loaded from nested releases/<version>/ directories.",
+    "Prevented standalone app.cjs from importing buggy pre-v1.1.19 nested supervisors; added built-in recovery supervisor with restart.request watching, connection draining, and bounded automatic rollback.",
+    "Persisted maintenance elapsed timer across page refreshes with 5-second automatic readiness probing, 60s extended-wait notice, and 120s OLSPanel restart guidance.",
+    "Added normalized release directory checks and stalled-activation diagnostics in activation-queue.ts without interrupting legitimate migrations or clearing manual maintenance."
+  ],
+  "breakingChanges": [],
+  "databaseMigrations": []
+}

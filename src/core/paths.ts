@@ -66,8 +66,27 @@ export function createAppPaths(overrides?: {
   const releasesRoot = path.resolve(
     overrides?.releasesRoot ?? process.env.BH_RELEASES_ROOT ?? path.join(appRoot, 'releases')
   );
+  const standardPointer = path.join(appRoot, 'current-release.json');
+  const standalonePointer = path.join(sharedRoot, 'update-state', 'active-release.json');
+  const defaultPointer = (() => {
+    const hasStd = fs.existsSync(standardPointer);
+    const hasAlt = fs.existsSync(standalonePointer);
+    if (hasAlt && !hasStd) return standalonePointer;
+    if (hasStd && hasAlt) {
+      try {
+        const stdRaw = JSON.parse(fs.readFileSync(standardPointer, 'utf8')) as { activatedAt?: string };
+        const altRaw = JSON.parse(fs.readFileSync(standalonePointer, 'utf8')) as { activatedAt?: string };
+        const stdTs = Date.parse(stdRaw?.activatedAt || '') || 0;
+        const altTs = Date.parse(altRaw?.activatedAt || '') || 0;
+        if (altTs > stdTs) return standalonePointer;
+      } catch {
+        // Fall through to standard pointer
+      }
+    }
+    return standardPointer;
+  })();
   const pointerFile = path.resolve(
-    overrides?.pointerFile ?? process.env.BH_POINTER_FILE ?? path.join(appRoot, 'current-release.json')
+    overrides?.pointerFile ?? process.env.BH_POINTER_FILE ?? defaultPointer
   );
 
   // Locate views & public inside active releaseDir (or root fallback)
