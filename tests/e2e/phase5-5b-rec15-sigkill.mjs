@@ -105,7 +105,8 @@ async function computeFullDigest(db, sharedRoot, prefix, configFile) {
     }).sort();
   }
   const indexes = (await db.listIndexes())
-    .map((idx) => `${idx.table || ''}:${idx.name}:${idx.unique ? 'uniq' : 'idx'}`)
+    .filter((idx) => (idx.tableName || '').startsWith(prefix))
+    .map((idx) => `${idx.tableName}:${idx.name}`)
     .filter((n) => !n.includes(':sqlite_autoindex_'))
     .sort();
   const hashTree = (rootDir) => {

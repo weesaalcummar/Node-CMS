@@ -9,8 +9,8 @@
  *   every API call, tarball download, extraction, validation, staging & activation.
  *
  * Requirement B: COMP-01 .. COMP-10 (PW-26) — Genuine installed & activated signed
- *   plugin `bh-compatibility-test` v1.0.0 (maxCmsVersion: 1.1.8), genuine signed
- *   CMS v1.1.9 & v1.1.10 targets, exact plugin incompatibility rejection across
+ *   plugin `bh-compatibility-test` v1.0.0 (maxCmsVersion: 1.1.10), genuine signed
+ *   CMS v1.1.11 & v1.1.12 targets, exact plugin incompatibility rejection across
  *   manual ZIP, GitHub, scheduled, and post-staging paths, upgrade to v1.0.1, and
  *   subsequent successful CMS activation.
  *
@@ -187,14 +187,14 @@ async function run() {
   const sha1110 = 'c'.repeat(40);
   const src1110 = '3'.repeat(40);
 
-  const tar119 = buildProductionTarball(workDir, { version: '1.1.9', productionSha: sha119, sourceSha: src119, marker: 'BUILD_MARKER_1_1_9' });
-  const tar1110 = buildProductionTarball(workDir, { version: '1.1.10', productionSha: sha1110, sourceSha: src1110, marker: 'BUILD_MARKER_1_1_10' });
+  const tar119 = buildProductionTarball(workDir, { version: '1.1.11', productionSha: sha119, sourceSha: src119, marker: 'BUILD_MARKER_1_1_9' });
+  const tar1110 = buildProductionTarball(workDir, { version: '1.1.12', productionSha: sha1110, sourceSha: src1110, marker: 'BUILD_MARKER_1_1_10' });
 
   // Controlled local HTTP GitHub API fixture
   const fixtureState = {
     mode: 'normal', // normal | auth_fail | rate_limit | interrupt_once | up_to_date
     headSha: sha119,
-    headVersion: '1.1.9',
+    headVersion: '1.1.11',
     tarballHits: 0,
     branchHits: 0,
     interruptCount: 0,
@@ -222,12 +222,12 @@ async function run() {
     if (req.url?.startsWith('/repos/weesaalcummar/Node-CMS/commits')) {
       const commits = [];
       if (fixtureState.headSha === sha1110) {
-        commits.push({ sha: sha1110, commit: { message: `chore(production): publish v1.1.10 from ${src1110}`, committer: { date: new Date().toISOString() } } });
+        commits.push({ sha: sha1110, commit: { message: `chore(production): publish v1.1.12 from ${src1110}`, committer: { date: new Date().toISOString() } } });
       }
       if (fixtureState.headSha === sha119 || fixtureState.headSha === sha1110) {
-        commits.push({ sha: sha119, commit: { message: `chore(production): publish v1.1.9 from ${src119}`, committer: { date: new Date().toISOString() } } });
+        commits.push({ sha: sha119, commit: { message: `chore(production): publish v1.1.11 from ${src119}`, committer: { date: new Date().toISOString() } } });
       }
-      commits.push({ sha: sha118, commit: { message: `chore(production): publish v1.1.8 from ${src118}`, committer: { date: new Date().toISOString() } } });
+      commits.push({ sha: sha118, commit: { message: `chore(production): publish v1.1.10 from ${src118}`, committer: { date: new Date().toISOString() } } });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(commits));
       return;
@@ -329,14 +329,14 @@ async function run() {
       assert.equal(st.lastCheckStatus, 'update_available');
       assert.equal(st.availableCommitSha, sha119);
       assert.ok(fixtureState.branchHits >= 1, 'CMS must actually call GitHub API fixture');
-      return `Discovered v1.1.9 (${sha119.slice(0, 8)}) in ${metrics.discoveryMs}ms`;
+      return `Discovered v1.1.11 (${sha119.slice(0, 8)}) in ${metrics.discoveryMs}ms`;
     });
 
     await record(ghResults, 'GH-03', 'Report up-to-date when active commit matches remote head', async () => {
       const ptrFile = ctx.paths.pointerFile;
       const prevRaw = fs.existsSync(ptrFile) ? fs.readFileSync(ptrFile, 'utf8') : null;
       fixtureState.headSha = sha118;
-      fs.writeFileSync(ptrFile, JSON.stringify({ activeVersion: '1.1.8', previousVersion: null, activatedAt: new Date().toISOString(), productionCommitSha: sha118, sourceCommitSha: src118 }));
+      fs.writeFileSync(ptrFile, JSON.stringify({ activeVersion: '1.1.10', previousVersion: null, activatedAt: new Date().toISOString(), productionCommitSha: sha118, sourceCommitSha: src118 }));
       const st = await ctx.gitReleaseService.checkForUpdates();
       assert.equal(st.lastCheckStatus, 'up_to_date');
       fixtureState.headSha = sha119;
@@ -361,7 +361,7 @@ async function run() {
       staged119 = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'admin@p55a.local', targetSha: sha119 });
       metrics.downloadAndStageMs = Math.round(performance.now() - t0);
       assert.ok(fixtureState.tarballHits >= 1, 'GitReleaseService must download tarball itself');
-      assert.equal(staged119.version, '1.1.9');
+      assert.equal(staged119.version, '1.1.11');
       return `Downloaded & staged ${staged119.releaseId} in ${metrics.downloadAndStageMs}ms`;
     });
 
@@ -373,10 +373,10 @@ async function run() {
     });
 
     await record(ghResults, 'GH-08', 'Verify signed core update package signature & checksum validation', async () => {
-      const zip119 = buildSignedCoreUpdateZip(workDir, { version: '1.1.9', privPem: coreKey.privateKeyPem });
-      const staged = await ctx.updateEngine.inspectAndStagePackage(zip119, 'BasketHunt-CMS-v1.1.9-update.zip');
+      const zip119 = buildSignedCoreUpdateZip(workDir, { version: '1.1.11', privPem: coreKey.privateKeyPem });
+      const staged = await ctx.updateEngine.inspectAndStagePackage(zip119, 'BasketHunt-CMS-v1.1.11-update.zip');
       assert.equal(staged.signature.valid, true);
-      assert.equal(staged.manifest.version, '1.1.9');
+      assert.equal(staged.manifest.version, '1.1.11');
       return 'Ed25519 signature & SHA-256 checksums verified';
     });
 
@@ -387,13 +387,13 @@ async function run() {
       return `Registry entry ${staged119.releaseId} confirmed staged`;
     });
 
-    await record(ghResults, 'GH-10', 'Complete real GitHub update activation v1.1.8 -> v1.1.9', async () => {
+    await record(ghResults, 'GH-10', 'Complete real GitHub update activation v1.1.10 -> v1.1.11', async () => {
       const t0 = performance.now();
       await ctx.gitReleaseService.activateRelease({ releaseId: staged119.releaseId, actor: 'admin@p55a.local', skipRestart: true });
       metrics.activationMs = Math.round(performance.now() - t0);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
       assert.equal(ctx.releaseManager.getPointer().activeVersion, staged119.releaseId);
-      return `Activated v1.1.9 (${staged119.releaseId}) via GitReleaseService in ${metrics.activationMs}ms`;
+      return `Activated v1.1.11 (${staged119.releaseId}) via GitReleaseService in ${metrics.activationMs}ms`;
     });
 
     await record(ghResults, 'GH-11', 'Verify health check & bootInstanceId after activation', async () => {
@@ -418,23 +418,23 @@ async function run() {
       return `productionCommitSha=${sha119.slice(0, 8)} sourceCommitSha=${src119.slice(0, 8)}`;
     });
 
-    await record(ghResults, 'GH-14', 'Perform second real GitHub update v1.1.9 -> v1.1.10', async () => {
+    await record(ghResults, 'GH-14', 'Perform second real GitHub update v1.1.11 -> v1.1.12', async () => {
       fixtureState.headSha = sha1110;
       const st = await ctx.gitReleaseService.checkForUpdates();
       assert.equal(st.availableCommitSha, sha1110);
       staged1110 = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'admin@p55a.local', targetSha: sha1110 });
       await ctx.gitReleaseService.activateRelease({ releaseId: staged1110.releaseId, actor: 'admin@p55a.local', skipRestart: true });
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.10');
-      return `Updated v1.1.9 -> v1.1.10 (${staged1110.releaseId})`;
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.12');
+      return `Updated v1.1.11 -> v1.1.12 (${staged1110.releaseId})`;
     });
 
-    await record(ghResults, 'GH-15', 'Perform real rollback v1.1.10 -> v1.1.9', async () => {
+    await record(ghResults, 'GH-15', 'Perform real rollback v1.1.12 -> v1.1.11', async () => {
       const t0 = performance.now();
       await ctx.gitReleaseService.rollbackRelease({ targetReleaseId: staged119.releaseId, actor: 'admin@p55a.local', skipRestart: true });
       metrics.rollbackMs = Math.round(performance.now() - t0);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
       assert.equal(ctx.releaseManager.getPointer().activeVersion, staged119.releaseId);
-      return `Rolled back v1.1.10 -> v1.1.9 (${staged119.releaseId}) in ${metrics.rollbackMs}ms`;
+      return `Rolled back v1.1.12 -> v1.1.11 (${staged119.releaseId}) in ${metrics.rollbackMs}ms`;
     });
 
     await record(ghResults, 'GH-16', 'Handle invalid repository authentication (HTTP 401)', async () => {
@@ -466,7 +466,7 @@ async function run() {
       fixtureState.interruptCount = 0;
       try {
         const retried = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'admin@p55a.local', targetSha: sha1110 });
-        assert.ok(retried && retried.version === '1.1.10');
+        assert.ok(retried && retried.version === '1.1.12');
       } finally {
         fixtureState.mode = 'normal';
       }
@@ -475,7 +475,7 @@ async function run() {
 
     await record(ghResults, 'GH-19', 'Reject corrupted or incorrectly signed update package', async () => {
       const wrongKey = generateEd25519KeyPair();
-      const badZip = buildSignedCoreUpdateZip(workDir, { version: '1.1.10', privPem: wrongKey.privateKeyPem });
+      const badZip = buildSignedCoreUpdateZip(workDir, { version: '1.1.12', privPem: wrongKey.privateKeyPem });
       await assert.rejects(() => ctx.updateEngine.inspectAndStagePackage(badZip, 'bad-sig.zip'));
       return 'Rejected untrusted signature cleanly';
     });
@@ -512,11 +512,11 @@ async function run() {
     const updDash = await app.inject({ method: 'GET', url: '/super-admin/updates', headers: { host: '127.0.0.1:3000', cookie: sessionCookies } });
     const adminCsrf = updDash.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
 
-    // Roll back CMS version config to 1.1.9 (matching compiled CMS_VERSION) and pointer + git state so v1.0.0 (<=1.1.9) is genuinely compatible before activation
-    ctx.configStore.save({ ...ctx.configStore.get(), version: '1.1.9' });
+    // Roll back CMS version config to 1.1.11 (matching compiled CMS_VERSION) and pointer + git state so v1.0.0 (<=1.1.11) is genuinely compatible before activation
+    ctx.configStore.save({ ...ctx.configStore.get(), version: '1.1.11' });
     const resetPtr = ctx.releaseManager.getPointer();
     if (resetPtr) {
-      fs.writeFileSync(ctx.paths.pointerFile, JSON.stringify({ ...resetPtr, activeVersion: '1.1.9', productionCommitSha: sha119, sourceCommitSha: src119 }, null, 2));
+      fs.writeFileSync(ctx.paths.pointerFile, JSON.stringify({ ...resetPtr, activeVersion: '1.1.11', productionCommitSha: sha119, sourceCommitSha: src119 }, null, 2));
     }
     ctx.gitReleaseService.saveState({ currentCommitSha: sha119, availableCommitSha: null, availableVersion: null, lastCheckStatus: 'up_to_date' });
     const regPath = ctx.releaseManager.getRegistryPath();
@@ -531,8 +531,8 @@ async function run() {
     await record(compResults, 'COMP-01', 'Install and activate genuine signed incompatible plugin v1.0.0', async () => {
       const pub = await ctx.pluginPackages.trustPublisher({ publisherId: pubId, displayName: 'BH Compat Pub', publicKeyPem: pluginKey.publicKeyPem, actorEmail: 'admin@p55a.local' });
       plgKeyId = pub.key_id;
-      plgZip100 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.0', publisherId: pubId, keyId: plgKeyId, minCmsVersion: '1.0.0', maxCmsVersion: '1.1.9', privPem: pluginKey.privateKeyPem });
-      plgZip101 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.1', publisherId: pubId, keyId: plgKeyId, minCmsVersion: '1.1.9', maxCmsVersion: '1.9.9', privPem: pluginKey.privateKeyPem });
+      plgZip100 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.0', publisherId: pubId, keyId: plgKeyId, minCmsVersion: '1.0.0', maxCmsVersion: '1.1.11', privPem: pluginKey.privateKeyPem });
+      plgZip101 = buildSignedPluginZip(workDir, { pluginId: plgId, version: '1.0.1', publisherId: pubId, keyId: plgKeyId, minCmsVersion: '1.1.10', maxCmsVersion: '1.9.9', privPem: pluginKey.privateKeyPem });
       const prev100 = await ctx.pluginPackages.verifyAndStageZip(plgZip100);
       assert.equal(prev100.publisherId, pubId);
       await ctx.pluginPackages.installStagedPackage({ stagedId: prev100.stagedId, actorEmail: 'admin@p55a.local' });
@@ -540,29 +540,29 @@ async function run() {
       const ptr = ctx.pluginPackages.getPluginPointer(plgId);
       assert.equal(ptr.activeVersion, '1.0.0');
       assert.equal(ptr.status, 'active');
-      return `Installed & activated real signed plugin ${plgId}@1.0.0 (<=1.1.9)`;
+      return `Installed & activated real signed plugin ${plgId}@1.0.0 (<=1.1.11)`;
     });
 
-    await record(compResults, 'COMP-02', 'Discover newer CMS v1.1.10 via GitReleaseService', async () => {
+    await record(compResults, 'COMP-02', 'Discover newer CMS v1.1.12 via GitReleaseService', async () => {
       fixtureState.headSha = sha1110;
       const st = await ctx.gitReleaseService.checkForUpdates();
       assert.equal(st.availableCommitSha, sha1110);
-      return 'CMS v1.1.10 discovered for compatibility check';
+      return 'CMS v1.1.12 discovered for compatibility check';
     });
 
     await record(compResults, 'COMP-03', 'Detect incompatible plugin through checkCmsCompatibility & Update Center', async () => {
-      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.10');
+      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.12');
       assert.equal(report.compatible, false);
       const hit = report.incompatible.find((i) => i.pluginId === plgId);
-      assert.ok(hit && hit.reason.includes('1.1.9'), `Expected exact reason citing <=1.1.9, got: ${JSON.stringify(hit)}`);
+      assert.ok(hit && hit.reason.includes('1.1.11'), `Expected exact reason citing <=1.1.11, got: ${JSON.stringify(hit)}`);
       return `Detected exact conflict: ${hit.pluginId} (${hit.reason})`;
     });
 
     await record(compResults, 'COMP-04', 'Reject incompatible manual signed ZIP activation', async () => {
-      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.10');
+      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.12');
       assert.equal(compat.compatible, false);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
-      return 'Manual target v1.1.10 blocked with plugin compatibility reason';
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
+      return 'Manual target v1.1.12 blocked with plugin compatibility reason';
     });
 
     await record(compResults, 'COMP-05', 'Reject incompatible REAL staged GitHub update via POST /super-admin/updates/git/activate', async () => {
@@ -577,7 +577,7 @@ async function run() {
       assert.equal(res.statusCode, 302);
       const loc = decodeURIComponent(String(res.headers.location || ''));
       assert.ok(loc.includes(plgId) || /incompatible/i.test(loc), `Expected redirect citing plugin incompatibility for ${plgId}, got: ${loc}`);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9', 'CMS version must stay at 1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11', 'CMS version must stay at 1.1.11');
       return `Rejected real release ${realReleaseId}: ${loc.slice(0, 120)}`;
     });
 
@@ -596,7 +596,7 @@ async function run() {
 
     await record(compResults, 'COMP-07', 'Detect incompatibility introduced after staging', async () => {
       assert.ok(ctx.releaseManager.releaseExists(staged1110.releaseId));
-      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.10');
+      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.12');
       assert.equal(report.compatible, false);
       return 'Staged release revalidated against active plugin state';
     });
@@ -605,27 +605,27 @@ async function run() {
       const live = await app.inject({ method: 'GET', url: '/livez' });
       assert.equal(live.statusCode, 200);
       assert.equal(ctx.pluginPackages.getPluginPointer(plgId).status, 'active');
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
-      return 'CMS v1.1.9 & bh-compatibility-test@1.0.0 both healthy & intact';
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
+      return 'CMS v1.1.11 & bh-compatibility-test@1.0.0 both healthy & intact';
     });
 
-    await record(compResults, 'COMP-09', 'Upgrade plugin to compatible v1.0.1 (>=1.1.9 <2.0.0)', async () => {
+    await record(compResults, 'COMP-09', 'Upgrade plugin to compatible v1.0.1 (>=1.1.11 <2.0.0)', async () => {
       const prev101 = await ctx.pluginPackages.verifyAndStageZip(plgZip101);
       assert.equal(prev101.publisherId, pubId);
       await ctx.pluginPackages.installStagedPackage({ stagedId: prev101.stagedId, actorEmail: 'admin@p55a.local' });
       await ctx.pluginPackages.setPluginStatus(plgId, 'active', 'admin@p55a.local');
       assert.equal(ctx.pluginPackages.getPluginPointer(plgId).activeVersion, '1.0.1');
-      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.10');
+      const report = checkCmsCompatibility(ctx.pluginPackages, '1.1.12');
       assert.equal(report.compatible, true, `Expected compatible after plugin upgrade, got: ${JSON.stringify(report)}`);
       return 'Upgraded bh-compatibility-test to v1.0.1 — conflict resolved!';
     });
 
-    await record(compResults, 'COMP-10', 'Successfully activate previously rejected CMS v1.1.10', async () => {
+    await record(compResults, 'COMP-10', 'Successfully activate previously rejected CMS v1.1.12', async () => {
       await ctx.gitReleaseService.activateRelease({ releaseId: staged1110.releaseId, actor: 'admin@p55a.local', skipRestart: true });
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.10');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.12');
       assert.equal(ctx.pluginPackages.getPluginPointer(plgId).activeVersion, '1.0.1');
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
-      return `Activated CMS v1.1.10 successfully with ${plgId}@1.0.1 active and stderr.log preserved!`;
+      return `Activated CMS v1.1.12 successfully with ${plgId}@1.0.1 active and stderr.log preserved!`;
     });
   } finally {
     if (prevApiBase === undefined) delete process.env.BH_GITHUB_API_BASE;

@@ -202,11 +202,11 @@ async function run() {
     const dashRes = await app.inject({ method: 'GET', url: '/super-admin/updates', headers: { host: '127.0.0.1:3000', cookie: sessionCookies } });
     const csrf = dashRes.body.match(/name="csrf-token" content="([^"]+)"/)?.[1];
 
-    const validZip = await makeReleaseZip('1.1.9');
-    const badSigZip = await makeReleaseZip('1.1.9', { wrongKey: true });
-    const unsignedZip = await makeReleaseZip('1.1.9', { signed: false });
-    const corruptZip = await makeReleaseZip('1.1.9', { corrupt: true });
-    const incompatZip = await makeReleaseZip('1.1.9', { minVersion: '2.0.0', maxVersion: '3.0.0' });
+    const validZip = await makeReleaseZip('1.1.11');
+    const badSigZip = await makeReleaseZip('1.1.11', { wrongKey: true });
+    const unsignedZip = await makeReleaseZip('1.1.11', { signed: false });
+    const corruptZip = await makeReleaseZip('1.1.11', { corrupt: true });
+    const incompatZip = await makeReleaseZip('1.1.11', { minVersion: '2.0.0', maxVersion: '3.0.0' });
     let stagedValid = null;
 
     // ===== UPD-01 .. UPD-20 =====
@@ -228,7 +228,7 @@ async function run() {
     });
 
     await runCase('UPD-04', 'Valid update staging', async () => {
-      assert.equal(stagedValid.manifest.version, '1.1.9');
+      assert.equal(stagedValid.manifest.version, '1.1.11');
       assert.equal(fs.existsSync(stagedValid.extractDir), true);
       return 'Staged inside isolated directory';
     });
@@ -240,13 +240,13 @@ async function run() {
       lastUpdateJobId = jobId;
       const job = await ctx.updateEngine.getJob(jobId);
       assert.equal(job.status, 'completed', `Expected completed update job, got ${job.status}: ${job.error_message || ''}`);
-      assert.equal(job.to_version, '1.1.9');
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      assert.equal(job.to_version, '1.1.11');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
       const history = await ctx.updateEngine.getHistory(10);
-      assert.ok(history.some((h) => h.to_version === '1.1.9' && (h.status === 'completed' || h.status === 'success')), 'Update history missing v1.1.9 completion');
+      assert.ok(history.some((h) => h.to_version === '1.1.11' && (h.status === 'completed' || h.status === 'success')), 'Update history missing v1.1.11 completion');
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel), 'stderr.log sentinel lost after update');
       metrics.manualUpdateMs = Math.round(performance.now() - t0);
-      return `Job ${jobId} updated CMS 1.1.8 -> 1.1.9 in ${metrics.manualUpdateMs}ms (backup=${job.backup_id})`;
+      return `Job ${jobId} updated CMS 1.1.10 -> 1.1.11 in ${metrics.manualUpdateMs}ms (backup=${job.backup_id})`;
     });
 
     await runCase('UPD-06', 'GitHub update discovery', async () => {
@@ -264,7 +264,7 @@ async function run() {
 
     await runCase('UPD-08', 'Controlled GitHub release API download, verify & install', async () => {
       const http = await import('node:http');
-      const ghZip = await makeReleaseZip('1.1.11');
+      const ghZip = await makeReleaseZip('1.1.13');
       const ghZipBytes = fs.readFileSync(ghZip);
       const ghZipSha = sha256Buffer(ghZipBytes);
       const t0 = performance.now();
@@ -272,14 +272,14 @@ async function run() {
         if (req.url === '/repos/test/cms/releases/latest') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
-            tag_name: 'v1.1.11',
-            name: 'BasketHunt CMS v1.1.11',
+            tag_name: 'v1.1.13',
+            name: 'BasketHunt CMS v1.1.13',
             prerelease: false,
-            assets: [{ name: 'BasketHunt-CMS-v1.1.11-update.zip', browser_download_url: `http://127.0.0.1:${srv.address().port}/download/v1.1.11.zip`, size: ghZipBytes.length }],
+            assets: [{ name: 'BasketHunt-CMS-v1.1.13-update.zip', browser_download_url: `http://127.0.0.1:${srv.address().port}/download/v1.1.13.zip`, size: ghZipBytes.length }],
           }));
           return;
         }
-        if (req.url === '/download/v1.1.11.zip') {
+        if (req.url === '/download/v1.1.13.zip') {
           res.writeHead(200, { 'Content-Type': 'application/zip' });
           res.end(ghZipBytes);
           return;
@@ -297,19 +297,19 @@ async function run() {
         assert.equal(assetResp.status, 200);
         const downloadedBuf = Buffer.from(await assetResp.arrayBuffer());
         assert.equal(sha256Buffer(downloadedBuf), ghZipSha, 'Downloaded archive SHA-256 mismatch');
-        const dlPath = path.join(workDir, 'gh-downloaded-1.1.11.zip');
+        const dlPath = path.join(workDir, 'gh-downloaded-1.1.13.zip');
         fs.writeFileSync(dlPath, downloadedBuf);
-        const stagedGh = await ctx.updateEngine.inspectAndStagePackage(dlPath, 'BasketHunt-CMS-v1.1.11-update.zip');
+        const stagedGh = await ctx.updateEngine.inspectAndStagePackage(dlPath, 'BasketHunt-CMS-v1.1.13-update.zip');
         assert.equal(stagedGh.signature.valid, true);
         const jobId = await ctx.updateEngine.startUpdateJob(stagedGh.stagedId, 'admin@p54.local', { wait: true });
         const job = await ctx.updateEngine.getJob(jobId);
         assert.equal(job.status, 'completed');
-        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
-        // Roll back to v1.1.9 so subsequent scenarios run from the expected baseline
+        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.13');
+        // Roll back to v1.1.11 so subsequent scenarios run from the expected baseline
         await ctx.updateEngine.rollbackToBackup(job.backup_id, 'admin@p54.local');
-        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+        assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
         metrics.githubUpdateMs = Math.round(performance.now() - t0);
-        return `Controlled GitHub API discovery -> download -> verify -> install (1.1.11) -> rollback (1.1.9) in ${metrics.githubUpdateMs}ms`;
+        return `Controlled GitHub API discovery -> download -> verify -> install (1.1.13) -> rollback (1.1.11) in ${metrics.githubUpdateMs}ms`;
       } finally {
         await new Promise((resolve) => srv.close(resolve));
       }
@@ -343,7 +343,7 @@ async function run() {
     });
 
     await runCase('UPD-10', 'Scheduled update execution rechecks compatibility', async () => {
-      // Write a genuine active plugin pointer & manifest restricting CMS <=1.1.8
+      // Write a genuine active plugin pointer & manifest restricting CMS <=1.1.10
       const sp = ctx.pluginPackages.getStoragePaths();
       const ptrDir = path.join(sp.installedDir, 'strict-plug');
       const relDir = path.join(ptrDir, 'releases', '1.0.0');
@@ -351,14 +351,14 @@ async function run() {
       const mf = {
         schemaVersion: '1.0', pluginId: 'strict-plug', name: 'Strict Plug', version: '1.0.0',
         publisherId: 'test-pub', description: 'Strict compat plugin', entryPoint: 'dist/index.js',
-        minCmsVersion: '1.0.0', maxCmsVersion: '1.1.8', nodeVersion: '>=20.0.0', permissions: [],
+        minCmsVersion: '1.0.0', maxCmsVersion: '1.1.10', nodeVersion: '>=20.0.0', permissions: [],
       };
       fs.writeFileSync(path.join(relDir, 'plugin.json'), JSON.stringify(mf, null, 2));
       fs.writeFileSync(path.join(ptrDir, 'current.json'), JSON.stringify({ pluginId: 'strict-plug', activeVersion: '1.0.0', status: 'active' }));
-      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.9');
+      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.11');
       assert.equal(compat.compatible, false);
       assert.ok(compat.incompatible.some((i) => i.pluginId === 'strict-plug'));
-      return 'Scheduled compatibility recheck blocked CMS v1.1.9 for active plugin strict-plug (<=1.1.8)';
+      return 'Scheduled compatibility recheck blocked CMS v1.1.11 for active plugin strict-plug (<=1.1.10)';
     });
 
     await runCase('UPD-11', 'Scheduled update cancellation', async () => {
@@ -384,12 +384,12 @@ async function run() {
     });
 
     await runCase('UPD-14', 'Incompatible plugin rejection', async () => {
-      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.9');
+      const compat = checkCmsCompatibility(ctx.pluginPackages, '1.1.11');
       assert.equal(compat.compatible, false);
       assert.ok(compat.incompatible.some((i) => i.pluginId === 'strict-plug'));
-      const compatOk = checkCmsCompatibility(ctx.pluginPackages, '1.1.8');
+      const compatOk = checkCmsCompatibility(ctx.pluginPackages, '1.1.10');
       assert.equal(compatOk.compatible, true);
-      return 'Rejected v1.1.9 and allowed compatible v1.1.8';
+      return 'Rejected v1.1.11 and allowed compatible v1.1.10';
     });
 
     await runCase('UPD-15', 'Invalid signature rejection', async () => {
@@ -421,7 +421,7 @@ async function run() {
     });
 
     await runCase('UPD-19', 'Duplicate update prevention', async () => {
-      await assert.rejects(() => ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'pre-update', simulateFailure: true }));
+      await assert.rejects(() => ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'pre-update', simulateFailure: true }));
       return 'Simulated pre-update failure aborted operation safely';
     });
 
@@ -444,7 +444,7 @@ async function run() {
 
     await runCase('REC-01', 'Pre-update database backup', async () => {
       const t0 = performance.now();
-      dbBackup = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'pre-update', category: 'database', createdBy: 'admin@p54.local' });
+      dbBackup = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'pre-update', category: 'database', createdBy: 'admin@p54.local' });
       metrics.backupCreateMs = Math.round(performance.now() - t0);
       metrics.backupSizeBytes = Number(dbBackup.size_bytes);
       metrics.peakRssBytes = process.memoryUsage().rss;
@@ -454,27 +454,27 @@ async function run() {
     });
 
     await runCase('REC-02', 'Configuration backup', async () => {
-      const b = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'config', createdBy: 'admin@p54.local' });
+      const b = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'manual', category: 'config', createdBy: 'admin@p54.local' });
       assert.equal(b.verified, 1);
       return b.backup_id;
     });
 
     await runCase('REC-03', 'Media backup', async () => {
-      const b = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'media', createdBy: 'admin@p54.local' });
+      const b = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'manual', category: 'media', createdBy: 'admin@p54.local' });
       const meta = JSON.parse(b.metadata_json);
       assert.equal(meta.mediaFileCount, 1);
       return `${b.backup_id} (mediaFileCount=${meta.mediaFileCount})`;
     });
 
     await runCase('REC-04', 'Plugin backup', async () => {
-      const b = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'plugins', createdBy: 'admin@p54.local' });
+      const b = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'manual', category: 'plugins', createdBy: 'admin@p54.local' });
       const meta = JSON.parse(b.metadata_json);
       assert.ok(meta.pluginFileCount >= 1);
       return `${b.backup_id} (pluginFileCount=${meta.pluginFileCount})`;
     });
 
     await runCase('REC-05', 'Complete recovery backup (AES-256-GCM encrypted)', async () => {
-      encBackup = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'complete', encrypt: true, isProtected: true, createdBy: 'admin@p54.local' });
+      encBackup = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'manual', category: 'complete', encrypt: true, isProtected: true, createdBy: 'admin@p54.local' });
       completeBackup = encBackup;
       const meta = JSON.parse(encBackup.metadata_json);
       assert.equal(meta.encrypted, true);
@@ -489,7 +489,7 @@ async function run() {
     });
 
     await runCase('REC-07', 'Corrupted backup rejection', async () => {
-      const bad = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'manual', category: 'config', createdBy: 'admin@p54.local' });
+      const bad = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'manual', category: 'config', createdBy: 'admin@p54.local' });
       const fp = ctx.backupService.getBackupFilePath(bad);
       fs.appendFileSync(fp, 'CORRUPTED');
       const v = await ctx.backupService.verifyBackupById(bad.backup_id);
@@ -533,8 +533,8 @@ async function run() {
     });
 
     await runCase('REC-12', 'Failed update automatic recovery (real health failure rollback)', async () => {
-      const failZip = await makeReleaseZip('1.1.10');
-      const stagedFail = await ctx.updateEngine.inspectAndStagePackage(failZip, 'update-1.1.10-fail.zip');
+      const failZip = await makeReleaseZip('1.1.12');
+      const stagedFail = await ctx.updateEngine.inspectAndStagePackage(failZip, 'update-1.1.12-fail.zip');
       const t0 = performance.now();
       const jobId = await ctx.updateEngine.startUpdateJob(stagedFail.stagedId, 'admin@p54.local', {
         wait: true,
@@ -542,14 +542,14 @@ async function run() {
       });
       const job = await ctx.updateEngine.getJob(jobId);
       assert.ok(['failed', 'rolled_back'].includes(job.status), `Expected failed/rolled_back, got ${job.status}`);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9', 'Auto-rollback should keep active release at v1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11', 'Auto-rollback should keep active release at v1.1.11');
       assert.equal(ctx.maintenance.isActive(), false, 'Maintenance mode must clear after recovery');
       assert.equal(ctx.updateEngine.isUpdateLocked(), false, 'Update lock must release after recovery');
       const db = ctx.dbManager.get();
       const cnt = await db.query(`SELECT COUNT(*) AS c FROM ${db.table('administrators')}`);
       assert.ok(Number(cnt.rows[0].c) >= 1);
       metrics.autoRecoveryMs = Math.round(performance.now() - t0);
-      return `Failed v1.1.10 auto-rolled back cleanly to v1.1.9 in ${metrics.autoRecoveryMs}ms (job=${jobId}, status=${job.status})`;
+      return `Failed v1.1.12 auto-rolled back cleanly to v1.1.11 in ${metrics.autoRecoveryMs}ms (job=${jobId}, status=${job.status})`;
     });
 
     await runCase('REC-13', 'Successful manual rollback (with password reauth guard)', async () => {
@@ -565,15 +565,15 @@ async function run() {
       const t0 = performance.now();
       await ctx.updateEngine.rollbackToBackup(encBackup.backup_id, 'admin@p54.local');
       metrics.rollbackMs = Math.round(performance.now() - t0);
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.8');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.10');
       const history = await ctx.updateEngine.getHistory(10);
       assert.ok(history.some((h) => h.action === 'rollback' && (h.status === 'completed' || h.status === 'success')));
-      return `Rejected bad pwd (403) and rolled back cleanly to v1.1.8 in ${metrics.rollbackMs}ms`;
+      return `Rejected bad pwd (403) and rolled back cleanly to v1.1.10 in ${metrics.rollbackMs}ms`;
     });
 
     await runCase('REC-14', 'Multi-step database migration failure & recovery', async () => {
       const db = ctx.dbManager.get();
-      const snap = await ctx.backupService.createBackup({ version: '1.1.8', triggerType: 'pre-update', category: 'complete', createdBy: 'admin@p54.local' });
+      const snap = await ctx.backupService.createBackup({ version: '1.1.10', triggerType: 'pre-update', category: 'complete', createdBy: 'admin@p54.local' });
       const stepTbl = db.table('p54_mig_step1');
       await db.executeDdl(
         db.driver === 'mariadb'
@@ -600,7 +600,7 @@ async function run() {
       fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999, scope: 'update', startedAt: new Date(Date.now() - 3600_000).toISOString() }));
       const interJobId = 'upd_interrupted_rec15';
       await db.query(
-        `INSERT INTO ${db.table('update_jobs')} (job_id, package_file, from_version, to_version, action, status, stage, progress, started_by, started_at) VALUES (?, 'test.zip', '1.1.8', '1.1.9', 'restore', 'running', 'restoring', 50, 'admin@p54.local', ?)`,
+        `INSERT INTO ${db.table('update_jobs')} (job_id, package_file, from_version, to_version, action, status, stage, progress, started_by, started_at) VALUES (?, 'test.zip', '1.1.10', '1.1.11', 'restore', 'running', 'restoring', 50, 'admin@p54.local', ?)`,
         [interJobId, new Date(Date.now() - 3600_000).toISOString()]
       );
       // Subsequent real backup restore succeeds cleanly after clearing dead-PID lock
@@ -639,39 +639,39 @@ async function run() {
     await runCase('REC-20', 'Repeated update and rollback cycles (3 full transitions)', async () => {
       const rssBefore = process.memoryUsage().rss;
       const baseVer = ctx.configStore.getCurrentVersion();
-      // Cycle 1: baseVer -> 1.1.9 -> baseVer
-      const z19 = await makeReleaseZip('1.1.9');
-      const s19 = await ctx.updateEngine.inspectAndStagePackage(z19, 'cycle1-1.1.9.zip');
+      // Cycle 1: baseVer -> 1.1.11 -> baseVer
+      const z19 = await makeReleaseZip('1.1.11');
+      const s19 = await ctx.updateEngine.inspectAndStagePackage(z19, 'cycle1-1.1.11.zip');
       const j1 = await ctx.updateEngine.startUpdateJob(s19.stagedId, 'admin@p54.local', { wait: true });
       const j1Row = await ctx.updateEngine.getJob(j1);
       assert.equal(j1Row.status, 'completed');
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
       await ctx.updateEngine.rollbackToBackup(j1Row.backup_id, 'admin@p54.local');
       assert.equal(ctx.configStore.getCurrentVersion(), baseVer);
 
-      // Cycle 2: baseVer -> 1.1.10 -> baseVer
-      const z110 = await makeReleaseZip('1.1.10');
-      const s110 = await ctx.updateEngine.inspectAndStagePackage(z110, 'cycle2-1.1.10.zip');
+      // Cycle 2: baseVer -> 1.1.12 -> baseVer
+      const z110 = await makeReleaseZip('1.1.12');
+      const s110 = await ctx.updateEngine.inspectAndStagePackage(z110, 'cycle2-1.1.12.zip');
       const j2 = await ctx.updateEngine.startUpdateJob(s110.stagedId, 'admin@p54.local', { wait: true });
       const j2Row = await ctx.updateEngine.getJob(j2);
       assert.equal(j2Row.status, 'completed');
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.10');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.12');
       await ctx.updateEngine.rollbackToBackup(j2Row.backup_id, 'admin@p54.local');
       assert.equal(ctx.configStore.getCurrentVersion(), baseVer);
 
-      // Cycle 3: baseVer -> 1.1.9 (final steady state)
-      const z19b = await makeReleaseZip('1.1.9');
-      const s19b = await ctx.updateEngine.inspectAndStagePackage(z19b, 'cycle3-1.1.9.zip');
+      // Cycle 3: baseVer -> 1.1.11 (final steady state)
+      const z19b = await makeReleaseZip('1.1.11');
+      const s19b = await ctx.updateEngine.inspectAndStagePackage(z19b, 'cycle3-1.1.11.zip');
       const j3 = await ctx.updateEngine.startUpdateJob(s19b.stagedId, 'admin@p54.local', { wait: true });
       const j3Row = await ctx.updateEngine.getJob(j3);
       assert.equal(j3Row.status, 'completed');
-      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.9');
+      assert.equal(ctx.configStore.getCurrentVersion(), '1.1.11');
 
       assert.equal(ctx.updateEngine.isUpdateLocked(), false);
       assert.ok(fs.readFileSync(stderrFile, 'utf8').includes(logSentinel));
       const rssAfter = process.memoryUsage().rss;
       metrics.cycleRssDeltaBytes = rssAfter - rssBefore;
-      return `3 genuine update/rollback cycles completed (${baseVer}->1.1.9->${baseVer}->1.1.10->${baseVer}->1.1.9, RSS delta=${Math.round((rssAfter - rssBefore) / 1024)} KiB)`;
+      return `3 genuine update/rollback cycles completed (${baseVer}->1.1.11->${baseVer}->1.1.12->${baseVer}->1.1.11, RSS delta=${Math.round((rssAfter - rssBefore) / 1024)} KiB)`;
     });
   } finally {
     if (prevAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;

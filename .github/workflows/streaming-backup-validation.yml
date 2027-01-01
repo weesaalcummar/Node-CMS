@@ -180,13 +180,13 @@ jobs:
           BENCH_SIZES: '1000,10000,100000,1000000'
           TEST_MARIADB_URL: mysql://root:test_root_password@127.0.0.1:3306/baskethunt_test
           TEST_MYSQL_URL: mysql://root:test_root_password@127.0.0.1:3307/baskethunt_test
-          RESULT_DIR: docs/evidence/v1.1.9/phase-5-5c/results
+          RESULT_DIR: /tmp/ci-results/phase5-5c-bench-${{ matrix.db }}
         run: node tests/e2e/phase5-5c-large-db-bench.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase5-5c-bench-${{ matrix.db }}
-          path: docs/evidence/v1.1.9/phase-5-5c/results/
+          path: /tmp/ci-results/phase5-5c-bench-${{ matrix.db }}/
 
   summary-gate:
     needs: [str20-matrix, bui30-browser-matrix, large-db-bench-matrix]

@@ -62,7 +62,7 @@ export const initialSchemaMigration: MigrationDefinition = {
         revoked_at VARCHAR(40) NULL,
         INDEX idx_sessions_admin (admin_id),
         INDEX idx_sessions_expires (expires_at),
-        CONSTRAINT fk_sessions_admin FOREIGN KEY (admin_id) REFERENCES \`${t('administrators')}\`(id) ON DELETE CASCADE
+        CONSTRAINT \`${t('fk_sessions_admin')}\` FOREIGN KEY (admin_id) REFERENCES \`${t('administrators')}\`(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
       await db.executeDdl(`CREATE TABLE IF NOT EXISTS \`${t('settings')}\` (
