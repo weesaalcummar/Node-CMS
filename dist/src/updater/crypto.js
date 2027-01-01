@@ -185,6 +185,16 @@ function resolveCandidateConfigDirs(appRoot, explicitConfigDir) {
     ];
     return candidates.filter((d) => fs.existsSync(d));
 }
+/**
+ * Official BasketHunt release Ed25519 public key (matching config/bootstrap-signing.pub.pem
+ * and GitHub Actions signing secret). Pre-trusted out of the box so customers never have to
+ * manually generate or upload signing keys for official BasketHunt updates.
+ */
+export const OFFICIAL_UPDATE_PUBLIC_KEY_PEM = [
+    '-----BEGIN PUBLIC KEY-----',
+    'MCowBQYDK2VwAyEAHX5X5O4COSAx7hnsrnDpLTdHB7L69p9IVoch892rTI8=',
+    '-----END PUBLIC KEY-----',
+].join('\n');
 export function inspectExternalTrustedKeys(appRoot) {
     const results = [];
     const inspectOne = (rawPem, source, sourceLabel) => {
@@ -216,6 +226,7 @@ export function inspectExternalTrustedKeys(appRoot) {
             });
         }
     };
+    inspectOne(OFFICIAL_UPDATE_PUBLIC_KEY_PEM, 'production-file', 'BasketHunt Official Release Key');
     const envPem = process.env.BH_UPDATE_PUBLIC_KEY?.trim();
     if (envPem) {
         inspectOne(envPem.replace(/\\n/g, '\n'), 'production-env', 'Environment (BH_UPDATE_PUBLIC_KEY)');

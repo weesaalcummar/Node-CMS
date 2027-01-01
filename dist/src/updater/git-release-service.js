@@ -336,11 +336,15 @@ export class GitReleaseService {
         const patToken = authSaved?.authMethod === 'pat' && authSaved.encryptedToken && !remoteUrl
             ? this.decryptToken(authSaved.encryptedToken)
             : null;
+        const hasCustomRemoteEnv = Boolean(process.env.BH_GIT_REMOTE_URL?.trim());
+        const useDeployKey = authSaved?.authMethod === 'deploy_key';
+        const useLocalGitRemote = authSaved?.authMethod === 'git_remote' && fs.existsSync(path.join(this.opts.paths.appRoot, '.git'));
+        const useGitHubHttpsApi = !hasCustomRemoteEnv && !useDeployKey && !useLocalGitRemote;
         if (!remoteUrl) {
-            if (authSaved?.authMethod === 'pat') {
+            if (useGitHubHttpsApi || authSaved?.authMethod === 'pat') {
                 remoteUrl = `https://github.com/${repository}.git`;
             }
-            else if (authSaved?.authMethod === 'deploy_key') {
+            else if (useDeployKey) {
                 remoteUrl = `git@github.com:${repository}.git`;
             }
             else {
@@ -359,7 +363,7 @@ export class GitReleaseService {
                         }).trim();
                     }
                     catch {
-                        remoteUrl = `git@github.com:${repository}.git`;
+                        remoteUrl = `https://github.com/${repository}.git`;
                     }
                     this.cachedOriginRemoteUrl = {
                         cwd: this.opts.paths.appRoot,
@@ -383,7 +387,7 @@ export class GitReleaseService {
             gitEnv,
             patToken,
             repository,
-            useGitHubHttpsApi: Boolean(patToken && !process.env.BH_GIT_REMOTE_URL),
+            useGitHubHttpsApi,
         };
     }
     getCurrentBuildInfo() {
@@ -483,22 +487,40 @@ export class GitReleaseService {
         atomicWriteJson(this.getStatePath(), next, 0o640);
         return next;
     }
+    async fetchGitHubApi(url, opts) {
+        const baseHeaders = {
+            Accept: opts.accept || 'application/vnd.github+json',
+            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
+        };
+        const isOfficialPublicRepo = opts.repository.toLowerCase() === 'weesaalcummar/node-cms';
+        const signal = opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined;
+        if (opts.patToken) {
+            const authed = await fetch(url, {
+                headers: { ...baseHeaders, Authorization: `Bearer ${opts.patToken}` },
+                signal,
+            });
+            if ((authed.status === 401 || authed.status === 403) && isOfficialPublicRepo) {
+                this.appendDeployLog('warn', 'Configured GitHub token was unauthorized; retrying anonymously against official public repository.');
+                return fetch(url, { headers: baseHeaders, signal });
+            }
+            return authed;
+        }
+        return fetch(url, { headers: baseHeaders, signal });
+    }
     async checkForUpdates() {
         const { remoteUrl, branch, gitEnv, patToken, repository, useGitHubHttpsApi } = this.resolveRemoteConfig();
         const now = new Date().toISOString();
         try {
             let remoteSha = '';
-            if (useGitHubHttpsApi && patToken) {
+            if (useGitHubHttpsApi) {
                 const res = await withNetworkRetry(async () => {
-                    const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
-                        headers: {
-                            Authorization: `Bearer ${patToken}`,
-                            Accept: 'application/vnd.github+json',
-                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
-                        },
-                    });
-                    if (!r.ok)
-                        throw new Error(`GitHub API returned HTTP ${r.status} for ${repository}@${branch}`);
+                    const r = await this.fetchGitHubApi(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, { patToken, repository, timeoutMs: 15_000 });
+                    if (!r.ok) {
+                        if (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0') {
+                            throw new Error('GitHub API rate limit reached. Please try again later or configure an optional read-only token.');
+                        }
+                        throw new Error(`Unable to reach update repository (${repository}@${branch}, HTTP ${r.status}).`);
+                    }
                     return (await r.json());
                 });
                 remoteSha = res.commit?.sha || '';
@@ -525,12 +547,9 @@ export class GitReleaseService {
             const currentSource = this.getCurrentBuildInfo().sourceCommitSha;
             const incoming = [];
             let isUpToDate = Boolean(activeSha === remoteSha || registryMatch);
-            if (!isUpToDate && useGitHubHttpsApi && patToken) {
+            if (!isUpToDate && useGitHubHttpsApi) {
                 try {
-                    const response = await fetch(`${getGitHubApiBase()}/repos/${repository}/commits?sha=${remoteSha}&per_page=50`, {
-                        headers: { Authorization: `Bearer ${patToken}`, Accept: 'application/vnd.github+json' },
-                        signal: AbortSignal.timeout(10000),
-                    });
+                    const response = await this.fetchGitHubApi(`${getGitHubApiBase()}/repos/${repository}/commits?sha=${remoteSha}&per_page=50`, { patToken, repository, timeoutMs: 10_000 });
                     if (!response.ok)
                         throw new Error('History unavailable');
                     const list = await response.json();
@@ -562,7 +581,7 @@ export class GitReleaseService {
                 }
             }
             // Read release notes from the exact published commit, before downloading the archive.
-            if (useGitHubHttpsApi && patToken && incoming.length) {
+            if (useGitHubHttpsApi && incoming.length) {
                 const signal = AbortSignal.timeout(8000);
                 const pending = incoming.slice();
                 await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
@@ -574,9 +593,7 @@ export class GitReleaseService {
                             continue;
                         }
                         try {
-                            const response = await fetch(`${getGitHubApiBase()}/repos/${repository}/contents/release-metadata.json?ref=${item.sha}`, {
-                                headers: { Authorization: `Bearer ${patToken}`, Accept: 'application/vnd.github.raw+json' }, signal,
-                            });
+                            const response = await this.fetchGitHubApi(`${getGitHubApiBase()}/repos/${repository}/contents/release-metadata.json?ref=${item.sha}`, { patToken, repository, accept: 'application/vnd.github.raw+json', timeoutMs: 8_000 });
                             if (!response.ok)
                                 continue;
                             const raw = await response.text();
@@ -767,16 +784,10 @@ export class GitReleaseService {
             this.saveState({ downloadError: null, downloadProgress: 10, downloadStage: 'fetching_remote_commit' });
             fs.mkdirSync(this.opts.paths.tempDir, { recursive: true, mode: 0o750 });
             let commitSha = options?.targetSha && /^[a-f0-9]{40}$/i.test(options.targetSha) ? options.targetSha : '';
-            if (useGitHubHttpsApi && patToken) {
+            if (useGitHubHttpsApi) {
                 if (!commitSha) {
                     const branchMeta = await withNetworkRetry(async () => {
-                        const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, {
-                            headers: {
-                                Authorization: `Bearer ${patToken}`,
-                                Accept: 'application/vnd.github+json',
-                                'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
-                            },
-                        });
+                        const r = await this.fetchGitHubApi(`${getGitHubApiBase()}/repos/${repository}/branches/${encodeURIComponent(branch)}`, { patToken, repository, timeoutMs: 15_000 });
                         if (!r.ok)
                             throw new Error(`GitHub API returned HTTP ${r.status}`);
                         return (await r.json());
@@ -789,13 +800,7 @@ export class GitReleaseService {
                 this.saveState({ downloadProgress: 15, downloadStage: 'downloading_archive' });
                 const tarPath = `${tempCloneDir}.tar.gz`;
                 await withNetworkRetry(async () => {
-                    const r = await fetch(`${getGitHubApiBase()}/repos/${repository}/tarball/${commitSha}`, {
-                        headers: {
-                            Authorization: `Bearer ${patToken}`,
-                            Accept: 'application/vnd.github+json',
-                            'User-Agent': 'BasketHunt-Enterprise-CMS-Updater',
-                        },
-                    });
+                    const r = await this.fetchGitHubApi(`${getGitHubApiBase()}/repos/${repository}/tarball/${commitSha}`, { patToken, repository, timeoutMs: 120_000 });
                     if (!r.ok)
                         throw new Error(`Failed to download tarball (HTTP ${r.status})`);
                     const totalBytes = Number(r.headers.get('content-length') || 0);

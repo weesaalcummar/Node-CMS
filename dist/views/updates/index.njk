@@ -4,10 +4,10 @@
 {% block content %}
 <div x-data="updateCenter()">
 
-  <!-- Horizontal Tab Bar with Orange Active Underline -->
+  <!-- Horizontal Tab Bar with 4 Mutually Exclusive Tabs -->
   <div class="bh-tabs-bar" role="tablist" aria-label="Update Center Sections">
-    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'install'" :class="{ active: activeTab === 'install' }" @click="activeTab = 'install'">
-      {{ icon('upload') }}
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'overview'" :class="{ active: activeTab === 'overview' }" @click="activeTab = 'overview'">
+      {{ icon('shield-check') }}
       <span>Overview &amp; Available Updates</span>
     </button>
     <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'history'" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">
@@ -15,7 +15,11 @@
       <span>Update History &amp; Rollback</span>
       <span class="bh-tab-count">{{ history.length + backups.length }}</span>
     </button>
-    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'recovery'" :class="{ active: activeTab === 'recovery' }" @click="activeTab = 'recovery'">
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'manual'" :class="{ active: activeTab === 'manual' }" @click="activeTab = 'manual'">
+      {{ icon('upload') }}
+      <span>Manual Upload</span>
+    </button>
+    <button type="button" role="tab" class="bh-tab-btn" :aria-selected="activeTab === 'diagnostics'" :class="{ active: activeTab === 'diagnostics' }" @click="activeTab = 'diagnostics'">
       {{ icon('database') }}
       <span>Diagnostics &amp; Logs</span>
     </button>
@@ -99,6 +103,8 @@
   </section>
   {% endif %}
 
+  <!-- TAB 1: Overview & Available Updates -->
+  <div x-show="activeTab === 'overview'">
   <!-- Simplified Platform Status Card -->
   <section class="bh-panel" style="margin-bottom:20px;">
     <div class="bh-panel-header">
@@ -141,10 +147,6 @@
             <span>Create Backup</span>
           </button>
         </form>
-        <a href="/super-admin/settings/update-security" class="bh-btn bh-btn-secondary bh-btn-sm">
-          {{ icon('key') }}
-          <span>Configure Update Keys</span>
-        </a>
       </div>
     </div>
     <div class="bh-panel-body">
@@ -153,12 +155,12 @@
           <div class="bh-hint">Installed Version</div>
           <div class="mono" style="font-weight:700;">v{{ installedVersion or cmsVersion }}</div>
           {% if trustedKeys.length > 0 %}
-          <div class="bh-hint" style="margin-top:2px;">Update signature verification is active.</div>
+          <div class="bh-hint" style="margin-top:2px;">Official update signature verification is active.</div>
           {% endif %}
         </div>
         <div>
           <div class="bh-hint">Latest Available Version</div>
-          <div class="mono" style="font-weight:700;">{% if latestAvailableVersion %}v{{ latestAvailableVersion }}{% else %}v{{ installedVersion or cmsVersion }}{% endif %}</div>
+          <div class="mono" style="font-weight:700;">{% if latestAvailableVersion %}v{{ latestAvailableVersion }}{% elif gitState.lastCheckAt %}v{{ installedVersion or cmsVersion }}{% else %}<span class="bh-hint" style="font-weight:500;">Not checked yet</span>{% endif %}</div>
         </div>
         <div>
           <div class="bh-hint">Update Status</div>
@@ -429,8 +431,10 @@
     </div>
   </section>
 
-  <!-- TAB 1: Manual Signed Package Upload -->
-  <div x-show="activeTab === 'install'">
+  </div>
+
+  <!-- TAB 3: Manual Signed Package Upload -->
+  <div x-show="activeTab === 'manual'" x-cloak>
     <div class="bh-protection-banner">
       {{ icon('shield-check') }}
       <div>
@@ -713,8 +717,8 @@
     {% endif %}
   </div>
 
-  <!-- TAB 3: Authorized Diagnostics & Technical Logs -->
-  <div x-show="activeTab === 'recovery'" x-cloak>
+  <!-- TAB 4: Authorized Diagnostics & Technical Logs -->
+  <div x-show="activeTab === 'diagnostics'" x-cloak>
     <section class="bh-panel" style="margin-bottom:16px;">
       <div class="bh-panel-header">
         <div class="bh-panel-title-wrap">

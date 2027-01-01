@@ -580,12 +580,15 @@
     });
 
     window.Alpine.data('updateCenter', function () {
-      var initialTab = 'install';
+      var initialTab = 'overview';
       try {
         var qs = new URLSearchParams(window.location.search).get('tab');
         var hash = (window.location.hash || '').replace(/^#/, '');
         var cand = qs || hash;
-        if (cand === 'install' || cand === 'history' || cand === 'recovery') initialTab = cand;
+        if (cand === 'install') cand = 'overview';
+        if (cand === 'upload') cand = 'manual';
+        if (cand === 'recovery') cand = 'diagnostics';
+        if (cand === 'overview' || cand === 'history' || cand === 'manual' || cand === 'diagnostics') initialTab = cand;
       } catch (err) {}
       return {
         activeTab: initialTab,

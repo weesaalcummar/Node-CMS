@@ -1,30 +1,24 @@
 {
-  "version": "1.1.16",
+  "version": "1.1.17",
   "releaseDate": "2027-01-01",
-  "releaseTitle": "Enterprise Hardening: Security, Identity, Audit Center & UI Refinement",
+  "releaseTitle": "Zero-Configuration GitHub Updates, Official Trust & 4-Tab Update Center",
   "releaseType": "Patch",
-  "summary": "Comprehensive enterprise hardening release addressing IP validation, secret field accessibility, least-privilege REST API scopes, user lifecycle & session controls, MFA visibility, centralized destructive-action confirmations, module removal locks, Universal Search/Media audit coverage, Audit Center filtering/CSV export, Update/Plugin/Media Center fixes, and responsive UI polish.",
+  "summary": "Eliminates spawn git ENOENT on OLSPanel/OpenLiteSpeed hosts by defaulting to pure Node.js HTTPS GitHub API updates (zero PAT, zero Git CLI, zero SSH required), pre-trusts the official BasketHunt Ed25519 release key automatically, publishes signed manual update ZIPs via CI, and separates the Update Center into four mutually exclusive tabs.",
   "newFeatures": [
-    "Centralized accessible confirmation modal dialog replacing native window.confirm() with Escape support, Tab focus trap, default Cancel focus, and duplicate-submit protection.",
-    "Enhanced Audit Center with server-side search, event-type, actor, date-range filters, pagination, page-size selector, and formula-injection-safe CSV export.",
-    "Accessible Show/Hide toggle buttons on password and secret inputs across admin forms (never prepopulating existing secrets).",
-    "Individual browser session revocation with browser/OS device detection and Super Admin MFA status column & security recommendation banner."
+    "Zero-configuration GitHub update discovery and tarball download via built-in HTTPS API with graceful anonymous retry when an optional PAT fails.",
+    "Pre-trusted official BasketHunt Ed25519 public key (key ID b347a3fb2b502c2c) so customers never need to manually generate or upload signing keys.",
+    "Four genuinely independent Update Center tabs: Overview & Available Updates, Update History & Rollback, Manual Upload, and Diagnostics & Logs."
   ],
   "improvements": [
-    "Least-privilege user creation defaults (viewer in Tenant Admin, explicit selection + confirmation checkbox for Super Administrator).",
-    "Persistent Update Center tabs via URL query string, Unknown version fallback on backups without metadata, wrapped Plugin Center tabs at narrow widths, and graceful Media Library thumbnail fallbacks.",
-    "Removed duplicate Edit buttons on Organization Profile, added visible labels to Jobs & Cache form controls, locked Version and register(sdk) spacing, and improved disabled button contrast."
+    "Removed redundant Configure Update Keys button from the Overview bar and misleading warning when official trust is active.",
+    "Displays 'Not checked yet' instead of presenting the installed version as the latest available before the first check."
   ],
   "bugFixes": [
-    "Malformed IP addresses (e.g. 999.999.999.999) can no longer return ALLOWED when no policies exist; IP test forms validate and retain submitted values.",
-    "Added missing audit logging for Universal Search and Media Optimization operations.",
-    "Actually disabled the Storage Remove Local button when removal prerequisites are unmet.",
-    "Disabled Plugin Center Verify button when no ZIP is selected and distinguished empty vs filtered states."
+    "Fixed spawn git ENOENT when checking for or downloading updates on hosting environments without Git CLI installed.",
+    "Fixed BasketHunt CMS Updates overview panel rendering across every tab."
   ],
   "securityImprovements": [
-    "Enforced least-privilege write/delete scopes (media:write, media:delete, analytics:write, tenant:app:write) on mutating REST API endpoints and synchronized api_operations registry.",
-    "Protected the last active Super Administrator from suspension or demotion and enforced explicit confirmation when granting Super Administrator privileges.",
-    "Neutralized CSV formula injection in Audit Center exports."
+    "Preserved Ed25519 signature verification, SHA-256 checksums, custom key rotation, and strict rejection of tampered packages."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
