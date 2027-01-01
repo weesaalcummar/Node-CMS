@@ -359,7 +359,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
       });
       // Automatically reload application via supervisor when running supervised
       // so no manual CMS restart is needed and the browser finishes loading cleanly.
-      if (process.env.BH_POINTER_FILE || process.env.BH_RELEASE_DIR) {
+      // Multi-step browser test harnesses that explicitly test restart cycles opt out
+      // via BH_DISABLE_PLUGIN_AUTO_RELOAD=true.
+      if (
+        (process.env.BH_POINTER_FILE || process.env.BH_RELEASE_DIR) &&
+        process.env.BH_DISABLE_PLUGIN_AUTO_RELOAD !== 'true'
+      ) {
         const reloadTimer = setTimeout(() => {
           try {
             ctx.releaseManager.requestApplicationReload(`Plugin ${pointer.pluginId} v${pointer.activeVersion} ${action}ed`);

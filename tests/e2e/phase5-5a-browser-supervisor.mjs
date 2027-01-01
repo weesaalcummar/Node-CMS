@@ -440,6 +440,7 @@ async function run() {
       BH_UPDATE_PUBLIC_KEY: coreKey.publicKeyPem,
       BH_REQUIRE_GIT_SIGNATURES: 'true',
       BH_ALLOW_SQLITE_TEST: 'true',
+      BH_DISABLE_PLUGIN_AUTO_RELOAD: 'true',
       BH_REQUIRE_INSTALL_TOKEN: 'false',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
