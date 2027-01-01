@@ -1,0 +1,24 @@
+{
+  "version": "1.1.15",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Bootstrap Installer Automatic Redirect Handoff & Upload Widget Overflow Fix",
+  "releaseType": "Patch",
+  "summary": "Resolves the standalone app.cjs bootstrap installer handoff race by polling /livez for status=alive, adding an immediate Continue Installation button at 100%, and handling transient 502/503/connection errors safely. Includes the shared file upload widget horizontal overflow fix across all CMS dropzones.",
+  "newFeatures": [
+    "Bootstrap progress screen shows 'Installation ready', 'Opening the installation wizard...', and an orange 'Continue Installation' button at 100% while automatic /livez readiness checks continue."
+  ],
+  "improvements": [
+    "Bootstrap redirect detects when /__bh_bootstrap/status disappears and probes /livez with cache: no-store until status=alive is confirmed, preventing stalled progress pages and duplicate timers."
+  ],
+  "bugFixes": [
+    "Fixed bootstrap installer staying on 'Installation ready — 100%' until manual refresh after server handoff.",
+    "Consolidated duplicate .bh-dropzone CSS rules and constrained upload widget rows with min-width: 0, ellipsis truncation, extension preservation, and narrow-screen action wrapping."
+  ],
+  "securityImprovements": [
+    "Preserves Ed25519 bootstrap manifest verification, CSRF protection, same-origin checks, and automatic first-owner installer locking."
+  ],
+  "minCompatibleVersion": "1.1.4",
+  "cumulativeUpgradeSupported": true,
+  "restartRequired": true,
+  "migrationRequired": false
+}

@@ -380,7 +380,7 @@
             <div class="bh-dropzone-title" x-text="fileName ? 'Package ready for verification' : 'Drop your signed plugin .zip package here'"></div>
             <div class="bh-dropzone-sub" x-show="!fileName">Or click below to browse from your computer. Compiled ESM packages only — no npm install or server builds required.</div>
             <span class="bh-btn bh-btn-secondary bh-btn-sm" x-show="!fileName">{{ icon('upload') }}<span>Browse .zip File</span></span>
-            <div class="bh-dropzone-file" x-show="fileName" x-cloak>
+            <div class="bh-dropzone-file" x-show="fileName" x-cloak :title="fileName">
               <span class="mono" x-text="fileName"></span>
               <span class="bh-hint" x-text="fileSize"></span>
               <button type="button" class="bh-dropzone-clear" title="Remove selected file" aria-label="Remove selected file" @click.prevent.stop="clearFile()">×</button>

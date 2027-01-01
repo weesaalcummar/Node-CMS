@@ -458,9 +458,9 @@
                @drop.prevent="onDrop($event)"
                @click="$refs.zipInput.click()">
             {{ icon('cloud-upload') }}
-            <div style="font-weight:600; color:var(--text-primary); margin-bottom:4px;">
+            <div style="font-weight:600; color:var(--text-primary); margin-bottom:4px; max-width:100%; min-width:0;">
               <span x-show="!selectedFile">Drop a signed BasketHunt CMS update .zip here, or click to browse</span>
-              <span x-show="selectedFile" x-cloak class="mono" x-text="selectedFile"></span>
+              <span x-show="selectedFile" x-cloak class="mono" :title="selectedFile" style="display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="selectedFile"></span>
             </div>
             <div class="bh-hint">Digital signature, file checksums, and compatibility are verified before installation.</div>
             <input x-ref="zipInput" type="file" name="package" accept=".zip,application/zip" class="sr-only" @change="onFileChange($event)" />
