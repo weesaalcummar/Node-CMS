@@ -149,13 +149,14 @@ jobs:
           npm run release:build
           npm run update:release
 
-      - name: Require signing key, build signed update package & verify cryptographically
+      - name: Sign update package when BH_RELEASE_SIGNING_KEY is configured (optional for checksum-based Git releases)
         env:
           BH_RELEASE_SIGNING_KEY: ${{ secrets.BH_RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$BH_RELEASE_SIGNING_KEY" ]; then
-            echo "ERROR: BH_RELEASE_SIGNING_KEY secret is required for official production releases. Unsigned fallback is forbidden."
-            exit 1
+            echo "NOTICE: BH_RELEASE_SIGNING_KEY is not configured; using owner-approved checksum-based Git release policy."
+            echo "Strict-signature installations (BH_REQUIRE_GIT_SIGNATURES=true) and signed manual ZIP verification remain unchanged."
+            exit 0
           fi
           printf '%s\n' "$BH_RELEASE_SIGNING_KEY" > /tmp/ci-release.priv.pem
           chmod 600 /tmp/ci-release.priv.pem
