@@ -1,0 +1,17 @@
+{
+  "version": "1.1.14",
+  "channel": "stable",
+  "releasedAt": "2027-01-01",
+  "summary": "Removes manual 64-character installation token entry and replaces it with automatic atomic first-owner session locking, plus early OpenLiteSpeed log/stderr.log initialization and fast keep-alive socket close on bootstrap handoff.",
+  "highlights": [
+    "Removed the manual 64-character setup token input and Verify Ownership UI from the browser installation wizard.",
+    "Added automatic exclusive first-owner session locking (bh_install_session + atomic install-session.json creation with HTTP 403 blocking for unauthorized or concurrent browsers).",
+    "Preserved CSRF verification, same-origin checks, permanent installer lock after completion, and Ed25519 bootstrap manifest verification.",
+    "Added synchronous early log/stderr.log creation (append-only, never truncates existing logs) and instant keep-alive socket cleanup before bootstrap-to-CMS handoff to prevent OLSPanel 503 issues."
+  ],
+  "compatibility": {
+    "node": ">=24 <27",
+    "databases": ["mariadb", "mysql", "sqlite"],
+    "previousSupportedVersion": "1.1.13"
+  }
+}
