@@ -127,7 +127,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     assert.equal(loginPost.statusCode, 302);
     const authCookies = { ...loginCookies, ...parseCookies(loginPost.headers['set-cookie']) };
 
-    // 3. Missing trusted key behavior in Update Center
+    // 3. v1.1.17 pre-trusts the official BasketHunt Ed25519 key out of the box (no manual setup warning)
     process.env.NODE_ENV = 'production';
     const updatesPageNoKey = await app.inject({
       method: 'GET',
@@ -135,10 +135,9 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
       headers: { cookie: cookieHeader(authCookies) },
     });
     assert.equal(updatesPageNoKey.statusCode, 200);
-    assert.match(updatesPageNoKey.body, /Update security configuration is required/);
-    assert.match(updatesPageNoKey.body, /Configure Update Keys/);
+    assert.match(updatesPageNoKey.body, /Official update signature verification is active/);
 
-    // Build a signed package with keyPair1 and verify it is REJECTED while no key is configured
+    // Build a signed package with untrusted keyPair1 and verify it is REJECTED
     const srcRelDir = createTempDir('bh-rel-src-');
     fs.mkdirSync(path.join(srcRelDir, 'src', 'core'), { recursive: true });
     fs.writeFileSync(path.join(srcRelDir, 'src', 'core', 'constants.js'), `export const CMS_VERSION = '1.0.1';\n`);
@@ -155,7 +154,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
 
     await assert.rejects(
       () => ctx.updateEngine.inspectAndStagePackage(signedZip1, 'pkg-1.0.1.zip'),
-      /No trusted Ed25519 public key configured/i
+      /Signature verification failed|No trusted Ed25519 public key configured/i
     );
 
     // Also verify dev key is rejected in production mode
@@ -261,7 +260,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
       url: '/super-admin/updates',
       headers: { cookie: cookieHeader(authCookies) },
     });
-    assert.match(updatesPageActive.body, /Update signature verification is active/);
+    assert.match(updatesPageActive.body, /Official update signature verification is active/);
 
     // Signed update package with keyPair1 is now ACCEPTED!
     const staged = await ctx.updateEngine.inspectAndStagePackage(signedZip1, 'pkg-1.0.1.zip');
@@ -289,7 +288,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     instance = await createCmsApp({ appRoot, consoleLogging: false, skipAutoReload: true });
     app = instance.app;
     ctx = instance.ctx;
-    assert.equal(ctx.updateTrustStore.getStatusSummary().activeCount, 1);
+    assert.equal(ctx.updateTrustStore.getStatusSummary().activeCount, 2); // 1 embedded official key + 1 dashboard key
 
     // 6. Unauthorized non-super-admin rejection
     const db = ctx.dbManager.get();
@@ -338,14 +337,14 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
     });
     const secCsrf2 = extractCsrfFromHtml(secPage2.body);
 
-    // Block revoking the last active key via standard revoke
-    const blockRevokeLast = await app.inject({
+    // Embedded official key cannot be revoked via dashboard API
+    const blockRevokeOfficial = await app.inject({
       method: 'POST',
-      url: `/super-admin/settings/update-security/keys/${keyPair1.keyId}/revoke`,
+      url: `/super-admin/settings/update-security/keys/b347a3fb2b502c2c/revoke`,
       headers: { cookie: cookieHeader(authCookies2), accept: 'application/json' },
       payload: { _csrf: secCsrf2, reason: 'Accidental', confirm_password: 'OwnerPassword123!' },
     });
-    assert.equal(blockRevokeLast.statusCode, 409);
+    assert.ok([400, 404, 409].includes(blockRevokeOfficial.statusCode), `Expected official key revoke to be rejected, got ${blockRevokeOfficial.statusCode}`);
 
     // Rotate keyPair1 -> keyPair2 (revoking keyPair1)
     const rotateRes = await app.inject({
@@ -414,7 +413,7 @@ test('Update Security: Ed25519 key validation, dashboard management, rotation, r
       },
     });
     assert.equal(validMfa.statusCode, 200);
-    assert.equal(ctx.updateTrustStore.getStatusSummary().status, 'Revoked');
+    assert.equal(ctx.updateTrustStore.getStatusSummary().activeCount, 1); // Official embedded key remains active
 
     await app.close();
   } finally {

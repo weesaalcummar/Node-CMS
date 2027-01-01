@@ -643,8 +643,8 @@ async function run() {
         ]);
       }
 
-      // Now upload ACTUAL signed CMS v${NEXT_VER} update ZIP through real Chromium Update Center!
-      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      // Now upload ACTUAL signed CMS v${NEXT_VER} update ZIP through real Chromium Update Center (Manual Upload tab)!
+      await page.goto(`${baseUrl}/super-admin/updates?tab=manual`, { waitUntil: 'networkidle' });
       await page.setInputFiles('form[hx-post="/super-admin/updates/upload"] input[type="file"]', coreZip119);
       await page.locator('form[hx-post="/super-admin/updates/upload"] button[type="submit"]').click();
       await page.locator('#update-stage-area .bh-alert-error').waitFor({ state: 'visible', timeout: 15000 });
