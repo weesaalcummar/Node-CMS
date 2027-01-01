@@ -1,32 +1,33 @@
 {
-  "version": "1.1.9",
-  "releaseDate": "2026-12-31",
-  "releaseTitle": "Enterprise Audit, Streaming Backups, Plugin Runtime & Zero-Install Production Distribution",
+  "version": "1.1.10",
+  "releaseDate": "2027-01-01",
+  "releaseTitle": "Release Signing, Dedicated Vault Key, Single-File Bootstrap & Performance Optimization",
   "releaseType": "Minor",
-  "summary": "Delivers the full Phase 2-5.6 enterprise consolidation: request-safe transactions, atomic job claims with fencing tokens, unified update/maintenance recovery, Ed25519 compiled Plugin Center & SDK v1.0, chunked AES-256-GCM BHE2 streaming backups with dedicated MVCC/WAL snapshots, strict CSP compliance, responsive UI fixes, approved login & 200px sidebar polish, and zero-install Linux x64 production packaging with empty log/stderr.log.",
+  "summary": "Delivers full Phase 6.1-6.6 enterprise hardening: single-source version synchronization, stationary fixed admin header, compact mobile UI, zero external default branding assets with strict CSP, local Ed25519 full-tree release signing and verification, automatic dedicated vault.key migration with durable SIGKILL crash recovery, standalone single-file app.cjs bootstrap installer, and validated private GitHub PAT distribution against weesaalcummar/Node-CMS.",
   "newFeatures": [
-    "Compiled ZIP Plugin Center & SDK v1.0 with Ed25519 publisher trust, granular tenant-scoped RBAC, isolated migrations, and automatic failure recovery.",
-    "Streaming NDJSON v2.0 backup and restoration engine with chunked AES-256-GCM (BHE2) encryption and dedicated consistent snapshot connections.",
-    "Zero-install production distribution bundling Linux x64 production node_modules and 0-byte log/stderr.log."
+    "Standalone single-file app.cjs bootstrap installer (~33 KB, built-in Node.js modules only) supporting private GitHub PAT auth via hosting environment or protected config file, Ed25519 signature verification, safe POSIX ustar tar.gz extraction, live browser progress page, and zero-redownload offline restarts.",
+    "Local Ed25519 production release signing utility (tools/sign-production-release.mjs) covering BUILD-INFO.json (RELEASE-SIGNATURE.sig) and full-tree RELEASE-CHECKSUMS.sha256 (RELEASE-CHECKSUMS.sig) with bundled-dependency signing safeguards.",
+    "Automatic dedicated vault.key (0600) provisioning and transactional migration from legacy sessionSecret encryption with fsync-backed vault.key.pending crash recovery."
   ],
   "improvements": [
-    "Approved 165px centered login logo and 'Sign in to continue' (18px, weight 400) heading while preserving 200px dark sidebar hierarchy.",
-    "133/133 strict 19x7 responsive frontend checks passing with zero horizontal overflow, zero clipped controls, and zero CSP violations.",
-    "Sustained 900s and 1800s authenticated mixed-workload stability verified with 9.38M requests, 0 failures, and prompt idle memory recovery.",
-    "Isolated streaming backup memory verified at 105.1/130.1 MiB (100K) and 214.6/262.6 MiB (1M) peak RSS without forced GC."
+    "Eliminated default external logo dependencies using locally bundled fingerprinted SVG assets and tightened CSP img-src to 'self' data:.",
+    "Stationary position: fixed admin shell (0.00px drift), 200px dark sidebar, compact mobile account popover, and 16px mobile inputs.",
+    "Vault KEK caching, constant-time dummy password verification, and split indexed rate-limit queries.",
+    "1800s sustained authenticated stability verified at 6.2M requests, 0 failures, and prompt idle memory recovery (215.92 MB RSS / 31.95 MB heap)."
   ],
   "bugFixes": [
-    "Fixed 1024x768 horizontal overflow and <=1120px topbar spacing.",
-    "Eliminated inline event handlers in favor of strict-CSP delegated listeners.",
-    "Fixed dedicated snapshot transaction isolation and real SIGKILL crash-to-app.cjs auto-recovery."
+    "Fixed vault migration SIGKILL crash window after db.commit() and before key rename via durable vault.key.pending journal.",
+    "Fixed retired /settings/update-security/validate URL in Update Security Validate Key action (now canonical /super-admin/settings/update-security/validate).",
+    "Fixed concurrent restoration test race assumption (STR-11 50/50) and keep-alive shutdown hang in PW-01..40 (40/40).",
+    "Fixed prepare-production-tree.mjs flag parsing (--bundle-deps=true) and added required production dependency inventory checks."
   ],
   "securityImprovements": [
-    "Strict trusted-proxy IP resolution and same-origin validation.",
-    "Mandatory HTTP denial of log/stderr.log and persistent log preservation across updates.",
+    "Full-tree RELEASE-CHECKSUMS.sig verification in GitReleaseService rejecting tampered, symlinked, or unexpected unsigned files.",
+    "Bootstrap installer strips Authorization headers on cross-origin redirects and refuses to embed private keys or GitHub PATs.",
     "Zero production dependency vulnerabilities (npm audit --omit=dev)."
   ],
   "minCompatibleVersion": "1.1.4",
   "cumulativeUpgradeSupported": true,
   "restartRequired": true,
-  "migrationRequired": true
+  "migrationRequired": false
 }

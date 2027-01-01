@@ -1,5 +1,4 @@
 import { formatBytes } from '../utilities/format.js';
-import { SecretsVaultService } from './crypto-vault.js';
 export const DEFAULT_MEDIA_OPTIMIZATION_POLICY = {
     webpEnabled: true,
     compressionQuality: 82,
@@ -16,7 +15,7 @@ export const DEFAULT_MEDIA_OPTIMIZATION_POLICY = {
 const POLICY_SETTING_KEY = 'media_optimization_policy';
 const VISION_SECRET_NAME = 'media.vision.api_key';
 function getVault(ctx) {
-    return new SecretsVaultService(() => ctx.dbManager.get(), () => ctx.configStore.get()?.sessionSecret || 'baskethunt-vault-fallback');
+    return ctx.vault;
 }
 export async function getMediaOptimizationPolicy(ctx) {
     const db = ctx.dbManager.get();

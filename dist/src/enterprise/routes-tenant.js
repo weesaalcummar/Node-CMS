@@ -21,7 +21,10 @@ export function registerTenantAdminRoutes(app, ctx) {
         const session = req.cmsSession;
         const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
         const tenantId = enterprise.activeTenant.tenant_id;
-        if (!(await assertTenantAccess(ctx, session.adminId, session.role, tenantId))) {
+        const hasTenantAccess = session.role === 'super_admin'
+            ? await assertTenantAccess(ctx, session.adminId, session.role, tenantId)
+            : enterprise.authorizedTenants.some((t) => t.tenant_id === tenantId && t.status === 'active');
+        if (!hasTenantAccess) {
             return reply.code(403).view('errors/error.njk', {
                 title: 'Access Denied',
                 statusCode: 403,

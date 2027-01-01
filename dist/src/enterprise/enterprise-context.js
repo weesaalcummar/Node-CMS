@@ -156,10 +156,10 @@ function brandingSlotActive(ctx, tenantId, fileId, ref) {
         return true;
     return brandingFileExists(ctx, tenantId, ref);
 }
-async function resolveTenantBrandingRow(ctx, tenantId) {
+async function resolveTenantBrandingResolved(ctx, tenantId) {
     const cacheKey = `${ctx.paths.appRoot}:${tenantId}`;
     const hit = brandingRowCache.get(cacheKey);
-    if (hit !== undefined || brandingRowCache.has(cacheKey)) {
+    if (hit !== undefined) {
         return hit;
     }
     const db = ctx.dbManager.get();
@@ -192,8 +192,14 @@ async function resolveTenantBrandingRow(ctx, tenantId) {
             row = fallbackRes.rows[0];
         }
     }
-    brandingRowCache.set(cacheKey, row, CONTEXT_CACHE_TTL_MS);
-    return row;
+    const resolved = {
+        row,
+        hasHeader: Boolean(row && brandingSlotActive(ctx, tenantId, row.header_logo_file_id, row.header_logo_ref)),
+        hasCollapse: Boolean(row && brandingSlotActive(ctx, tenantId, row.collapse_logo_file_id, row.collapse_logo_ref)),
+        hasFavicon: Boolean(row && brandingSlotActive(ctx, tenantId, row.favicon_file_id, row.favicon_ref)),
+    };
+    brandingRowCache.set(cacheKey, resolved, CONTEXT_CACHE_TTL_MS);
+    return resolved;
 }
 export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
     const defaultState = {
@@ -204,7 +210,7 @@ export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
         header_logo_ref: null,
         collapse_logo_ref: null,
         favicon_ref: null,
-        headerLogoUrl: 'https://images.baskethunt.com/web-logo.png',
+        headerLogoUrl: cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
         collapseLogoUrl: cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
         faviconUrl: cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
         hasCustomHeaderLogo: false,
@@ -214,14 +220,12 @@ export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
     if (!ctx.configStore.isInstalled() || !ctx.dbManager.isConnected()) {
         return defaultState;
     }
-    const primaryId = primaryTenantIdOverride ?? (await getPrimaryTenantId(ctx.dbManager.get()));
-    const row = await resolveTenantBrandingRow(ctx, primaryId);
+    const primaryId = primaryTenantIdOverride ??
+        (await cachedEnterpriseQuery(`${ctx.paths.appRoot}:primary_tenant_id`, () => getPrimaryTenantId(ctx.dbManager.get())));
+    const { row, hasHeader, hasCollapse, hasFavicon } = await resolveTenantBrandingResolved(ctx, primaryId);
     if (!row)
         return defaultState;
     const versionTag = encodeURIComponent(row.updated_at || '1');
-    const hasHeader = brandingSlotActive(ctx, primaryId, row.header_logo_file_id, row.header_logo_ref);
-    const hasCollapse = brandingSlotActive(ctx, primaryId, row.collapse_logo_file_id, row.collapse_logo_ref);
-    const hasFavicon = brandingSlotActive(ctx, primaryId, row.favicon_file_id, row.favicon_ref);
     const headerRef = hasHeader ? (row.header_logo_file_id || row.header_logo_ref || null) : null;
     const collapseRef = hasCollapse ? (row.collapse_logo_file_id || row.collapse_logo_ref || null) : null;
     const faviconRef = hasFavicon ? (row.favicon_file_id || row.favicon_ref || null) : null;
@@ -233,7 +237,7 @@ export async function getPublicPrimaryBranding(ctx, primaryTenantIdOverride) {
         header_logo_ref: headerRef,
         collapse_logo_ref: collapseRef,
         favicon_ref: faviconRef,
-        headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : 'https://images.baskethunt.com/web-logo.png',
+        headerLogoUrl: hasHeader ? `/branding/public/header_logo?v=${versionTag}&variant=header_logo` : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
         collapseLogoUrl: hasCollapse ? `/branding/public/collapse_logo?v=${versionTag}&variant=collapse_logo` : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
         faviconUrl: hasFavicon ? `/branding/public/favicon?v=${versionTag}` : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
         hasCustomHeaderLogo: hasHeader,
@@ -288,12 +292,9 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
         }),
     ]);
     const activeTenantId = tenantInfo.activeTenant.tenant_id;
-    const brandingRow = await resolveTenantBrandingRow(ctx, activeTenantId);
+    const { row: brandingRow, hasHeader, hasCollapse, hasFavicon } = await resolveTenantBrandingResolved(ctx, activeTenantId);
     const versionTag = encodeURIComponent(brandingRow?.updated_at || '1');
     const encodedTenant = encodeURIComponent(activeTenantId);
-    const hasHeader = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.header_logo_file_id, brandingRow.header_logo_ref));
-    const hasCollapse = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.collapse_logo_file_id, brandingRow.collapse_logo_ref));
-    const hasFavicon = Boolean(brandingRow && brandingSlotActive(ctx, activeTenantId, brandingRow.favicon_file_id, brandingRow.favicon_ref));
     const headerRef = hasHeader ? (brandingRow?.header_logo_file_id || brandingRow?.header_logo_ref || null) : null;
     const collapseRef = hasCollapse ? (brandingRow?.collapse_logo_file_id || brandingRow?.collapse_logo_ref || null) : null;
     const faviconRef = hasFavicon ? (brandingRow?.favicon_file_id || brandingRow?.favicon_ref || null) : null;
@@ -307,13 +308,13 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
         favicon_ref: faviconRef,
         headerLogoUrl: hasHeader
             ? `/branding/assets/${encodedTenant}/header_logo?v=${versionTag}&variant=header_logo`
-            : 'https://images.baskethunt.com/web-logo.png',
+            : cmsAssetUrl(ctx.paths, 'images/baskethunt-wordmark.svg'),
         collapseLogoUrl: hasCollapse
             ? `/branding/assets/${encodedTenant}/collapse_logo?v=${versionTag}&variant=collapse_logo`
             : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
         faviconUrl: hasFavicon
             ? `/branding/assets/${encodedTenant}/favicon?v=${versionTag}`
-            : cmsAssetUrl(ctx.paths, 'images/logo-mark.svg'),
+            : cmsAssetUrl(ctx.paths, 'images/site-icon.svg'),
         hasCustomHeaderLogo: hasHeader,
         hasCustomCollapseLogo: hasCollapse,
         hasCustomFavicon: hasFavicon,
@@ -324,29 +325,40 @@ async function buildEnterpriseViewDataInternal(req, ctx, overridePanel) {
     let directoryApps = [];
     try {
         let meta;
-        try {
-            const adminMeta = await db.query(`SELECT avatar_ref, avatar_file_id, mfa_enabled, oidc_provider, directory_apps_json, updated_at
+        if (session.adminMetaLoaded) {
+            meta = {
+                avatar_ref: session.avatarRef ?? null,
+                avatar_file_id: session.avatarFileId ?? null,
+                mfa_enabled: session.mfaEnabled ? 1 : 0,
+                oidc_provider: session.oidcProvider ?? null,
+                directory_apps_json: session.directoryAppsJson ?? null,
+                updated_at: session.adminUpdatedAt || '1',
+            };
+        }
+        else
+            try {
+                const adminMeta = await db.query(`SELECT avatar_ref, avatar_file_id, mfa_enabled, oidc_provider, directory_apps_json, updated_at
            FROM ${db.table('administrators')}
           WHERE id = ?
           LIMIT 1`, [session.adminId]);
-            meta = adminMeta.rows[0];
-        }
-        catch {
-            try {
-                const adminMeta = await db.query(`SELECT avatar_ref, mfa_enabled, oidc_provider, directory_apps_json, updated_at
-             FROM ${db.table('administrators')}
-            WHERE id = ?
-            LIMIT 1`, [session.adminId]);
                 meta = adminMeta.rows[0];
             }
             catch {
-                const adminMeta = await db.query(`SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
+                try {
+                    const adminMeta = await db.query(`SELECT avatar_ref, mfa_enabled, oidc_provider, directory_apps_json, updated_at
              FROM ${db.table('administrators')}
             WHERE id = ?
             LIMIT 1`, [session.adminId]);
-                meta = adminMeta.rows[0];
+                    meta = adminMeta.rows[0];
+                }
+                catch {
+                    const adminMeta = await db.query(`SELECT avatar_ref, mfa_enabled, oidc_provider, updated_at
+             FROM ${db.table('administrators')}
+            WHERE id = ?
+            LIMIT 1`, [session.adminId]);
+                    meta = adminMeta.rows[0];
+                }
             }
-        }
         if (meta) {
             adminMfaEnabled = Boolean(meta.mfa_enabled);
             adminOidcProvider = meta.oidc_provider || null;

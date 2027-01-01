@@ -691,7 +691,7 @@
           self.validating = true;
           self.validated = null;
           self.validationError = '';
-          fetch('/settings/update-security/validate', {
+          fetch('/super-admin/settings/update-security/validate', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

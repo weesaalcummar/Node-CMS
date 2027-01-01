@@ -25,7 +25,7 @@
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
     <a href="{% if panelMode == 'tenant_admin' %}/admin/users{% else %}/super-admin{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
       <span class="bh-brand-box bh-brand-box-expanded">
-        <img referrerpolicy="no-referrer" data-fallback-src="{{ cmsAsset('images/baskethunt-wordmark.svg') }}" src="{{ activeBranding.headerLogoUrl if activeBranding else 'https://images.baskethunt.com/web-logo.png' }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
+        <img decoding="async" width="165" height="32" data-fallback-src="{{ cmsAsset('images/baskethunt-wordmark.svg') }}" src="{{ activeBranding.headerLogoUrl if activeBranding else cmsAsset('images/baskethunt-wordmark.svg') }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
       </span>
       <span class="bh-brand-box bh-brand-box-mini">
         <img src="{{ activeBranding.collapseLogoUrl if activeBranding else cmsAsset('images/logo-mark.svg') }}" alt="{{ siteName or 'BH' }}" class="bh-brand-mini" />
@@ -430,7 +430,7 @@
   {# Slide-Over Account Drawer #}
   {% if session %}
   <div class="bh-drawer-backdrop" x-show="accountDrawerOpen" x-cloak x-transition.opacity.duration.150ms @click="accountDrawerOpen = false"></div>
-  <aside class="bh-account-drawer" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" aria-label="Account drawer">
+  <aside class="bh-account-drawer" role="dialog" aria-modal="true" x-show="accountDrawerOpen" x-cloak x-transition:enter="bh-slide-enter" x-transition:leave="bh-slide-leave" @keydown.escape.window="accountDrawerOpen = false" aria-label="Account menu">
     <div class="bh-drawer-head">
       <div class="bh-drawer-user">
         <div class="bh-drawer-avatar">

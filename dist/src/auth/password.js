@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 64;
+const DUMMY_SALT = '00000000000000000000000000000000';
+const DUMMY_EXPECTED = Buffer.alloc(KEY_LENGTH, 0);
 function scryptPromise(password, salt, keylen, options) {
     return new Promise((resolve, reject) => {
         crypto.scrypt(password, salt, keylen, options, (err, derivedKey) => {
@@ -10,6 +12,20 @@ function scryptPromise(password, salt, keylen, options) {
                 resolve(derivedKey);
         });
     });
+}
+/**
+ * Constant-work dummy scrypt verification used when an email does not exist,
+ * preventing timing-based account enumeration while preserving identical work factors.
+ */
+export async function verifyDummyPassword(password) {
+    try {
+        const derived = await scryptPromise(String(password || '').slice(0, 256), DUMMY_SALT, KEY_LENGTH, SCRYPT_PARAMS);
+        crypto.timingSafeEqual(derived, DUMMY_EXPECTED);
+    }
+    catch {
+        // Always return false
+    }
+    return false;
 }
 export async function hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');

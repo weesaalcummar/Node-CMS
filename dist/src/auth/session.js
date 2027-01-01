@@ -39,23 +39,38 @@ export class SessionService {
         const sessionsTbl = db.table('sessions');
         const adminsTbl = db.table('administrators');
         let res;
+        let adminMetaLoaded = false;
         try {
             res = await db.query(`SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
                 s.oidc_id_token, s.active_tenant_id, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
-                a.email, a.full_name, a.role, a.status
+                a.email, a.full_name, a.role, a.status,
+                a.avatar_ref, a.avatar_file_id, COALESCE(a.mfa_enabled, 0) AS mfa_enabled,
+                a.oidc_provider, a.directory_apps_json, a.updated_at AS admin_updated_at
            FROM ${sessionsTbl} s
            JOIN ${adminsTbl} a ON a.id = s.admin_id
           WHERE s.id = ?
           LIMIT 1`, [idHash]);
+            adminMetaLoaded = true;
         }
         catch {
-            res = await db.query(`SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
-                s.oidc_id_token, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
-                a.email, a.full_name, a.role, a.status
-           FROM ${sessionsTbl} s
-           JOIN ${adminsTbl} a ON a.id = s.admin_id
-          WHERE s.id = ?
-          LIMIT 1`, [idHash]);
+            try {
+                res = await db.query(`SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
+                  s.oidc_id_token, s.active_tenant_id, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
+                  a.email, a.full_name, a.role, a.status
+             FROM ${sessionsTbl} s
+             JOIN ${adminsTbl} a ON a.id = s.admin_id
+            WHERE s.id = ?
+            LIMIT 1`, [idHash]);
+            }
+            catch {
+                res = await db.query(`SELECT s.id, s.admin_id, s.csrf_token, s.ip_address, s.user_agent, s.reauth_verified_at,
+                  s.oidc_id_token, s.expires_at, s.created_at, s.last_seen_at, s.revoked_at,
+                  a.email, a.full_name, a.role, a.status
+             FROM ${sessionsTbl} s
+             JOIN ${adminsTbl} a ON a.id = s.admin_id
+            WHERE s.id = ?
+            LIMIT 1`, [idHash]);
+            }
         }
         const row = res.rows[0];
         if (!row)
@@ -87,6 +102,17 @@ export class SessionService {
             expiresAt: row.expires_at,
             createdAt: row.created_at,
             lastSeenAt: row.last_seen_at,
+            ...(adminMetaLoaded
+                ? {
+                    adminMetaLoaded: true,
+                    avatarRef: row.avatar_ref ?? null,
+                    avatarFileId: row.avatar_file_id ?? null,
+                    mfaEnabled: Boolean(row.mfa_enabled),
+                    oidcProvider: row.oidc_provider ?? null,
+                    directoryAppsJson: row.directory_apps_json ?? null,
+                    adminUpdatedAt: row.admin_updated_at || '',
+                }
+                : {}),
         };
     }
     async setActiveTenant(sessionIdHash, tenantId) {
