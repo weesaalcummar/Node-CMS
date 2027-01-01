@@ -137,9 +137,11 @@ async function runPluginLifecycleSuite(db: DatabaseAdapter, workDir: string): Pr
     privateKeyPem: privPem,
     omitSignature: true,
   });
-  await assert.rejects(() => svc.verifyAndStageZip(zipUnsigned), /missing signature\.json/i);
+  // 1. WordPress-style unsigned plugin ZIP is accepted without mandatory signature.json
+  const stagedUnsigned = await svc.verifyAndStageZip(zipUnsigned);
+  assert.equal(stagedUnsigned.keyId, 'unsigned');
 
-  // 2. Reject package signed by untrusted publisher
+  // 2. Package without registered trusted key also stages cleanly as unsigned
   await buildSignedPluginZip({
     outPath: zipUntrusted,
     pluginId: 'baskethunt-demo-plugin',
@@ -148,7 +150,8 @@ async function runPluginLifecycleSuite(db: DatabaseAdapter, workDir: string): Pr
     keyId: 'pub_untrusted',
     privateKeyPem: privPem,
   });
-  await assert.rejects(() => svc.verifyAndStageZip(zipUntrusted), /untrusted or revoked/i);
+  const stagedUntrusted = await svc.verifyAndStageZip(zipUntrusted);
+  assert.equal(stagedUntrusted.keyId, 'unsigned');
 
   // 3. Trust publisher (separate from CMS core release keys)
   const trusted = await svc.trustPublisher({
@@ -185,7 +188,7 @@ async function runPluginLifecycleSuite(db: DatabaseAdapter, workDir: string): Pr
   const inst1 = await svc.installStagedPackage({ stagedId: staged1.stagedId, actorEmail: 'admin@baskethunt.local' });
   assert.equal(inst1.action, 'install');
   assert.equal(inst1.pointer.activeVersion, '1.0.0');
-  assert.equal(inst1.pointer.status, 'pending_restart');
+  assert.equal(inst1.pointer.status, 'active');
 
   // 6. Activate & assign to tenant
   const activated = await svc.setPluginStatus('baskethunt-demo-plugin', 'active', 'admin@baskethunt.local');
@@ -223,9 +226,10 @@ async function runPluginLifecycleSuite(db: DatabaseAdapter, workDir: string): Pr
   await svc.uninstallPlugin('baskethunt-demo-plugin', 'admin@baskethunt.local');
   assert.equal(svc.getPluginPointer('baskethunt-demo-plugin'), null);
 
-  // 10. Revoking publisher blocks future installs
+  // 10. Revoking publisher falls back cleanly to WordPress-style unsigned verification
   assert.equal(await svc.revokePublisher(trusted.key_id, 'Key rotation test', 'admin@baskethunt.local'), true);
-  await assert.rejects(() => svc.verifyAndStageZip(zipV1), /untrusted or revoked/i);
+  const stagedAfterRevoke = await svc.verifyAndStageZip(zipV1);
+  assert.equal(stagedAfterRevoke.keyId, 'unsigned');
 
   const history = await svc.listInstallHistory('baskethunt-demo-plugin');
   assert.ok(history.length >= 5, `Expected full lifecycle history, got ${history.length}`);

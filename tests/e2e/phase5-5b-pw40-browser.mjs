@@ -156,6 +156,7 @@ async function runSingleInstallation(browser, installNum) {
       COOKIE_SECURE: 'false',
       BH_APP_ROOT: appRoot,
       BH_ALLOW_SQLITE_TEST: 'true',
+      BH_DISABLE_PLUGIN_AUTO_RELOAD: 'true',
       BH_REQUIRE_INSTALL_TOKEN: 'false',
     },
     stdio: ['ignore', 'pipe', 'pipe'],

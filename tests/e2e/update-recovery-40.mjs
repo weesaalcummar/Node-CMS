@@ -144,7 +144,7 @@ async function run() {
       packageType: 'core-update',
       version,
       minimumVersion: opts.minVersion || '1.0.0',
-      maximumVersion: opts.maxVersion || '1.9.9',
+      maximumVersion: opts.maxVersion || '9.9.9',
       minimumNodeVersion: opts.minNode || '20.0.0',
       supportedDrivers: ['mariadb', 'sqlite'],
       requiresBackup: true,
@@ -212,7 +212,7 @@ async function run() {
     const badSigZip = await makeReleaseZip(NEXT_VER, { wrongKey: true });
     const unsignedZip = await makeReleaseZip(NEXT_VER, { signed: false });
     const corruptZip = await makeReleaseZip(NEXT_VER, { corrupt: true });
-    const incompatZip = await makeReleaseZip(NEXT_VER, { minVersion: '2.0.0', maxVersion: '3.0.0' });
+    const incompatZip = await makeReleaseZip(NEXT_VER, { minVersion: '9.0.0', maxVersion: '9.9.9' });
     let stagedValid = null;
 
     // ===== UPD-01 .. UPD-20 =====
@@ -386,7 +386,7 @@ async function run() {
       const stagedIncompat = await ctx.updateEngine.inspectAndStagePackage(incompatZip, 'incompat.zip');
       assert.equal(stagedIncompat.compatibility.compatible, false);
       await assert.rejects(() => ctx.updateEngine.startUpdateJob(stagedIncompat.stagedId, 'admin@p54.local'));
-      return `Blocked incompatible package (min CMS 2.0.0): ${stagedIncompat.compatibility.reasons.join('; ')}`;
+      return `Blocked incompatible package (min CMS 9.0.0): ${stagedIncompat.compatibility.reasons.join('; ')}`;
     });
 
     await runCase('UPD-14', 'Incompatible plugin rejection', async () => {

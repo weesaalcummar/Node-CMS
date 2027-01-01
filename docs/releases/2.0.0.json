@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "releaseDate": "2027-01-02",
+  "channel": "stable",
+  "minCompatibleVersion": "1.0.0",
+  "cumulativeUpgradeSupported": true,
+  "title": "BasketHunt Enterprise CMS v2.0.0 — TOTP QR Code Setup Modal & Final Consolidated Release",
+  "highlights": [
+    "Added server-side SVG QR code generation (data:image/svg+xml;base64, CSP-safe, zero external network calls) for RFC 6238 TOTP Two-Factor Authentication.",
+    "Replaced inline pending MFA setup with a clean pop-up modal opened via Configure TOTP, showing the QR code, collapsible manual Base32 secret with copy button, 6-digit verification input, and Verify and Activate button.",
+    "Added POST /profile/mfa/cancel and cleared abandoned pending MFA setup cookies on page load so closing the modal or refreshing returns cleanly to Not Configured.",
+    "Includes all unified release pointer, deterministic singleton supervisor, backward-compatible standalone recovery, zero-config HTTPS GitHub updates, and enterprise hardening from v1.1.13 through v1.1.19."
+  ],
+  "breakingChanges": [],
+  "databaseMigrations": []
+}

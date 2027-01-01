@@ -44,6 +44,7 @@ import {
   buildOtpAuthUri,
   consumeRecoveryCode,
   generateBase32Secret,
+  generateQrCodeDataUrl,
   generateRecoveryCodes,
   hashRecoveryCode,
   verifyTotpCode,
@@ -759,17 +760,16 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       }
     }
 
-    const pendingMfaSetup = readEncryptedCookie<{ adminId: number; secretBase32: string; otpAuthUri: string; createdAt: number }>(
+    // Clear any abandoned pending TOTP setup on page load so refreshing always returns
+    // cleanly to "Not Configured" rather than leaving the card stuck awaiting verification.
+    const existingPendingMfa = readEncryptedCookie<{ adminId: number; secretBase32: string; otpAuthUri: string; createdAt: number }>(
       req,
       ctx,
       MFA_SETUP_COOKIE
     );
-    const activePendingMfa =
-      pendingMfaSetup &&
-      pendingMfaSetup.adminId === session.adminId &&
-      Date.now() - pendingMfaSetup.createdAt < 15 * 60 * 1000
-        ? pendingMfaSetup
-        : null;
+    if (existingPendingMfa) {
+      clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+    }
 
     const newRecoveryCodes = readEncryptedCookie<string[]>(req, ctx, MFA_RECOVERY_FLASH_COOKIE);
     if (newRecoveryCodes) {
@@ -784,9 +784,9 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       avatar_saved: 'Profile photo updated.',
       avatar_reset: 'Profile photo removed; initials badge restored.',
       security_saved: 'Security & privacy preferences saved.',
-      mfa_started: 'Authenticator secret generated. Enter the 6-digit code below to activate TOTP MFA.',
       mfa_enabled: 'TOTP Two-Factor Authentication is now enabled. Store your recovery codes safely.',
       mfa_disabled: 'TOTP Two-Factor Authentication has been disabled.',
+      mfa_cancelled: 'TOTP setup was cancelled. Your account remains unchanged.',
     };
 
     return reply.view('dashboard/profile.njk', {
@@ -797,7 +797,6 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       ...enterprise,
       adminProfile: adminRow,
       securityPrefs,
-      pendingMfa: activePendingMfa,
       newRecoveryCodes,
       csrfToken: session.csrfToken,
       siteName: ctx.configStore.get()?.siteName || PRODUCT_NAME,
@@ -1017,6 +1016,7 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       accountEmail: session.email,
       secretBase32,
     });
+    const qrDataUrl = await generateQrCodeDataUrl(otpAuthUri);
 
     setEncryptedCookie(
       req,
@@ -1031,13 +1031,42 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       },
       900
     );
-    return reply.redirect(`${profileBase(req)}?` + 'status=mfa_started#mfa');
+
+    const wantsJson =
+      String(req.headers.accept || '').includes('application/json') ||
+      req.headers['x-requested-with'] === 'fetch';
+    if (wantsJson) {
+      return reply.header('Cache-Control', 'no-store').send({
+        ok: true,
+        secretBase32,
+        otpAuthUri,
+        qrDataUrl,
+      });
+    }
+    return reply.redirect(`${profileBase(req)}#mfa`);
+  });
+
+  app.post('/profile/mfa/cancel', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    clearTempCookie(req, reply, MFA_SETUP_COOKIE);
+    const wantsJson =
+      String(req.headers.accept || '').includes('application/json') ||
+      req.headers['x-requested-with'] === 'fetch';
+    if (wantsJson) {
+      return reply.header('Cache-Control', 'no-store').send({ ok: true });
+    }
+    return reply.redirect(`${profileBase(req)}?status=mfa_cancelled#mfa`);
   });
 
   app.post('/profile/mfa/confirm', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     const session = req.cmsSession!;
     requireValidCsrf(req, session.csrfToken);
+    const wantsJson =
+      String(req.headers.accept || '').includes('application/json') ||
+      req.headers['x-requested-with'] === 'fetch';
 
     const pending = readEncryptedCookie<{ adminId: number; secretBase32: string; createdAt: number }>(
       req,
@@ -1045,13 +1074,17 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       MFA_SETUP_COOKIE
     );
     if (!pending || pending.adminId !== session.adminId || Date.now() - pending.createdAt > 15 * 60 * 1000) {
-      return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('MFA setup session expired. Click Start MFA Setup again.') + '#mfa');
+      const msg = 'MFA setup session expired. Click Configure TOTP to start again.';
+      if (wantsJson) return reply.code(400).send({ ok: false, error: msg, expired: true });
+      return reply.redirect(`${profileBase(req)}?error=${encodeURIComponent(msg)}#mfa`);
     }
 
     const body = (req.body || {}) as Record<string, string>;
     const code = String(body.totp_code || '').trim();
     if (!verifyTotpCode(pending.secretBase32, code)) {
-      return reply.redirect(`${profileBase(req)}?` + 'error=' + encodeURIComponent('The 6-digit authenticator code did not match. Check device clock and try again.') + '#mfa');
+      const msg = 'The 6-digit authenticator code did not match. Check your device clock and try again.';
+      if (wantsJson) return reply.code(400).send({ ok: false, error: msg });
+      return reply.redirect(`${profileBase(req)}?error=${encodeURIComponent(msg)}#mfa`);
     }
 
     const secretId = await ctx.vault.store({
@@ -1082,7 +1115,11 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: AppContext): vo
       ipAddress: getClientIp(req),
       summary: 'Enabled TOTP Two-Factor Authentication with 8 recovery codes',
     });
-    return reply.redirect(`${profileBase(req)}?` + 'status=mfa_enabled#mfa');
+    const redirectUrl = `${profileBase(req)}?status=mfa_enabled#mfa`;
+    if (wantsJson) {
+      return reply.header('Cache-Control', 'no-store').send({ ok: true, redirectUrl });
+    }
+    return reply.redirect(redirectUrl);
   });
 
   app.post('/profile/mfa/disable', async (req, reply) => {

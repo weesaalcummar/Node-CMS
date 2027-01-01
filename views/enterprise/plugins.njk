@@ -5,7 +5,7 @@
 <div class="bh-page-head">
   <div>
     <h1 class="bh-page-title">Plugin Center</h1>
-    <p class="bh-page-subtitle">Enterprise compiled ZIP plugin lifecycle, Ed25519 publisher trust, tenant assignments, and governance compliance.</p>
+    <p class="bh-page-subtitle">Upload, install, configure, and manage compiled ZIP plugins with automatic activation and tenant assignments.</p>
   </div>
   <div class="bh-actions-row">
     {% if safeMode %}
@@ -24,16 +24,15 @@
 {% if notice %}<div class="bh-alert bh-alert-ok" role="status">{{ icon('check-circle') }}<span>{{ notice }}</span></div>{% endif %}
 {% if error %}<div class="bh-alert bh-alert-error" role="alert">{{ icon('x-circle') }}<span>{{ error }}</span></div>{% endif %}
 
-{# Horizontal Tabs preserving CMS Design System #}
-<div class="bh-tabs-bar" role="tablist" aria-label="Plugin Center Navigation">
+{# Horizontal Tabs preserving CMS Design System — single clean row on desktop #}
+<div class="bh-tabs-bar" role="tablist" aria-label="Plugin Center Navigation" style="flex-wrap:nowrap; overflow-x:auto;">
   <a href="/super-admin/plugins?tab=overview" class="bh-tab-btn {% if tab == 'overview' %}active{% endif %}">{{ icon('dashboard') }}<span>Overview</span></a>
   <a href="/super-admin/plugins?tab=installed" class="bh-tab-btn {% if tab == 'installed' %}active{% endif %}">{{ icon('puzzle') }}<span>Installed</span><span class="bh-tab-count">{{ (compiledPlugins.length if compiledPlugins else 0) + (plugins.length if plugins else 0) }}</span></a>
-  <a href="/super-admin/plugins?tab=upload" class="bh-tab-btn {% if tab == 'upload' %}active{% endif %}">{{ icon('upload') }}<span>Upload Plugin</span></a>
-  <a href="/super-admin/plugins?tab=publishers" class="bh-tab-btn {% if tab == 'publishers' %}active{% endif %}">{{ icon('key') }}<span>Trusted Publishers</span><span class="bh-tab-count">{{ trustedPublishers.length if trustedPublishers else 0 }}</span></a>
-  <a href="/super-admin/plugins?tab=assignments" class="bh-tab-btn {% if tab == 'assignments' %}active{% endif %}">{{ icon('building') }}<span>Tenant Assignments</span></a>
+  <a href="/super-admin/plugins?tab=upload" class="bh-tab-btn {% if tab == 'upload' %}active{% endif %}">{{ icon('upload') }}<span>Upload</span></a>
+  <a href="/super-admin/plugins?tab=assignments" class="bh-tab-btn {% if tab == 'assignments' %}active{% endif %}">{{ icon('building') }}<span>Tenants</span></a>
   <a href="/super-admin/plugins?tab=permissions" class="bh-tab-btn {% if tab == 'permissions' %}active{% endif %}">{{ icon('lock') }}<span>Permissions</span></a>
-  <a href="/super-admin/plugins?tab=catalog" class="bh-tab-btn {% if tab == 'catalog' %}active{% endif %}">{{ icon('grid') }}<span>Approved Catalog</span></a>
-  <a href="/super-admin/plugins?tab=api" class="bh-tab-btn {% if tab == 'api' %}active{% endif %}">{{ icon('code') }}<span>API Capabilities</span></a>
+  <a href="/super-admin/plugins?tab=catalog" class="bh-tab-btn {% if tab == 'catalog' %}active{% endif %}">{{ icon('grid') }}<span>Catalog</span></a>
+  <a href="/super-admin/plugins?tab=api" class="bh-tab-btn {% if tab == 'api' %}active{% endif %}">{{ icon('code') }}<span>API</span></a>
   <a href="/super-admin/plugins?tab=compliance" class="bh-tab-btn {% if tab == 'compliance' %}active{% endif %}">{{ icon('shield-check') }}<span>Compliance</span><span class="bh-tab-count">{{ reports.length }}</span></a>
   <a href="/super-admin/plugins?tab=updates" class="bh-tab-btn {% if tab == 'updates' %}active{% endif %}">{{ icon('update') }}<span>Updates</span></a>
   <a href="/super-admin/plugins?tab=logs" class="bh-tab-btn {% if tab == 'logs' %}active{% endif %}">{{ icon('terminal') }}<span>Activity</span></a>
@@ -90,7 +89,7 @@
   </div>
   <div class="bh-protection-banner">
     {{ icon('shield-check') }}
-    <div><strong>Trust Boundary:</strong> Compiled plugins execute in-process inside the CMS Node.js runtime. In-process JavaScript is <strong>not</strong> a security sandbox; only packages cryptographically signed by an active Ed25519 publisher key in the Trusted Publishers store are allowed to install and execute. Set <span class="mono">BH_SAFE_MODE=true</span> to boot with all compiled plugins bypassed.</div>
+    <div><strong>Plugin Safety:</strong> Compiled plugins run inside the CMS runtime. Upload only plugins from sources you trust. Publisher details are read directly from each plugin's <span class="mono">plugin.json</span> manifest (no signing keys required). Set <span class="mono">BH_SAFE_MODE=true</span> to boot with all compiled plugins bypassed.</div>
   </div>
   <section class="bh-panel">
     <div class="bh-panel-header"><h2 class="bh-panel-title">Recent Plugin Lifecycle Events</h2><a href="/super-admin/plugins?tab=logs" class="bh-btn bh-btn-secondary bh-btn-sm">View All Logs →</a></div>
@@ -270,22 +269,22 @@
     <div class="bh-upload-step {% if stagedPreview %}is-done{% else %}is-active{% endif %}">
       <span class="bh-upload-step-num">{% if stagedPreview %}✓{% else %}1{% endif %}</span>
       <div>
-        <div class="bh-upload-step-title">Upload &amp; Verify</div>
-        <div class="bh-upload-step-sub">Ed25519 signature &amp; SHA-256 check</div>
+        <div class="bh-upload-step-title">Upload Package</div>
+        <div class="bh-upload-step-sub">ZIP structure &amp; manifest check</div>
       </div>
     </div>
     <div class="bh-upload-step {% if stagedPreview %}is-active{% endif %}">
       <span class="bh-upload-step-num">2</span>
       <div>
-        <div class="bh-upload-step-title">Review &amp; Approve</div>
-        <div class="bh-upload-step-sub">Inspect permissions &amp; restart impact</div>
+        <div class="bh-upload-step-title">Review &amp; Install</div>
+        <div class="bh-upload-step-sub">Inspect publisher &amp; permissions</div>
       </div>
     </div>
     <div class="bh-upload-step">
       <span class="bh-upload-step-num">3</span>
       <div>
-        <div class="bh-upload-step-title">Install &amp; Activate</div>
-        <div class="bh-upload-step-sub">Persistent storage outside core</div>
+        <div class="bh-upload-step-title">Active &amp; Ready</div>
+        <div class="bh-upload-step-sub">Auto-activates without manual restart</div>
       </div>
     </div>
   </div>
@@ -294,10 +293,10 @@
   <section class="bh-panel" style="margin-bottom:14px; border-color: var(--accent, #ff6b00);">
     <div class="bh-panel-header">
       <div>
-        <h2 class="bh-panel-title">Installation Preview — Verified Package</h2>
-        <div class="bh-hint mono">{{ stagedPreview.manifest.pluginId }} · v{{ stagedPreview.manifest.version }} · Signed by {{ stagedPreview.sig.publisherId }} ({{ stagedPreview.sig.keyId }})</div>
+        <h2 class="bh-panel-title">Installation Preview — Ready to Install</h2>
+        <div class="bh-hint mono">{{ stagedPreview.manifest.pluginId }} · v{{ stagedPreview.manifest.version }} · Publisher: {{ stagedPreview.manifest.publisherId }}</div>
       </div>
-      <span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Ed25519 Signature Verified</span>
+      <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} {% if stagedPreview.sig.keyId and stagedPreview.sig.keyId != 'unsigned' %}Signed Package{% else %}Valid Plugin ZIP{% endif %}</span>
     </div>
     <div class="bh-panel-body">
       <div class="bh-grid-2" style="margin-bottom:14px;">
@@ -363,10 +362,10 @@
     >
       <div class="bh-panel-header">
         <div>
-          <h2 class="bh-panel-title">Upload Compiled Plugin ZIP</h2>
-          <div class="bh-hint" style="margin-top:2px;">Upload a production-ready signed package to preview before installation.</div>
+          <h2 class="bh-panel-title">Upload Plugin ZIP</h2>
+          <div class="bh-hint" style="margin-top:2px;">Upload a compiled plugin .zip package to preview and install automatically — no signing keys required.</div>
         </div>
-        <span class="bh-pill bh-pill-ok">{{ icon('shield-check') }} Ed25519 Signed</span>
+        <span class="bh-pill bh-pill-ok">{{ icon('check-circle') }} ZIP Installer</span>
       </div>
       <div class="bh-panel-body">
         <form method="post" action="/super-admin/plugins/package/upload" enctype="multipart/form-data">
@@ -383,8 +382,8 @@
               <template x-if="!fileName">{{ icon('upload') }}</template>
               <template x-if="fileName">{{ icon('check-circle') }}</template>
             </span>
-            <div class="bh-dropzone-title" x-text="fileName ? 'Package ready for verification' : 'Drop your signed plugin .zip package here'"></div>
-            <div class="bh-dropzone-sub" x-show="!fileName">Or click below to browse from your computer. Compiled ESM packages only — no npm install or server builds required.</div>
+            <div class="bh-dropzone-title" x-text="fileName ? 'Package ready to preview' : 'Drop your plugin .zip package here'"></div>
+            <div class="bh-dropzone-sub" x-show="!fileName">Or click below to browse from your computer. Publisher details are read directly from <span class="mono">plugin.json</span> — no manual keys or npm install required.</div>
             <span class="bh-btn bh-btn-secondary bh-btn-sm" x-show="!fileName">{{ icon('upload') }}<span>Browse .zip File</span></span>
             <div class="bh-dropzone-file" x-show="fileName" x-cloak :title="fileName">
               <span class="mono" x-text="fileName"></span>
@@ -394,8 +393,8 @@
             <input x-ref="zipInput" id="plugin_zip_file" name="plugin_zip" type="file" accept=".zip,application/zip" required style="display:none;" @change="setFile($event.target.files[0] || null)" />
           </label>
           <div class="bh-upload-footer">
-            <span class="bh-hint">{{ icon('lock') }} <span x-show="!fileName">Select a signed .zip plugin package to enable verification.</span><span x-show="fileName" x-cloak>Zero plugin code is executed during upload or preview.</span></span>
-            <button type="submit" class="bh-btn bh-btn-primary" :disabled="!fileName" :aria-disabled="!fileName">{{ icon('shield-check') }}<span>Verify Signature &amp; Preview Package</span></button>
+            <span class="bh-hint">{{ icon('check-circle') }} <span x-show="!fileName">Select a .zip plugin package to continue.</span><span x-show="fileName" x-cloak>No plugin code is executed during upload or preview.</span></span>
+            <button type="submit" class="bh-btn bh-btn-primary" :disabled="!fileName" :aria-disabled="!fileName">{{ icon('upload') }}<span>Upload &amp; Preview Package</span></button>
           </div>
         </form>
       </div>
@@ -406,18 +405,11 @@
         <h2 class="bh-panel-title">Package Requirements</h2>
       </div>
       <div class="bh-panel-body">
-        <div class="bh-upload-trust-box">
-          <div>
-            <div style="font-size:12.5px; font-weight:600; color:var(--text-primary);">{{ trustedPublishers.length if trustedPublishers else 0 }} Trusted Publisher(s)</div>
-            <div class="bh-hint">Active Ed25519 keys verified on install &amp; boot.</div>
-          </div>
-          <a href="/super-admin/plugins?tab=publishers" class="bh-btn bh-btn-secondary bh-btn-sm">Manage →</a>
-        </div>
         <ul class="bh-upload-checklist">
-          <li>{{ icon('check-circle') }}<span><strong class="mono">plugin.json</strong> — Validated v1.0 manifest with permissions &amp; SDK version.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">plugin.json</strong> — Manifest with plugin name, version, publisher name &amp; permissions.</span></li>
           <li>{{ icon('check-circle') }}<span><strong class="mono">dist/index.js</strong> — Compiled ESM entry point exporting&nbsp;<span class="mono">register(sdk)</span>.</span></li>
-          <li>{{ icon('check-circle') }}<span><strong class="mono">checksums.json</strong> — Per-file SHA-256 integrity map for every archive file.</span></li>
-          <li>{{ icon('check-circle') }}<span><strong class="mono">signature.json</strong> — Valid Ed25519 signature from a trusted publisher key.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">Auto-activation</strong> — Activates automatically via supervisor; no manual restart needed.</span></li>
+          <li>{{ icon('check-circle') }}<span><strong class="mono">checksums.json</strong> — <em>Optional</em> per-file SHA-256 integrity map (verified when present).</span></li>
         </ul>
       </div>
     </aside>
