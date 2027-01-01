@@ -991,6 +991,13 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         new Date().toISOString(),
       ]
     );
+    await ctx.audit.log({
+      eventType: 'search.entry_indexed',
+      tenantId: enterprise.activeTenant.tenant_id,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Indexed search entry "${title.slice(0, 80)}" (${visibility})`,
+    });
     return reply.redirect('/super-admin/modules/search?status=entry_indexed');
   });
 
@@ -1006,6 +1013,13 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       `DELETE FROM ${db.table('search_index_entries')} WHERE entry_id = ? AND tenant_id = ?`,
       [entryId, enterprise.activeTenant.tenant_id]
     );
+    await ctx.audit.log({
+      eventType: 'search.entry_deleted',
+      tenantId: enterprise.activeTenant.tenant_id,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Deleted search index entry ${entryId}`,
+    });
     return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent('Removed entry from tenant search index.'));
   });
 
@@ -1031,6 +1045,13 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
        VALUES ('search', 'rebuild_index', 'passed', ?, ?, ?)`,
       [session.email, `Rebuilt tenant search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`, now]
     );
+    await ctx.audit.log({
+      eventType: 'search.index_rebuilt',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Rebuilt search index for ${tenantId} (${cnt.rows[0]?.cnt || 0} record(s))`,
+    });
     return reply.redirect('/super-admin/modules/search?msg=' + encodeURIComponent(`Search index rebuilt for ${enterprise.activeTenant.name} (${cnt.rows[0]?.cnt || 0} record(s)).`));
   });
 
@@ -1086,11 +1107,19 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       ? { policy: 'No local video transcoding. Serve original until Central outputs 360p/480p/720p.', variants: [] }
       : { variants: ['original', 'webp-optimized-ready'] };
 
+    const mediaIdNew = `med_${crypto.randomBytes(6).toString('hex')}`;
     await db.query(
       `INSERT INTO ${db.table('media_assets')} (media_id, file_id, tenant_id, app_id, media_type, original_ref, processing_status, derivatives_json, processor_mode, updated_at)
        VALUES (?, ?, ?, 'app_central_cms', ?, ?, ?, ?, 'local', ?)`,
-      [`med_${crypto.randomBytes(6).toString('hex')}`, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]
+      [mediaIdNew, fileId, enterprise.activeTenant.tenant_id, mediaType, originalRef, processingStatus, JSON.stringify(derivatives), new Date().toISOString()]
     );
+    await ctx.audit.log({
+      eventType: 'media.asset_registered',
+      tenantId: enterprise.activeTenant.tenant_id,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Registered ${mediaType} asset ${mediaIdNew} (${fileId})`,
+    });
     return reply.redirect('/super-admin/modules/media?status=asset_registered');
   });
 
@@ -1120,6 +1149,13 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
         WHERE media_id = ? AND tenant_id = ?`,
       [JSON.stringify({ variants: ['original', `${row.rows[0].original_ref}.webp`], fallback: 'original' }), now, mediaId, tenantId]
     );
+    await ctx.audit.log({
+      eventType: 'media.webp_prepared',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Prepared WebP derivative for media asset ${mediaId}`,
+    });
     return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent(`WebP derivative prepared with original fallback for ${mediaId}.`));
   });
 
@@ -1135,6 +1171,13 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
       `DELETE FROM ${db.table('media_assets')} WHERE media_id = ? AND tenant_id = ?`,
       [mediaId, enterprise.activeTenant.tenant_id]
     );
+    await ctx.audit.log({
+      eventType: 'media.asset_deleted',
+      tenantId: enterprise.activeTenant.tenant_id,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Deleted media optimization record ${mediaId}`,
+    });
     return reply.redirect('/super-admin/modules/media?msg=' + encodeURIComponent('Media asset policy record removed.'));
   });
 

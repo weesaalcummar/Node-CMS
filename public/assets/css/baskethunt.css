@@ -1561,6 +1561,48 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   outline-offset: 1px;
 }
 
+/* Centralized accessible confirmation modal */
+.bh-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.bh-confirm-dialog {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  border: 1px solid var(--border-strong, #cbd5e1);
+  border-radius: var(--radius-md, 10px);
+  padding: 22px 24px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.bh-confirm-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.bh-confirm-body {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary, #475569);
+}
+
+.bh-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Branding Slot Cards */
 .bh-brand-slot-card {
   display: flex;

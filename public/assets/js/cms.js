@@ -815,10 +815,116 @@
     }
   });
 
+  // Centralized accessible confirmation dialog (replaces native window.confirm)
+  var bhConfirmActive = false;
+  function showBhConfirmDialog(form, message, title, confirmLabel, onConfirm) {
+    if (bhConfirmActive) return;
+    bhConfirmActive = true;
+    var triggerEl = document.activeElement;
+
+    var overlay = document.createElement('div');
+    overlay.className = 'bh-confirm-backdrop';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'bh-confirm-title');
+
+    var card = document.createElement('div');
+    card.className = 'bh-confirm-dialog';
+
+    var h = document.createElement('h3');
+    h.id = 'bh-confirm-title';
+    h.className = 'bh-confirm-title';
+    h.textContent = title || 'Confirm Destructive Action';
+
+    var p = document.createElement('p');
+    p.className = 'bh-confirm-body';
+    p.textContent = message || 'Are you sure you want to proceed? This action may be irreversible.';
+
+    var actions = document.createElement('div');
+    actions.className = 'bh-confirm-actions';
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'bh-btn bh-btn-secondary bh-btn-sm';
+    cancelBtn.textContent = 'Cancel';
+
+    var okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'bh-btn bh-btn-danger bh-btn-sm';
+    okBtn.textContent = confirmLabel || 'Confirm';
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(okBtn);
+    card.appendChild(h);
+    card.appendChild(p);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    var closed = false;
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      bhConfirmActive = false;
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (triggerEl && typeof triggerEl.focus === 'function') {
+        try { triggerEl.focus(); } catch (err) {}
+      }
+    }
+
+    function onKeyDown(ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cleanup();
+      } else if (ev.key === 'Tab') {
+        var focusable = [cancelBtn, okBtn];
+        var idx = focusable.indexOf(document.activeElement);
+        if (ev.shiftKey) {
+          ev.preventDefault();
+          focusable[idx <= 0 ? focusable.length - 1 : idx - 1].focus();
+        } else {
+          ev.preventDefault();
+          focusable[(idx + 1) % focusable.length].focus();
+        }
+      }
+    }
+
+    cancelBtn.addEventListener('click', cleanup);
+    overlay.addEventListener('click', function (ev) {
+      if (ev.target === overlay) cleanup();
+    });
+    okBtn.addEventListener('click', function () {
+      if (okBtn.disabled) return;
+      okBtn.disabled = true;
+      cleanup();
+      onConfirm();
+    });
+
+    document.addEventListener('keydown', onKeyDown, true);
+    // Default keyboard focus to safe Cancel button
+    cancelBtn.focus();
+  }
+
   document.addEventListener('submit', function (ev) {
     var t = ev.target;
-    if (t && t.dataset && t.dataset.confirm) {
-      if (!window.confirm(t.dataset.confirm)) ev.preventDefault();
+    if (t && t.dataset && t.dataset.confirm && t.dataset.confirmBypass !== '1') {
+      ev.preventDefault();
+      var submitter = ev.submitter || null;
+      showBhConfirmDialog(
+        t,
+        t.dataset.confirm,
+        t.dataset.confirmTitle || 'Confirm Action',
+        t.dataset.confirmLabel || 'Confirm',
+        function () {
+          t.dataset.confirmBypass = '1';
+          if (typeof t.requestSubmit === 'function' && submitter) {
+            t.requestSubmit(submitter);
+          } else {
+            t.submit();
+          }
+        }
+      );
     }
   });
 

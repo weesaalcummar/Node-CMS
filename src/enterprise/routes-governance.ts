@@ -1698,20 +1698,126 @@ export function registerGovernanceRoutes(app: FastifyInstance, ctx: AppContext):
   });
 
   // ===== AUDIT & ACTIVITY =====
+  const csvSafeCell = (val: unknown): string => {
+    let s = String(val ?? '').replace(/\r?\n/g, ' ');
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+
+  const buildAuditFilterSql = (qObj: Record<string, string | undefined>) => {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    const q = String(qObj.q || '').trim();
+    const eventType = String(qObj.event_type || '').trim();
+    const actor = String(qObj.actor || '').trim();
+    const fromDate = String(qObj.from || '').trim();
+    const toDate = String(qObj.to || '').trim();
+
+    if (q) {
+      clauses.push('(summary LIKE ? OR event_type LIKE ? OR actor_email LIKE ?)');
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+    if (eventType) {
+      clauses.push('event_type = ?');
+      params.push(eventType);
+    }
+    if (actor) {
+      clauses.push('actor_email LIKE ?');
+      params.push(`%${actor}%`);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+      clauses.push('created_at >= ?');
+      params.push(`${fromDate}T00:00:00.000Z`);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+      clauses.push('created_at <= ?');
+      params.push(`${toDate}T23:59:59.999Z`);
+    }
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    return { whereSql, params, filters: { q, event_type: eventType, actor, from: fromDate, to: toDate } };
+  };
+
   app.get('/super-admin/audit', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!requireSuperAdmin(req, reply)) return;
-    const [enterprise, logs] = await Promise.all([
+    const query = (req.query || {}) as Record<string, string | undefined>;
+    const allowedSizes = [10, 25, 50, 100];
+    const reqSize = Number(query.per_page || 25);
+    const perPage = allowedSizes.includes(reqSize) ? reqSize : 25;
+    const page = Math.max(1, Math.floor(Number(query.page || 1)) || 1);
+    const { whereSql, params, filters } = buildAuditFilterSql(query);
+    const db = ctx.dbManager.get();
+
+    const [enterprise, countRes, rowsRes, typesRes] = await Promise.all([
       buildEnterpriseViewData(req, ctx, 'super_admin'),
-      ctx.audit.listRecent(100),
+      db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${db.table('audit_logs')} ${whereSql}`, params),
+      db.query(
+        `SELECT * FROM ${db.table('audit_logs')} ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`,
+        [...params, perPage, (page - 1) * perPage]
+      ),
+      db.query<{ event_type: string }>(
+        `SELECT DISTINCT event_type FROM ${db.table('audit_logs')} ORDER BY event_type ASC LIMIT 100`
+      ),
     ]);
+
+    const totalItems = Number(countRes.rows[0]?.cnt || 0);
+    const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
     return reply.view('enterprise/audit.njk', {
       title: `Audit & Activity · ${PRODUCT_NAME}`,
       activeNav: 'audit',
       session: req.cmsSession!,
       ...enterprise,
-      auditLogs: logs,
+      auditLogs: rowsRes.rows,
+      eventTypes: typesRes.rows.map((r) => r.event_type),
+      filters,
+      pagination: {
+        page: Math.min(page, totalPages),
+        perPage,
+        totalItems,
+        totalPages,
+        hasPrev: page > 1,
+        hasNext: page < totalPages,
+      },
     });
+  });
+
+  app.get('/super-admin/audit/export', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    if (!requireSuperAdmin(req, reply)) return;
+    const query = (req.query || {}) as Record<string, string | undefined>;
+    const { whereSql, params } = buildAuditFilterSql(query);
+    const db = ctx.dbManager.get();
+    const res = await db.query<{
+      created_at: string;
+      event_type: string;
+      summary: string;
+      actor_email: string;
+      ip_address: string | null;
+      tenant_id: string | null;
+    }>(
+      `SELECT created_at, event_type, summary, actor_email, ip_address, tenant_id
+         FROM ${db.table('audit_logs')} ${whereSql}
+        ORDER BY id DESC LIMIT 5000`,
+      params
+    );
+    const lines = [
+      'timestamp,event_type,summary,actor_email,ip_address,tenant_id',
+      ...res.rows.map((r) =>
+        [
+          csvSafeCell(r.created_at),
+          csvSafeCell(r.event_type),
+          csvSafeCell(r.summary),
+          csvSafeCell(r.actor_email),
+          csvSafeCell(r.ip_address || ''),
+          csvSafeCell(r.tenant_id || ''),
+        ].join(',')
+      ),
+    ];
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', 'attachment; filename="baskethunt-audit-logs.csv"');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    return reply.send(lines.join('\n') + '\n');
   });
 
   // ===== MIGRATION CENTER (Separate from Update Center, PDF Sec 25) =====
