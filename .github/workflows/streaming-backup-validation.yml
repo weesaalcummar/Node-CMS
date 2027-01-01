@@ -218,7 +218,7 @@ jobs:
                   console.log('[STR-20]', j.dbEngine, j.passed + '/' + j.total);
                   if (j.passed !== 20 || j.total !== 20) throw new Error('[STR-20] ' + j.dbEngine + ' failed');
                   str += j.passed; strEngines++;
-                } else if (e.name.startsWith('phase5-5c-bench-') && e.name.endsWith('.json')) {
+                } else if (e.name.startsWith('phase5-5c-bench-') && e.name.endsWith('.json') && path.basename(path.dirname(f)).startsWith('phase5-5c-bench-')) {
                   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
                   const ok = j.reports.filter(r => r.integrityVerified === true);
                   console.log('[BENCH]', j.dbEngine, ok.length + '/4', j.reports.map(r => r.targetRows + ':' + r.backupMs + 'ms/' + r.restoreMs + 'ms/' + r.peakRssMiB + 'MiB').join(' '));
