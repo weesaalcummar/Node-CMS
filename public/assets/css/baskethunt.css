@@ -1518,6 +1518,49 @@ html.dark .bh-kpi-icon-orange { background: rgba(234, 88, 12, 0.22); color: #fdb
   flex-wrap: wrap;
 }
 
+/* Accessible Show/Hide wrapper for secret & password inputs */
+.bh-secret-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.bh-secret-wrap > input.bh-input,
+.bh-secret-wrap > input[type="password"],
+.bh-secret-wrap > input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  padding-right: 58px;
+}
+
+.bh-secret-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 1px solid var(--border-hairline, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+  color: var(--text-secondary, #475569);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.bh-secret-toggle:hover {
+  color: var(--text-primary, #0f172a);
+  border-color: var(--border-strong, #cbd5e1);
+}
+
+.bh-secret-toggle:focus-visible {
+  outline: 2px solid var(--accent, #ff6b00);
+  outline-offset: 1px;
+}
+
 /* Branding Slot Cards */
 .bh-brand-slot-card {
   display: flex;

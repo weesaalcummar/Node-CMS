@@ -1659,8 +1659,22 @@ export function registerModuleRoutes(app: FastifyInstance, ctx: AppContext): voi
     const enterprise = await buildEnterpriseViewData(req, ctx, 'super_admin');
     const body = (req.body || {}) as Record<string, string>;
     const testIp = String(body.test_ip || getClientIp(req)).trim();
-    const evalRes = await ctx.ipPolicy.evaluate(enterprise.activeTenant.tenant_id, 'app_central_cms', testIp);
+    const parsedIp = parseIpRuleInput('static_ip', testIp);
+    if (!parsedIp.valid) {
+      return reply.redirect(
+        '/super-admin/modules/ip-security?error=' +
+          encodeURIComponent(`Invalid IP address "${testIp}": ${parsedIp.error}`) +
+          '&test_ip=' +
+          encodeURIComponent(testIp)
+      );
+    }
+    const evalRes = await ctx.ipPolicy.evaluate(enterprise.activeTenant.tenant_id, 'app_central_cms', parsedIp.normalized);
     const summary = `${evalRes.allowed ? 'ALLOWED' : 'DENIED'} — ${evalRes.reason}`;
-    return reply.redirect('/super-admin/modules/ip-security?ip_result=' + encodeURIComponent(summary));
+    return reply.redirect(
+      '/super-admin/modules/ip-security?ip_result=' +
+        encodeURIComponent(summary) +
+        '&test_ip=' +
+        encodeURIComponent(testIp)
+    );
   });
 }

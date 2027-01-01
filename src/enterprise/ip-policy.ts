@@ -309,6 +309,14 @@ export class IpPolicyService {
   }
 
   public async evaluate(tenantId: string, appId: string | null, clientIp: string): Promise<IpEvalResult> {
+    const rawIp = String(clientIp || '').trim();
+    const normalized = normalizeIp(rawIp);
+    if (!normalized || net.isIP(normalized) === 0) {
+      return {
+        allowed: false,
+        reason: `Invalid IP address format (${rawIp || 'empty'}). Provide a valid IPv4 or IPv6 address.`,
+      };
+    }
     try {
       const [rules, vpns] = await Promise.all([
         this.loadRules(tenantId, appId),

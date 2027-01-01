@@ -831,4 +831,50 @@
       window.runBhAssetDeliveryCheck();
     }
   });
+
+  // Accessible Show/Hide toggle for password and secret inputs (CSP-compliant, never prepopulates secrets)
+  function enhanceSecretInputs(root) {
+    var scope = root && root.querySelectorAll ? root : document;
+    var inputs = scope.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < inputs.length; i++) {
+      var input = inputs[i];
+      if (!input || input.dataset.secretToggleReady === '1' || input.dataset.noSecretToggle === 'true') continue;
+      if (input.closest && input.closest('.bh-secret-wrap')) continue;
+      var parent = input.parentNode;
+      if (!parent) continue;
+      input.dataset.secretToggleReady = '1';
+
+      var wrap = document.createElement('div');
+      wrap.className = 'bh-secret-wrap';
+      parent.insertBefore(wrap, input);
+      wrap.appendChild(input);
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bh-secret-toggle';
+      btn.setAttribute('aria-label', 'Show secret');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = 'Show';
+      (function (target, toggleBtn) {
+        toggleBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          var showing = target.type === 'text';
+          target.type = showing ? 'password' : 'text';
+          toggleBtn.setAttribute('aria-pressed', showing ? 'false' : 'true');
+          toggleBtn.setAttribute('aria-label', showing ? 'Show secret' : 'Hide secret');
+          toggleBtn.textContent = showing ? 'Show' : 'Hide';
+        });
+      })(input, btn);
+      wrap.appendChild(btn);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { enhanceSecretInputs(document); });
+  } else {
+    enhanceSecretInputs(document);
+  }
+  document.addEventListener('htmx:afterSwap', function (ev) {
+    enhanceSecretInputs((ev && ev.detail && ev.detail.elt) || document);
+  });
 })();
