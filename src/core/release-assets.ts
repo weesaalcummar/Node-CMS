@@ -22,12 +22,19 @@ const MIME_BY_EXT: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
 };
 
+const MAX_ASSET_META_CACHE_ENTRIES = 256;
 const fingerprintCache = new Map<string, string>();
 const checksumCache = new Map<string, Record<string, string>>();
+const assetMetaCache = new Map<string, { filePath: string; mimeType: string; etag: string; size: number }>();
 
 export function clearReleaseAssetCaches(): void {
   fingerprintCache.clear();
   checksumCache.clear();
+  assetMetaCache.clear();
+}
+
+export function getReleaseAssetMetaCacheSize(): number {
+  return assetMetaCache.size;
 }
 
 function collectAssetFilesSorted(assetsDir: string): string[] {
@@ -148,7 +155,7 @@ export function getReleaseAssetChecksums(paths: Pick<AppPaths, 'publicDir'>): Re
 export function resolveSafeReleaseAsset(
   paths: Pick<AppPaths, 'publicDir'>,
   rawSubpath: string
-): { filePath: string; mimeType: string; etag: string } | null {
+): { filePath: string; mimeType: string; etag: string; size: number } | null {
   if (!rawSubpath || rawSubpath.includes('\0') || rawSubpath.includes('\\')) {
     return null;
   }
@@ -167,6 +174,12 @@ export function resolveSafeReleaseAsset(
   }
 
   const assetsRoot = path.resolve(paths.publicDir, 'assets');
+  const cacheKey = `${assetsRoot}\0${normalized}`;
+  const cached = assetMetaCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const resolved = path.resolve(assetsRoot, normalized);
   if (!resolved.startsWith(assetsRoot + path.sep)) {
     return null;
@@ -179,10 +192,19 @@ export function resolveSafeReleaseAsset(
   }
 
   try {
-    const stat = fs.statSync(resolved);
-    if (!stat.isFile()) return null;
+    const stat = fs.lstatSync(resolved);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    const realRoot = fs.realpathSync(assetsRoot);
+    const realFile = fs.realpathSync(resolved);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
     const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
-    return { filePath: resolved, mimeType, etag };
+    const meta = { filePath: realFile, mimeType, etag, size: stat.size };
+    if (assetMetaCache.size >= MAX_ASSET_META_CACHE_ENTRIES) {
+      const oldestKey = assetMetaCache.keys().next().value;
+      if (oldestKey !== undefined) assetMetaCache.delete(oldestKey);
+    }
+    assetMetaCache.set(cacheKey, meta);
+    return meta;
   } catch {
     return null;
   }

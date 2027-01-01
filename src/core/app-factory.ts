@@ -444,6 +444,26 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     },
   });
 
+  const perfTraceEnabled = process.env.BH_PERF_TRACE === 'true';
+  if (perfTraceEnabled) {
+    app.addHook('onRequest', async (req) => {
+      (req as unknown as { __perfStartNs?: bigint }).__perfStartNs = process.hrtime.bigint();
+    });
+    app.addHook('onSend', async (req, reply, payload) => {
+      const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
+      // Never disclose authentication timing breakdowns publicly
+      if (urlPath === '/login' || urlPath.startsWith('/login/') || urlPath.startsWith('/auth/')) {
+        return payload;
+      }
+      const start = (req as unknown as { __perfStartNs?: bigint }).__perfStartNs;
+      if (start !== undefined) {
+        const durMs = Number(process.hrtime.bigint() - start) / 1e6;
+        reply.header('Server-Timing', `app;dur=${durMs.toFixed(2)}`);
+      }
+      return payload;
+    });
+  }
+
   // Global request lifecycle: block private paths, handle maintenance, attach session
   app.addHook('onRequest', async (req, reply) => {
     const urlPath = (req.url.split('?')[0] || '/').toLowerCase();
@@ -656,17 +676,36 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     }
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('ETag', asset.etag);
+    reply.header('Content-Length', String(asset.size));
     reply.header('Cache-Control', 'public, max-age=31536000, immutable');
     if (asset.mimeType === 'image/svg+xml') {
       reply.header('Content-Security-Policy', 'sandbox');
+    }
+    if (req.method === 'HEAD') {
+      return reply.type(asset.mimeType).code(200).send();
     }
     const stream = fs.createReadStream(asset.filePath);
     return reply.type(asset.mimeType).send(stream);
   });
 
-  // Fix static asset root mapping (/assets/css/... -> public/assets/css/...)
-  // Notice fastifyStatic serves from paths.publicDir + '/assets/'
-  app.get('/favicon.ico', async (_req, reply) => reply.redirect(cmsAssetUrl(buildFingerprint, 'images/brand/site-icon-32.png')));
+  // Serve default favicon directly (eliminates 302 redirect round-trip on first load)
+  const defaultFaviconAsset = resolveSafeReleaseAsset(paths, 'images/brand/site-icon-32.png');
+  app.get('/favicon.ico', async (req, reply) => {
+    if (!defaultFaviconAsset) {
+      return reply.code(404).send();
+    }
+    if (req.headers['if-none-match'] === defaultFaviconAsset.etag) {
+      return reply.code(304).send();
+    }
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('ETag', defaultFaviconAsset.etag);
+    reply.header('Content-Length', String(defaultFaviconAsset.size));
+    reply.header('Cache-Control', 'public, max-age=86400');
+    if (req.method === 'HEAD') {
+      return reply.type(defaultFaviconAsset.mimeType).code(200).send();
+    }
+    return reply.type(defaultFaviconAsset.mimeType).send(fs.createReadStream(defaultFaviconAsset.filePath));
+  });
 
   // Register modular route groups
   registerCommWorkerHandler(ctx);

@@ -1,0 +1,5 @@
+{
+  "generatedAt": "2027-01-01T12:04:23Z",
+  "status": "NOT_RUN_15MIN_LOCALLY",
+  "note": "A 15-minute sustained wall-clock stability run was not executed in this turn to avoid blocking delivery; short load/concurrency sweeps (1..100 concurrent, 0 errors) and targeted regression suites passed cleanly. Schedule a full 900s stability run during Phase 3/4 release validation."
+}

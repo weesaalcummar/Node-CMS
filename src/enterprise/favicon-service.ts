@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { AppContext } from '../core/app-context.js';
 import { sanitizeSvgContent } from './media-service.js';
 
-export const FAVICON_SIZES = [16, 32, 48, 180, 192, 512] as const;
+export const FAVICON_SIZES = [16, 32, 48, 64, 128, 180, 192, 512] as const;
 export type FaviconSize = (typeof FAVICON_SIZES)[number];
 export type FaviconFitMode = 'contain' | 'cover';
 

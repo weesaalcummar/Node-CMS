@@ -56,10 +56,34 @@ export interface GitHubAuthConfig {
   updatedAt?: string;
 }
 
+export const AUTO_CHECK_PRESET_HOURS = [1, 2, 4, 6, 8, 10, 12, 24, 48, 72, 168] as const;
+export const DEFAULT_AUTO_CHECK_INTERVAL_HOURS = 24;
+export const MIN_AUTO_CHECK_INTERVAL_HOURS = 1;
+export const MAX_AUTO_CHECK_INTERVAL_HOURS = 720; // 30 days
+
+export function validateAutoCheckIntervalHours(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || !Number.isInteger(num)) {
+    throw new ValidationError('Update check interval must be a whole number of hours.');
+  }
+  if (num < MIN_AUTO_CHECK_INTERVAL_HOURS || num > MAX_AUTO_CHECK_INTERVAL_HOURS) {
+    throw new ValidationError(`Update check interval must be between ${MIN_AUTO_CHECK_INTERVAL_HOURS} and ${MAX_AUTO_CHECK_INTERVAL_HOURS} hours.`);
+  }
+  return num;
+}
+
 export interface AutoUpdatePolicy {
   autoCheckEnabled: boolean;
+  autoCheckIntervalHours: number;
   autoDownloadEnabled: boolean;
   autoInstallEnabled: boolean;
+  lastAutoAttemptAt: string | null;
+  lastAutoSuccessAt: string | null;
+  nextAutoCheckAt: string | null;
+  lastManualCheckAt: string | null;
+  lastCheckResult: string | null;
+  consecutiveFailures: number;
+  retryAfterAt: string | null;
   scheduledAt: string | null;
   scheduledReleaseId: string | null;
   scheduledBy: string | null;
@@ -193,6 +217,7 @@ async function withNetworkRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<
 
 export class GitReleaseService {
   private readonly opts: GitReleaseServiceOptions;
+  private cachedOriginRemoteUrl: { cwd: string; url: string; expiresAt: number } | null = null;
 
   constructor(opts: GitReleaseServiceOptions) {
     this.opts = opts;
@@ -326,10 +351,26 @@ export class GitReleaseService {
 
   public getPolicy(): AutoUpdatePolicy {
     const saved = readJsonIfExists<Partial<AutoUpdatePolicy>>(this.getPolicyPath());
+    let intervalHours = DEFAULT_AUTO_CHECK_INTERVAL_HOURS;
+    if (saved?.autoCheckIntervalHours !== undefined) {
+      try {
+        intervalHours = validateAutoCheckIntervalHours(saved.autoCheckIntervalHours);
+      } catch {
+        intervalHours = DEFAULT_AUTO_CHECK_INTERVAL_HOURS;
+      }
+    }
     return {
       autoCheckEnabled: saved?.autoCheckEnabled !== false,
+      autoCheckIntervalHours: intervalHours,
       autoDownloadEnabled: saved?.autoDownloadEnabled !== false,
       autoInstallEnabled: Boolean(saved?.autoInstallEnabled),
+      lastAutoAttemptAt: saved?.lastAutoAttemptAt || null,
+      lastAutoSuccessAt: saved?.lastAutoSuccessAt || null,
+      nextAutoCheckAt: saved?.nextAutoCheckAt || null,
+      lastManualCheckAt: saved?.lastManualCheckAt || null,
+      lastCheckResult: saved?.lastCheckResult || null,
+      consecutiveFailures: Number.isFinite(Number(saved?.consecutiveFailures)) ? Math.max(0, Number(saved?.consecutiveFailures)) : 0,
+      retryAfterAt: saved?.retryAfterAt || null,
       scheduledAt: saved?.scheduledAt || null,
       scheduledReleaseId: saved?.scheduledReleaseId || null,
       scheduledBy: saved?.scheduledBy || null,
@@ -339,7 +380,16 @@ export class GitReleaseService {
 
   public updatePolicy(patch: Partial<AutoUpdatePolicy>): AutoUpdatePolicy {
     fs.mkdirSync(this.opts.paths.updateStateDir, { recursive: true, mode: 0o750 });
-    const next = { ...this.getPolicy(), ...patch };
+    const current = this.getPolicy();
+    const nextInterval =
+      patch.autoCheckIntervalHours !== undefined
+        ? validateAutoCheckIntervalHours(patch.autoCheckIntervalHours)
+        : current.autoCheckIntervalHours;
+    const next: AutoUpdatePolicy = {
+      ...current,
+      ...patch,
+      autoCheckIntervalHours: nextInterval,
+    };
     atomicWriteJson(this.getPolicyPath(), next, 0o640);
     return next;
   }
@@ -442,14 +492,28 @@ export class GitReleaseService {
       } else if (authSaved?.authMethod === 'deploy_key') {
         remoteUrl = `git@github.com:${repository}.git`;
       } else {
-        try {
-          remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], {
+        const nowMs = Date.now();
+        if (
+          this.cachedOriginRemoteUrl &&
+          this.cachedOriginRemoteUrl.cwd === this.opts.paths.appRoot &&
+          nowMs < this.cachedOriginRemoteUrl.expiresAt
+        ) {
+          remoteUrl = this.cachedOriginRemoteUrl.url;
+        } else {
+          try {
+            remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], {
+              cwd: this.opts.paths.appRoot,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+            }).trim();
+          } catch {
+            remoteUrl = `git@github.com:${repository}.git`;
+          }
+          this.cachedOriginRemoteUrl = {
             cwd: this.opts.paths.appRoot,
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'ignore'],
-          }).trim();
-        } catch {
-          remoteUrl = `git@github.com:${repository}.git`;
+            url: remoteUrl,
+            expiresAt: nowMs + 60_000,
+          };
         }
       }
     }

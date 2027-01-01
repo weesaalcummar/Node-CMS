@@ -1,0 +1,117 @@
+{
+  "generatedAt": "2027-01-01T12:29:53.843Z",
+  "status": "VERIFIED",
+  "targetDurationSec": 900,
+  "actualDurationSec": 900,
+  "totalRequests": 46474,
+  "totalErrors": 0,
+  "errorRatePct": 0,
+  "latencyMs": {
+    "count": 46474,
+    "minMs": 0.16,
+    "avgMs": 3.48,
+    "p50Ms": 3.9,
+    "p95Ms": 6.26,
+    "p99Ms": 7.34,
+    "maxMs": 34.42
+  },
+  "clientEventLoopDelayMs": {
+    "p50": 20.53,
+    "p95": 21.46,
+    "p99": 21.74,
+    "max": 54.53
+  },
+  "samples": [
+    {
+      "elapsedSec": 0,
+      "totalRequests": 1,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 60,
+      "totalRequests": 3217,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 120,
+      "totalRequests": 6411,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 180,
+      "totalRequests": 9525,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 240,
+      "totalRequests": 12608,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 300,
+      "totalRequests": 15755,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 360,
+      "totalRequests": 18891,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 420,
+      "totalRequests": 21966,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 480,
+      "totalRequests": 25033,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 540,
+      "totalRequests": 28098,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 600,
+      "totalRequests": 31188,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 660,
+      "totalRequests": 34211,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 720,
+      "totalRequests": 37286,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 780,
+      "totalRequests": 40358,
+      "totalErrors": 0,
+      "rssBytes": null
+    },
+    {
+      "elapsedSec": 840,
+      "totalRequests": 43412,
+      "totalErrors": 0,
+      "rssBytes": null
+    }
+  ],
+  "postLoadLivezStatus": 200
+}

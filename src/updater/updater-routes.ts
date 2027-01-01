@@ -25,34 +25,84 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
   registerUpdateSecurityRoutes(app, ctx);
   const queue = activationQueue(app, ctx);
 
+  // Bounded display-only metadata cache for GET /updates (never used for activation/verification/rollback).
+  // Automatically invalidated on any mutating request to /updates/* or after 2s TTL.
+  const DISPLAY_META_TTL_MS = 2000;
+  let cachedDisplayMeta: {
+    cacheKey: string;
+    expiresAt: number;
+    pendingMigrations: Awaited<ReturnType<typeof ctx.gitReleaseService.inspectPendingMigrationsReadOnly>>;
+    stagedPackages: ReturnType<typeof ctx.updateEngine.listStagedPackages>;
+    trustedKeys: ReturnType<typeof loadTrustedPublicKeys>;
+    trustSummary: ReturnType<typeof ctx.updateTrustStore.getStatusSummary>;
+    activePointer: ReturnType<typeof ctx.releaseManager.getPointer>;
+    gitState: ReturnType<typeof ctx.gitReleaseService.getState>;
+    gitBuild: ReturnType<typeof ctx.gitReleaseService.getCurrentBuildInfo>;
+    gitAuth: ReturnType<typeof ctx.gitReleaseService.getAuthConfig>;
+    autoPolicy: ReturnType<typeof ctx.gitReleaseService.getPolicy>;
+    releaseRegistry: ReturnType<typeof ctx.releaseManager.listRegistry>;
+  } | null = null;
+
+  app.addHook('onResponse', async (req) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      cachedDisplayMeta = null;
+    }
+  });
+
   app.get('/updates', async (req, reply) => {
     if (!requireAuth(req, reply, ctx)) return;
     if (!(await requirePermission(req, reply, ctx, 'platform:update:execute'))) return;
     const session = req.cmsSession!;
     const cfg = ctx.configStore.get()!;
 
+    const nowMs = Date.now();
+    // Always read authoritative pointer, gitState, gitBuild & autoPolicy fresh so external file changes never show stale update state.
+    const activePointer = ctx.releaseManager.getPointer();
+    const gitState = ctx.gitReleaseService.getState();
+    const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
+    const autoPolicy = ctx.gitReleaseService.getPolicy();
+    const cacheKey = `${activePointer?.activeVersion || ''}|${activePointer?.activatedAt || ''}|${gitState.lastCheckAt || ''}|${gitState.pendingReleaseId || ''}|${gitBuild.commitSha || ''}|${gitBuild.buildInfoStatus || ''}|${autoPolicy.autoCheckIntervalHours}|${autoPolicy.nextAutoCheckAt || ''}`;
+    const useCache = cachedDisplayMeta !== null && nowMs < cachedDisplayMeta.expiresAt && cachedDisplayMeta.cacheKey === cacheKey;
     const [history, backups, latestJob, enterprise, pendingMigrations] = await Promise.all([
       ctx.updateEngine.getHistory(30),
       ctx.backupService.listBackups(20),
       ctx.updateEngine.getLatestJob(),
       buildEnterpriseViewData(req, ctx),
-      ctx.gitReleaseService.inspectPendingMigrationsReadOnly().catch(() => ({
-        pendingCount: 0,
-        additiveCount: 0,
-        riskyCount: 0,
-        migrations: [],
-      })),
+      useCache
+        ? Promise.resolve(cachedDisplayMeta!.pendingMigrations)
+        : ctx.gitReleaseService.inspectPendingMigrationsReadOnly().catch(() => ({
+            pendingCount: 0,
+            additiveCount: 0,
+            riskyCount: 0,
+            migrations: [],
+          })),
     ]);
-    const stagedPackages = ctx.updateEngine.listStagedPackages();
-    const trustedKeys = loadTrustedPublicKeys(ctx.paths.appRoot, [], ctx.paths.configDir);
-    const trustSummary = ctx.updateTrustStore.getStatusSummary();
-    const activePointer = ctx.releaseManager.getPointer();
+    let meta = useCache ? cachedDisplayMeta! : null;
+    if (!meta) {
+      meta = {
+        cacheKey,
+        expiresAt: nowMs + DISPLAY_META_TTL_MS,
+        pendingMigrations,
+        stagedPackages: ctx.updateEngine.listStagedPackages(),
+        trustedKeys: loadTrustedPublicKeys(ctx.paths.appRoot, [], ctx.paths.configDir),
+        trustSummary: ctx.updateTrustStore.getStatusSummary(),
+        activePointer,
+        gitState,
+        gitBuild,
+        gitAuth: ctx.gitReleaseService.getAuthConfig(),
+        autoPolicy,
+        releaseRegistry: ctx.releaseManager.listRegistry(),
+      };
+      cachedDisplayMeta = meta;
+    }
+    const {
+      stagedPackages,
+      trustedKeys,
+      trustSummary,
+      gitAuth,
+      releaseRegistry,
+    } = meta;
     const latestLogs = latestJob ? await ctx.updateEngine.getJobLogs(latestJob.job_id) : [];
-    const gitState = ctx.gitReleaseService.getState();
-    const gitBuild = ctx.gitReleaseService.getCurrentBuildInfo();
-    const gitAuth = ctx.gitReleaseService.getAuthConfig();
-    const autoPolicy = ctx.gitReleaseService.getPolicy();
-    const releaseRegistry = ctx.releaseManager.listRegistry();
     const installed = new Set([gitBuild.commitSha, ...releaseRegistry
       .filter(item => item.status === 'active')
       .map(item => item.productionCommitSha)]);
@@ -1318,8 +1368,30 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
     requireValidCsrf(req, session.csrfToken);
 
     const body = (req.body || {}) as Record<string, string>;
+    const rawPreset = body.auto_check_interval_hours;
+    const rawCustom = body.auto_check_custom_hours;
+    const prevPolicy = ctx.gitReleaseService.getPolicy();
+    let nextIntervalHours = prevPolicy.autoCheckIntervalHours;
+    if (rawPreset === 'custom' && rawCustom) {
+      const parsed = Number(rawCustom);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 720) {
+        nextIntervalHours = parsed;
+      }
+    } else if (rawPreset) {
+      const parsed = Number(rawPreset);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 720) {
+        nextIntervalHours = parsed;
+      }
+    }
+    const autoCheckEnabled = body.auto_check === 'yes' || body.auto_check === 'on' || body.auto_check === 'true';
+    const nextAutoCheckAt = autoCheckEnabled
+      ? new Date(Date.now() + nextIntervalHours * 3600_000).toISOString()
+      : null;
+
     const policy = ctx.gitReleaseService.updatePolicy({
-      autoCheckEnabled: body.auto_check === 'yes' || body.auto_check === 'on' || body.auto_check === 'true',
+      autoCheckEnabled,
+      autoCheckIntervalHours: nextIntervalHours,
+      nextAutoCheckAt,
       autoDownloadEnabled: body.auto_download === 'yes' || body.auto_download === 'on' || body.auto_download === 'true',
       autoInstallEnabled: body.auto_install === 'yes' || body.auto_install === 'on' || body.auto_install === 'true',
     });
@@ -1327,7 +1399,7 @@ export function registerUpdaterRoutes(app: FastifyInstance, ctx: AppContext): vo
       eventType: 'release.policy_updated',
       actorEmail: session.email,
       ipAddress: getClientIp(req),
-      summary: `Updated automatic update policy (autoInstall=${policy.autoInstallEnabled})`,
+      summary: `Updated automatic update policy (autoCheck=${policy.autoCheckEnabled}, interval=${policy.autoCheckIntervalHours}h, autoInstall=${policy.autoInstallEnabled})`,
     });
     if (String(req.headers.accept || '').includes('application/json')) {
       return reply.send({ ok: true, policy });

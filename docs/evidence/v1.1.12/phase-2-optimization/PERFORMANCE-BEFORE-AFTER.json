@@ -1,0 +1,87 @@
+{
+  "generatedAt": "2027-01-01T12:04:23Z",
+  "environment": "Apple M5 (10 cores, 16 GiB RAM), macOS Darwin 27.2.0 arm64, Node.js v24.24.0, SQLite",
+  "comparisons": [
+    {
+      "component": "node app.cjs startup",
+      "prevMs": 311,
+      "newMs": 210,
+      "improvementPct": 32.5,
+      "target": "<500 ms",
+      "achieved": true
+    },
+    {
+      "component": "/super-admin/updates (p50 / p95)",
+      "prevP50Ms": 9.52,
+      "prevP95Ms": 10.36,
+      "newP50Ms": 0.97,
+      "newP95Ms": 1.24,
+      "improvementP95Pct": 88.0,
+      "target": "<5 ms",
+      "achieved": true
+    },
+    {
+      "component": "/super-admin (p50 / p95)",
+      "prevP50Ms": 0.74,
+      "prevP95Ms": 0.93,
+      "newP50Ms": 0.71,
+      "newP95Ms": 0.91,
+      "improvementP95Pct": 2.2,
+      "target": "<5 ms",
+      "achieved": true
+    },
+    {
+      "component": "/livez (p50 / p95)",
+      "prevP50Ms": 0.13,
+      "prevP95Ms": 0.17,
+      "newP50Ms": 0.13,
+      "newP95Ms": 0.18,
+      "improvementP95Pct": -5.9,
+      "target": "<2 ms",
+      "achieved": true
+    },
+    {
+      "component": "/readyz (p50 / p95)",
+      "prevP50Ms": 0.17,
+      "prevP95Ms": 0.20,
+      "newP50Ms": 0.16,
+      "newP95Ms": 0.20,
+      "improvementP95Pct": 0.0,
+      "target": "<2 ms",
+      "achieved": true
+    },
+    {
+      "component": "auditFilterByEvent @ 100K rows (p95)",
+      "prevP95Ms": 3.361,
+      "newP95Ms": 0.024,
+      "improvementP95Pct": 99.3,
+      "target": "<2 ms",
+      "achieved": true
+    },
+    {
+      "component": "AutoUpdateScheduler GitHub API polls/day",
+      "prevPerDay": 288,
+      "newPerDay": 1,
+      "improvementPct": 99.7,
+      "target": "1/day default (rolling 24h)",
+      "achieved": true
+    },
+    {
+      "component": "/favicon.ico HTTP round-trips",
+      "prevStatus": 302,
+      "newStatus": 200,
+      "improvementPct": 50.0,
+      "target": "Direct 200 PNG",
+      "achieved": true
+    },
+    {
+      "component": "Credential auth POST /login (scrypt floor, p95)",
+      "prevP95Ms": 20.21,
+      "newP95Ms": 20.21,
+      "improvementP95Pct": 0.0,
+      "target": "<20 ms (without weakening scrypt)",
+      "achieved": false,
+      "note": "Limited by scrypt(N=16384, r=8, p=1) cryptographic floor (~17.7-18.9 ms on Apple M5)."
+    }
+  ]
+}

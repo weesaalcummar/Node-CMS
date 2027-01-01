@@ -1943,14 +1943,14 @@ button.bh-nav-group-head:not(.open) .bh-nav-group-caret {
 
 .bh-org-dropdown {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   left: 0;
-  min-width: 260px;
+  min-width: 220px;
   background: #ffffff;
   border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
-  padding: 6px;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  padding: 4px;
   z-index: 80;
   color: #0f172a;
 }
@@ -1962,9 +1962,9 @@ html.dark .bh-org-dropdown {
 }
 
 .bh-dropdown-label {
-  padding: 6px 10px 4px;
+  padding: 5px 8px 4px;
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #64748b;
@@ -1974,15 +1974,18 @@ html.dark .bh-org-dropdown {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
-  border-radius: 7px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -1992,6 +1995,7 @@ html.dark .bh-org-option:hover { background: #232a3a; }
 .bh-org-option.active {
   background: #fff4ec;
   color: #ea580c;
+  font-weight: 600;
 }
 html.dark .bh-org-option.active {
   background: rgba(255, 107, 0, 0.16);
@@ -2000,27 +2004,27 @@ html.dark .bh-org-option.active {
 
 .bh-org-opt-icon { display: inline-flex; color: #64748b; flex-shrink: 0; }
 .bh-org-option.active .bh-org-opt-icon { color: #ff6b00; }
-.bh-org-opt-icon svg { width: 15px; height: 15px; }
+.bh-org-opt-icon svg { width: 14px; height: 14px; }
 .bh-org-opt-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bh-org-opt-check { display: inline-flex; color: #ff6b00; flex-shrink: 0; }
-.bh-org-opt-check svg { width: 15px; height: 15px; }
+.bh-org-opt-check svg { width: 14px; height: 14px; }
 
-.bh-dropdown-divider-light { height: 1px; background: #e5e7eb; margin: 5px 4px; }
+.bh-dropdown-divider-light { height: 1px; background: #e5e7eb; margin: 4px; }
 html.dark .bh-dropdown-divider-light { background: #2b3446; }
-.bh-org-dropdown-foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 4px; }
-.bh-dropdown-empty { padding: 10px; font-size: 12.5px; color: #64748b; }
+.bh-org-dropdown-foot { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px 4px; }
+.bh-dropdown-empty { padding: 8px; font-size: 12px; color: #64748b; }
 
 /* Quick Controls Sliders Popover */
 .bh-quick-popover {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   right: 0;
-  min-width: 230px;
+  min-width: 210px;
   background: #ffffff;
   border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
-  padding: 6px;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  padding: 4px;
   z-index: 80;
   color: #0f172a;
 }
@@ -2035,21 +2039,24 @@ html.dark .bh-quick-popover {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 7px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .bh-quick-item:hover { background: #f1f5f9; }
 html.dark .bh-quick-item:hover { background: #232a3a; }
-.bh-quick-item svg { width: 15px; height: 15px; color: #64748b; flex-shrink: 0; }
+.bh-quick-item svg { width: 14px; height: 14px; color: #64748b; flex-shrink: 0; }
 
 /* Administration Panels Dropdown (Uniform 32px / 7px topbar control) */
 .bh-panel-switcher {
@@ -2085,53 +2092,58 @@ html.dark .bh-quick-item:hover { background: #232a3a; }
 
 .bh-panel-dropdown {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   right: 0;
-  min-width: 224px;
+  min-width: 200px;
+  width: max-content;
   background: #141821;
   border: 1px solid #2b3242;
-  border-radius: 10px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
-  padding: 6px;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+  padding: 4px;
   z-index: 80;
   color: #f1f5f9;
 }
 
 .bh-dropdown-label-dark {
-  padding: 7px 10px 5px;
+  padding: 5px 8px 4px;
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #94a3b8;
+  white-space: nowrap;
 }
 
 .bh-panel-opt {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border-radius: 7px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: #e2e8f0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .bh-panel-opt:hover { background: rgba(255, 255, 255, 0.07); color: #ffffff; }
-.bh-panel-opt.active { background: rgba(255, 107, 0, 0.14); color: #ff8c3a; }
+.bh-panel-opt.active { background: rgba(255, 107, 0, 0.14); color: #ff8c3a; font-weight: 600; }
 .bh-panel-opt-live { color: #34d399; }
 .bh-panel-opt-live:hover { background: rgba(16, 185, 129, 0.12); color: #6ee7b7; }
 .bh-panel-opt-icon { display: inline-flex; flex-shrink: 0; }
-.bh-panel-opt-icon svg { width: 15px; height: 15px; }
+.bh-panel-opt-icon svg { width: 14px; height: 14px; flex: none; }
 .bh-panel-opt-text { flex: 1; }
-.bh-panel-opt-check { display: inline-flex; color: #ff6b00; }
-.bh-panel-opt-check svg { width: 14px; height: 14px; }
-.bh-dropdown-divider-dark { height: 1px; background: #262d3d; margin: 5px 4px; }
+.bh-panel-opt-check { display: inline-flex; color: #ff6b00; flex-shrink: 0; }
+.bh-panel-opt-check svg { width: 14px; height: 14px; flex: none; }
+.bh-dropdown-divider-dark { height: 1px; background: #262d3d; margin: 4px; }
 
 /* 3x3 BasketHunt Apps Launcher (Uniform 32px / 7px topbar control) */
 .bh-apps-btn {
@@ -2154,13 +2166,13 @@ html.dark .bh-quick-item:hover { background: #232a3a; }
 
 .bh-apps-popover {
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 6px);
   right: 0;
-  width: 310px;
+  width: 300px;
   background: #ffffff;
   border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22);
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
   overflow: hidden;
   z-index: 80;
   color: #0f172a;
@@ -2253,7 +2265,7 @@ html.dark .bh-apps-search-wrap { border-bottom-color: #2b3446; }
 }
 .bh-app-tile-icon svg { width: 17px; height: 17px; }
 .bh-app-tile-meta { display: flex; flex-direction: column; min-width: 0; }
-.bh-app-tile-name { font-size: 13px; font-weight: 700; color: var(--text-primary); }
+.bh-app-tile-name { font-size: 12px; font-weight: 600; color: var(--text-primary); }
 .bh-app-tile-slug { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
 
 .bh-apps-empty { text-align: center; padding: 20px 10px; }
@@ -2555,6 +2567,9 @@ html.dark .bh-pill-blue { background: rgba(59, 130, 246, 0.15); border-color: rg
   .bh-org-switcher { max-width: 130px; padding: 0 8px; }
   .bh-topbar-title { display: none; }
   .bh-apps-popover { right: -44px; width: 280px; }
+  .bh-panel-opt,
+  .bh-org-option,
+  .bh-quick-item { min-height: 40px; padding: 8px 10px; }
 }
 
 /* ============================================================
@@ -3471,11 +3486,16 @@ svg {
 
 
 /* Keep account controls legible and long module names readable. */
-.bh-topbar-user svg, .bh-quick-item svg, .bh-panel-opt svg, .bh-drawer-link svg {
+.bh-topbar-user svg, .bh-drawer-link svg {
   width: 18px;
   height: 18px;
   flex: none;
   stroke-width: 1.9;
+}
+.bh-quick-item svg, .bh-panel-opt svg, .bh-org-option svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 .bh-topbar-user { color: #fff; gap: 10px; min-height: 40px; }
 .bh-sidebar .bh-nav-group-label {
@@ -3490,7 +3510,7 @@ svg {
   line-height: 1.25;
 }
 .bh-nav-group-head:focus-visible, .bh-nav-link:focus-visible,
-.bh-topbar-user:focus-visible, .bh-panel-opt:focus-visible, .bh-drawer-link:focus-visible {
+.bh-topbar-user:focus-visible, .bh-panel-opt:focus-visible, .bh-org-option:focus-visible, .bh-quick-item:focus-visible, .bh-drawer-link:focus-visible {
   outline: 2px solid #ff8a21;
   outline-offset: 2px;
 }

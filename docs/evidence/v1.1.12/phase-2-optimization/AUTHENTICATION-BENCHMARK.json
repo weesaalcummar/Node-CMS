@@ -1,0 +1,19 @@
+{
+  "generatedAt": "2027-01-01T12:04:23Z",
+  "scryptParams": { "N": 16384, "r": 8, "p": 1, "keylen": 64, "memoryPerOpMiB": 16 },
+  "securityWeakened": false,
+  "uvThreadpoolMatrix": [
+    { "uv": 4, "concurrency": 4, "total": 24, "rps": 98.97, "p50Ms": 34.29, "p95Ms": 39.79, "p99Ms": 57.7, "rssMiB": 110.0 },
+    { "uv": 6, "concurrency": 6, "total": 24, "rps": 154.1, "p50Ms": 34.2, "p95Ms": 38.91, "p99Ms": 39.54, "rssMiB": 142.2 },
+    { "uv": 8, "concurrency": 8, "total": 24, "rps": 141.36, "p50Ms": 35.97, "p95Ms": 57.63, "p99Ms": 66.54, "rssMiB": 173.9 },
+    { "uv": 10, "concurrency": 10, "total": 24, "rps": 143.75, "p50Ms": 52.27, "p95Ms": 63.69, "p99Ms": 63.7, "rssMiB": 206.0 },
+    { "uv": 12, "concurrency": 12, "total": 24, "rps": 174.81, "p50Ms": 46.66, "p95Ms": 65.92, "p99Ms": 74.59, "rssMiB": 238.3 },
+    { "uv": 16, "concurrency": 16, "total": 24, "rps": 202.96, "p50Ms": 59.06, "p95Ms": 69.94, "p99Ms": 75.84, "rssMiB": 302.3 }
+  ],
+  "recommendationsByVcpu": {
+    "1vcpu": { "UV_THREADPOOL_SIZE": 4, "basis": "estimate (default; avoids context switching & keeps RSS low)" },
+    "2vcpu": { "UV_THREADPOOL_SIZE": 4, "basis": "estimate (balanced for 2 cores with scrypt 16 MiB/op)" },
+    "4vcpu": { "UV_THREADPOOL_SIZE": 6, "basis": "measured throughput jump (+55.7% vs uv=4 at saturation)" },
+    "8vcpu": { "UV_THREADPOOL_SIZE": 12, "basis": "measured (+76.6% throughput vs uv=4; budget ~240 MiB peak RSS)" }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "generatedAt": "2027-01-01T12:15:37Z",
+  "status": "VERIFIED",
+  "inputComplexSvg": {
+    "dimensions": "1080x1080",
+    "pathCount": 381,
+    "inputBytes": 118563
+  },
+  "variantsBytes": {
+    "16px": 349,
+    "32px": 802,
+    "48px": 1241,
+    "64px": 2189,
+    "128px": 5968,
+    "180px": 2215,
+    "192px": 6025,
+    "512px": 54335
+  },
+  "reduction32pxPct": 99.32,
+  "targets": {
+    "16px_lt_1KB": true,
+    "32px_lt_2KB": true,
+    "64px_lt_4KB": true,
+    "official165pxLogo_lt_5KB": { "actualBytes": 2773, "pass": true },
+    "official330pxRetinaLogo_lt_10KB": { "actualBytes": 4847, "pass": true }
+  },
+  "baseTemplateFixed": "views/layouts/base.njk uses activeBranding.favicon_ref || activeBranding.faviconRef and site-icon-180.png default apple-touch-icon"
+}
