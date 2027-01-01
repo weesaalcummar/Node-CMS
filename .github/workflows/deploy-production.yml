@@ -147,6 +147,7 @@ jobs:
         run: |
           npm run build
           npm run release:build
+          npm run update:release
 
       - name: Require signing key, build signed update package & verify cryptographically
         env:
