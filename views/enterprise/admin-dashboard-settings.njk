@@ -1,0 +1,90 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Dashboard Settings{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ cmsAsset('css/dashboard-widgets.css') }}" />
+
+<div class="bh-dash-head">
+  <div>
+    <h1 class="bh-dash-title">Dashboard Settings</h1>
+    <p class="bh-dash-sub">Enable, resize, reorder, and configure widgets contributed by CMS core and installed plugins.</p>
+  </div>
+  <div class="bh-dash-controls">
+    <a href="/admin" class="bh-btn bh-btn-secondary bh-btn-sm">← Back to Dashboard</a>
+    {% if canManageOrg %}
+    <a href="/admin/dashboard/settings?scope=user" class="bh-btn {% if scope != 'org' %}bh-btn-primary{% else %}bh-btn-secondary{% endif %} bh-btn-sm">My Preferences</a>
+    <a href="/admin/dashboard/settings?scope=org" class="bh-btn {% if scope == 'org' %}bh-btn-primary{% else %}bh-btn-secondary{% endif %} bh-btn-sm">Organization Defaults</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if notice %}
+<div class="bh-alert bh-alert-ok" role="status">{{ icon('check-circle') }}<span>{{ notice }}</span></div>
+{% endif %}
+{% if error %}
+<div class="bh-alert bh-alert-error" role="alert">{{ icon('x-circle') }}<span>{{ error }}</span></div>
+{% endif %}
+
+{% if widgetGroups and widgetGroups.length %}
+<form method="post" action="/admin/dashboard/settings">
+  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+  <input type="hidden" name="scope" value="{{ scope }}" />
+
+  {% for grp in widgetGroups %}
+  <section class="bh-panel" style="margin-bottom:14px;">
+    <div class="bh-panel-header">
+      <div class="bh-panel-title-wrap">
+        <span class="bh-panel-icon bh-text-orange">{{ icon('puzzle') }}</span>
+        <h2 class="bh-panel-title">{{ grp.ownerName }} <span class="mono" style="font-size:11px; color:#64748b;">({{ grp.ownerPluginId }})</span></h2>
+      </div>
+      <span class="bh-pill bh-pill-slate">{{ grp.widgets.length }} widget(s)</span>
+    </div>
+    <div class="bh-panel-body" style="padding:0;">
+      {% for w in grp.widgets %}
+      {% set pfx = 'w_' + (w.widgetId | replace('.', '_') | replace('-', '_')) %}
+      <input type="hidden" name="{{ pfx }}_present" value="1" />
+      <div class="bh-dash-settings-row">
+        <input type="checkbox" name="{{ pfx }}_enabled" value="1" {% if w.enabled %}checked{% endif %} {% if scope != 'org' and not w.orgEnabled %}disabled title="Disabled by organization administrator"{% endif %} aria-label="Enable {{ w.title }}" />
+        <div>
+          <strong style="display:block; font-size:13px;">{{ w.title }}</strong>
+          <span class="bh-hint">{{ w.description or w.category }}</span>
+        </div>
+        <span class="bh-pill bh-pill-slate mono">{{ w.type }}</span>
+        <label class="bh-field" style="margin:0;">
+          <span class="bh-hint">Order</span>
+          <input type="number" name="{{ pfx }}_order" class="bh-input" value="{{ w.order }}" min="0" max="9999" style="height:30px;" />
+        </label>
+        <label class="bh-field" style="margin:0;">
+          <span class="bh-hint">Size</span>
+          <select name="{{ pfx }}_size" class="bh-select" style="height:30px;">
+            {% for sz in w.supportedSizes %}
+            <option value="{{ sz }}" {% if w.size == sz %}selected{% endif %}>{{ sz }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="bh-field" style="margin:0;">
+          <span class="bh-hint">Refresh (s)</span>
+          <input type="number" name="{{ pfx }}_refresh" class="bh-input" value="{{ w.refreshInterval }}" min="0" max="3600" style="height:30px;" />
+        </label>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+
+  <div class="bh-actions-row" style="justify-content:space-between; margin-top:16px;">
+    <button type="submit" class="bh-btn bh-btn-primary">Save Dashboard Layout</button>
+  </div>
+</form>
+
+<form method="post" action="/admin/dashboard/settings/reset" style="margin-top:10px;">
+  <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+  <input type="hidden" name="scope" value="{{ scope }}" />
+  <button type="submit" class="bh-btn bh-btn-secondary bh-btn-sm">Restore Default Layout</button>
+</form>
+{% else %}
+<section class="bh-panel">
+  <div class="bh-panel-body bh-empty">No dashboard widgets are registered yet.</div>
+</section>
+{% endif %}
+{% endblock %}

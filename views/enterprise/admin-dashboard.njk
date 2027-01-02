@@ -1,0 +1,64 @@
+{% extends "layouts/admin.njk" %}
+{% from "components/icons.njk" import icon %}
+{% block topbarTitle %}Dashboard · {{ activeTenant.name if activeTenant else siteName }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ cmsAsset('css/dashboard-widgets.css') }}" />
+<script data-cfasync="false" src="{{ cmsAsset('js/dashboard-widgets.js') }}" defer></script>
+
+<div id="bh-admin-dashboard" data-widgets="{{ widgetsJson }}">
+  <div class="bh-dash-head">
+    <div>
+      <h1 class="bh-dash-title">Dashboard</h1>
+      <p class="bh-dash-sub">{{ activeTenant.name if activeTenant else siteName }} · Modular Application Overview</p>
+    </div>
+    <div class="bh-dash-controls">
+      <select id="bh-dash-range" class="bh-select" style="width:auto; height:32px; font-size:12.5px;" aria-label="Date range">
+        <option value="today" {% if dateRange == 'today' %}selected{% endif %}>Today</option>
+        <option value="7d" {% if dateRange == '7d' %}selected{% endif %}>Last 7 days</option>
+        <option value="30d" {% if dateRange == '30d' %}selected{% endif %}>Last 30 days</option>
+        <option value="90d" {% if dateRange == '90d' %}selected{% endif %}>Last 90 days</option>
+      </select>
+      <button type="button" id="bh-dash-refresh-all" class="bh-btn bh-btn-secondary bh-btn-sm">
+        {{ icon('refresh') }}
+        <span>Refresh</span>
+      </button>
+      <a href="/admin/dashboard/settings" class="bh-btn bh-btn-primary bh-btn-sm">
+        {{ icon('sliders') }}
+        <span>Dashboard Settings</span>
+      </a>
+    </div>
+  </div>
+
+  {% if widgets and widgets.length %}
+  <div class="bh-dash-grid">
+    {% for w in widgets %}
+    <article class="bh-dash-card bh-dash-size-{{ w.size }}" data-widget-id="{{ w.widgetId }}">
+      <div class="bh-dash-card-head">
+        <h2 class="bh-dash-card-title" title="{{ w.description or w.title }}">{{ w.title }}</h2>
+        <div class="bh-dash-card-actions">
+          {% if w.deepLink %}
+          <a href="{{ w.deepLink }}" class="bh-dash-icon-btn" title="Open {{ w.title }}" aria-label="Open {{ w.title }}">{{ icon('external-link') }}</a>
+          {% endif %}
+          <button type="button" class="bh-dash-icon-btn" data-widget-refresh="{{ w.widgetId }}" title="Refresh {{ w.title }}" aria-label="Refresh {{ w.title }}">{{ icon('refresh') }}</button>
+        </div>
+      </div>
+      <div data-widget-body="{{ w.widgetId }}">
+        <div class="bh-dash-skeleton" aria-hidden="true"></div>
+      </div>
+      <div class="bh-dash-foot">
+        <span>{{ w.ownerName }}</span>
+        <span data-widget-updated="{{ w.widgetId }}">Loading…</span>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <section class="bh-panel">
+    <div class="bh-panel-body bh-empty">
+      <p>No dashboard widgets are currently enabled for your account.</p>
+      <a href="/admin/dashboard/settings" class="bh-btn bh-btn-primary bh-btn-sm" style="margin-top:8px;">Configure Dashboard Settings</a>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

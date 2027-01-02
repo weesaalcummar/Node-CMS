@@ -1,0 +1,542 @@
+import crypto from 'node:crypto';
+import { z } from 'zod';
+
+export const DASHBOARD_WIDGET_TYPES = [
+  'metric',
+  'multi_metric',
+  'line_chart',
+  'bar_chart',
+  'donut_chart',
+  'table',
+  'activity',
+  'alerts',
+  'progress',
+  'quick_actions',
+] as const;
+export type DashboardWidgetType = (typeof DASHBOARD_WIDGET_TYPES)[number];
+
+export const DASHBOARD_WIDGET_SIZES = ['small', 'medium', 'large', 'full'] as const;
+export type DashboardWidgetSize = (typeof DASHBOARD_WIDGET_SIZES)[number];
+
+export const APPROVED_WIDGET_ICONS = new Set([
+  'activity', 'archive', 'bar-chart', 'briefcase', 'building', 'check-circle',
+  'clock', 'code', 'cpu', 'dashboard', 'database', 'eye', 'file', 'file-text',
+  'gauge', 'globe', 'grid', 'hard-drive', 'image', 'key', 'layers', 'list',
+  'lock', 'mail', 'palette', 'plus', 'puzzle', 'refresh', 'rollback', 'search',
+  'server', 'settings', 'shield', 'shield-check', 'sliders', 'terminal', 'update',
+  'upload', 'user', 'users', 'warn', 'zap',
+]);
+
+const WIDGET_SHORT_ID_RE = /^[a-z][a-z0-9._-]{1,63}$/;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 3000;
+const DEFAULT_MAX_CONCURRENCY = 4;
+const MAX_PAYLOAD_BYTES = 64 * 1024; // 64 KB bounded response per widget
+
+export function isSafeDeepLink(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/admin') || trimmed.startsWith('/app/')) {
+    if (trimmed.includes('..') || trimmed.includes('\\') || /[\r\n\0]/.test(trimmed)) return undefined;
+    return trimmed.slice(0, 255);
+  }
+  return undefined;
+}
+
+const widgetSettingsFieldSchema = z.object({
+  type: z.enum(['string', 'number', 'boolean', 'select']),
+  label: z.string().min(1).max(80),
+  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  options: z.array(z.object({ label: z.string(), value: z.union([z.string(), z.number()]) })).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+});
+
+export interface DashboardWidgetProviderContext {
+  readonly tenantId: string;
+  readonly organizationName: string;
+  readonly userId: number;
+  readonly userEmail: string;
+  readonly userRole: string;
+  readonly permissions: ReadonlySet<string>;
+  readonly locale: string;
+  readonly timezone: string;
+  readonly dateRange: string;
+  readonly settings: Record<string, unknown>;
+  readonly signal: AbortSignal;
+}
+
+export interface DashboardWidgetRegistration {
+  id: string;
+  title: string;
+  description?: string;
+  category?: string;
+  type: DashboardWidgetType;
+  icon?: string;
+  permission?: string;
+  defaultEnabled?: boolean;
+  defaultSize?: DashboardWidgetSize;
+  supportedSizes?: DashboardWidgetSize[];
+  order?: number;
+  refreshInterval?: number; // seconds (0 = manual only, else >= 30)
+  cacheTTL?: number; // seconds (>= 0)
+  settingsSchema?: Record<string, z.infer<typeof widgetSettingsFieldSchema>>;
+  deepLink?: string;
+  contractVersion?: string;
+  provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
+}
+
+export interface RegisteredDashboardWidget {
+  readonly widgetId: string; // globally unique: "<ownerPluginId>.<id>"
+  readonly shortId: string;
+  readonly ownerPluginId: string;
+  readonly ownerName: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: string;
+  readonly type: DashboardWidgetType;
+  readonly icon: string;
+  readonly permission: string | null;
+  readonly defaultEnabled: boolean;
+  readonly defaultSize: DashboardWidgetSize;
+  readonly supportedSizes: DashboardWidgetSize[];
+  readonly order: number;
+  readonly refreshInterval: number;
+  readonly cacheTTL: number;
+  readonly settingsSchema: Record<string, z.infer<typeof widgetSettingsFieldSchema>>;
+  readonly deepLink: string | null;
+  readonly contractVersion: string;
+  readonly registeredAt: string;
+  readonly provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
+}
+
+export interface WidgetExecutionResult {
+  widgetId: string;
+  ok: boolean;
+  cached?: boolean;
+  stale?: boolean;
+  durationMs: number;
+  updatedAt: string;
+  data?: Record<string, unknown>;
+  error?: string;
+  errorCode?: 'NOT_FOUND' | 'FORBIDDEN' | 'TIMEOUT' | 'PROVIDER_ERROR' | 'INVALID_DATA' | 'PAYLOAD_TOO_LARGE';
+}
+
+function clampStr(val: unknown, maxLen = 160): string {
+  return String(val ?? '')
+    .replace(/[\0\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeNum(val: unknown): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Validates and sanitizes plugin widget responses strictly into serializable,
+ * XSS-safe native component payloads. Arbitrary HTML/JS/SQL is never allowed.
+ */
+export function sanitizeWidgetPayload(type: DashboardWidgetType, raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  let out: Record<string, unknown>;
+  switch (type) {
+    case 'metric':
+      out = {
+        value: obj.value !== undefined && obj.value !== null ? (typeof obj.value === 'number' ? obj.value : clampStr(obj.value, 64)) : 0,
+        label: clampStr(obj.label || '', 80),
+        sublabel: obj.sublabel ? clampStr(obj.sublabel, 100) : undefined,
+        trend: obj.trend ? clampStr(obj.trend, 32) : undefined,
+        trendDirection: obj.trendDirection === 'up' || obj.trendDirection === 'down' || obj.trendDirection === 'flat' ? obj.trendDirection : undefined,
+      };
+      break;
+    case 'multi_metric': {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 8) : [];
+      out = {
+        items: items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+          .map((i) => ({
+            label: clampStr(i.label, 60),
+            value: typeof i.value === 'number' ? i.value : clampStr(i.value, 48),
+            tone: i.tone === 'ok' || i.tone === 'warn' || i.tone === 'error' || i.tone === 'orange' ? i.tone : 'slate',
+          })),
+      };
+      break;
+    }
+    case 'line_chart':
+    case 'bar_chart':
+    case 'donut_chart': {
+      const labels = Array.isArray(obj.labels) ? obj.labels.slice(0, 32).map((l) => clampStr(l, 40)) : [];
+      const values = Array.isArray(obj.values) ? obj.values.slice(0, 32).map(sanitizeNum) : [];
+      out = {
+        labels,
+        values,
+        unit: obj.unit ? clampStr(obj.unit, 20) : undefined,
+      };
+      break;
+    }
+    case 'table': {
+      const columns = Array.isArray(obj.columns) ? obj.columns.slice(0, 6).map((c) => clampStr(c, 40)) : [];
+      const rows = Array.isArray(obj.rows)
+        ? obj.rows.slice(0, 20).map((r) => (Array.isArray(r) ? r.slice(0, 6).map((cell) => clampStr(cell, 80)) : []))
+        : [];
+      out = { columns, rows, emptyText: obj.emptyText ? clampStr(obj.emptyText, 120) : 'No records found.' };
+      break;
+    }
+    case 'activity': {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 12) : [];
+      out = {
+        items: items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+          .map((i) => ({
+            title: clampStr(i.title, 100),
+            subtitle: i.subtitle ? clampStr(i.subtitle, 120) : '',
+            time: i.time ? clampStr(i.time, 48) : '',
+            href: isSafeDeepLink(i.href),
+          })),
+      };
+      break;
+    }
+    case 'alerts': {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 10) : [];
+      out = {
+        items: items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+          .map((i) => ({
+            severity: i.severity === 'error' || i.severity === 'warn' || i.severity === 'ok' ? i.severity : 'info',
+            message: clampStr(i.message, 160),
+            href: isSafeDeepLink(i.href),
+          })),
+      };
+      break;
+    }
+    case 'progress':
+      out = {
+        label: clampStr(obj.label || '', 80),
+        percent: Math.max(0, Math.min(100, Math.round(sanitizeNum(obj.percent)))),
+        detail: obj.detail ? clampStr(obj.detail, 120) : undefined,
+      };
+      break;
+    case 'quick_actions': {
+      const actions = Array.isArray(obj.actions) ? obj.actions.slice(0, 8) : [];
+      out = {
+        actions: actions
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .map((a) => ({
+            label: clampStr(a.label, 60),
+            href: isSafeDeepLink(a.href) || '/admin',
+            icon: APPROVED_WIDGET_ICONS.has(String(a.icon || '')) ? String(a.icon) : 'arrow-right',
+          })),
+      };
+      break;
+    }
+    default:
+      return null;
+  }
+
+  return out;
+}
+
+class ConcurrencySemaphore {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+  constructor(private readonly max: number) {}
+
+  public async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.max) {
+      await new Promise<void>((resolve) => this.queue.push(resolve));
+    }
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+}
+
+interface CacheEntry {
+  data: Record<string, unknown>;
+  expiresAt: number;
+  staleUntil: number;
+  updatedAt: string;
+}
+
+export class DashboardWidgetRegistry {
+  private readonly widgets = new Map<string, RegisteredDashboardWidget>();
+  private readonly cache = new Map<string, CacheEntry>();
+  private readonly inflight = new Map<string, Promise<WidgetExecutionResult>>();
+  private readonly semaphore = new ConcurrencySemaphore(
+    Math.max(1, Math.min(16, Number(process.env.BH_DASHBOARD_MAX_CONCURRENCY || DEFAULT_MAX_CONCURRENCY)))
+  );
+
+  public register(params: {
+    ownerPluginId: string;
+    ownerName: string;
+    widget: DashboardWidgetRegistration;
+  }): RegisteredDashboardWidget {
+    const owner = String(params.ownerPluginId || '').trim().toLowerCase();
+    const shortId = String(params.widget?.id || '').trim().toLowerCase();
+    if (!owner || !WIDGET_SHORT_ID_RE.test(shortId) || shortId.includes('..')) {
+      throw new Error(`Invalid dashboard widget ID "${params.widget?.id}". Use lowercase alphanumeric with . _ - (2-64 chars).`);
+    }
+    if (!DASHBOARD_WIDGET_TYPES.includes(params.widget.type)) {
+      throw new Error(`Unsupported widget type "${params.widget.type}".`);
+    }
+    if (typeof params.widget.provider !== 'function') {
+      throw new Error(`Widget "${shortId}" must declare a provider function.`);
+    }
+
+    const fullId = `${owner}.${shortId}`;
+    const existing = this.widgets.get(fullId);
+    if (existing && existing.ownerPluginId !== owner) {
+      throw new Error(`Widget ID "${fullId}" is already owned by "${existing.ownerPluginId}".`);
+    }
+
+    const defaultSize: DashboardWidgetSize =
+      params.widget.defaultSize && DASHBOARD_WIDGET_SIZES.includes(params.widget.defaultSize)
+        ? params.widget.defaultSize
+        : 'small';
+    const supportedSizes = (params.widget.supportedSizes?.length ? params.widget.supportedSizes : DASHBOARD_WIDGET_SIZES).filter(
+      (s): s is DashboardWidgetSize => DASHBOARD_WIDGET_SIZES.includes(s)
+    );
+    const settingsSchema: Record<string, z.infer<typeof widgetSettingsFieldSchema>> = {};
+    if (params.widget.settingsSchema && typeof params.widget.settingsSchema === 'object') {
+      for (const [k, def] of Object.entries(params.widget.settingsSchema)) {
+        const parsed = widgetSettingsFieldSchema.safeParse(def);
+        if (parsed.success && /^[a-zA-Z0-9_]{1,40}$/.test(k)) {
+          settingsSchema[k] = parsed.data;
+        }
+      }
+    }
+
+    const rawRefresh = Number(params.widget.refreshInterval ?? 300);
+    const refreshInterval = rawRefresh <= 0 ? 0 : Math.max(30, Math.min(3600, Math.round(rawRefresh)));
+    const cacheTTL = Math.max(0, Math.min(3600, Math.round(Number(params.widget.cacheTTL ?? 120))));
+    const icon = APPROVED_WIDGET_ICONS.has(String(params.widget.icon || '')) ? String(params.widget.icon) : 'bar-chart';
+
+    const record: RegisteredDashboardWidget = {
+      widgetId: fullId,
+      shortId,
+      ownerPluginId: owner,
+      ownerName: clampStr(params.ownerName || owner, 80),
+      title: clampStr(params.widget.title || shortId, 80),
+      description: clampStr(params.widget.description || '', 200),
+      category: clampStr(params.widget.category || 'General', 40),
+      type: params.widget.type,
+      icon,
+      permission: params.widget.permission ? clampStr(params.widget.permission, 100) : null,
+      defaultEnabled: params.widget.defaultEnabled !== false,
+      defaultSize,
+      supportedSizes: supportedSizes.length > 0 ? supportedSizes : [defaultSize],
+      order: Number.isFinite(Number(params.widget.order)) ? Number(params.widget.order) : 100,
+      refreshInterval,
+      cacheTTL,
+      settingsSchema,
+      deepLink: isSafeDeepLink(params.widget.deepLink) || null,
+      contractVersion: clampStr(params.widget.contractVersion || '1.0.0', 24),
+      registeredAt: new Date().toISOString(),
+      provider: params.widget.provider,
+    };
+
+    this.widgets.set(fullId, record);
+    return record;
+  }
+
+  public unregisterByOwner(ownerPluginId: string): number {
+    const owner = String(ownerPluginId || '').trim().toLowerCase();
+    let removed = 0;
+    for (const [id, w] of this.widgets.entries()) {
+      if (w.ownerPluginId === owner) {
+        this.widgets.delete(id);
+        this.invalidateCache(owner, id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  public list(): RegisteredDashboardWidget[] {
+    return Array.from(this.widgets.values()).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  }
+
+  public get(widgetId: string): RegisteredDashboardWidget | null {
+    return this.widgets.get(widgetId) || null;
+  }
+
+  public invalidateCache(ownerPluginId?: string, widgetId?: string): number {
+    let count = 0;
+    for (const key of this.cache.keys()) {
+      if (widgetId) {
+        if (key.includes(`|w:${widgetId}|`)) {
+          this.cache.delete(key);
+          count++;
+        }
+      } else if (ownerPluginId) {
+        const prefix = `|w:${ownerPluginId.toLowerCase()}.`;
+        if (key.includes(prefix)) {
+          this.cache.delete(key);
+          count++;
+        }
+      } else {
+        this.cache.delete(key);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private buildCacheKey(widget: RegisteredDashboardWidget, ctx: DashboardWidgetProviderContext): string {
+    const settingsHash = crypto
+      .createHash('sha1')
+      .update(JSON.stringify(ctx.settings || {}))
+      .digest('hex')
+      .slice(0, 12);
+    return `t:${ctx.tenantId}|w:${widget.widgetId}|r:${ctx.userRole}|u:${ctx.userId}|d:${ctx.dateRange}|s:${settingsHash}`;
+  }
+
+  public async execute(
+    widgetId: string,
+    ctx: DashboardWidgetProviderContext,
+    opts?: { bypassCache?: boolean; timeoutMs?: number }
+  ): Promise<WidgetExecutionResult> {
+    const start = performance.now();
+    const widget = this.widgets.get(widgetId);
+    if (!widget) {
+      return {
+        widgetId,
+        ok: false,
+        durationMs: Math.round(performance.now() - start),
+        updatedAt: new Date().toISOString(),
+        error: 'Widget provider is unavailable.',
+        errorCode: 'NOT_FOUND',
+      };
+    }
+
+    const cacheKey = this.buildCacheKey(widget, ctx);
+    const now = Date.now();
+    if (!opts?.bypassCache && widget.cacheTTL > 0) {
+      const hit = this.cache.get(cacheKey);
+      if (hit && now < hit.expiresAt) {
+        return {
+          widgetId,
+          ok: true,
+          cached: true,
+          stale: false,
+          durationMs: Math.round(performance.now() - start),
+          updatedAt: hit.updatedAt,
+          data: hit.data,
+        };
+      }
+    }
+
+    const inflightHit = this.inflight.get(cacheKey);
+    if (inflightHit && !opts?.bypassCache) {
+      return inflightHit;
+    }
+
+    const timeoutMs = Math.max(250, Math.min(10000, opts?.timeoutMs ?? Number(process.env.BH_DASHBOARD_PROVIDER_TIMEOUT_MS || DEFAULT_PROVIDER_TIMEOUT_MS)));
+
+    const runPromise = this.semaphore.run(async (): Promise<WidgetExecutionResult> => {
+      const controller = new AbortController();
+      const onParentAbort = () => controller.abort();
+      if (ctx.signal.aborted) controller.abort();
+      else ctx.signal.addEventListener('abort', onParentAbort, { once: true });
+
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(Object.assign(new Error(`Provider timed out after ${timeoutMs}ms`), { code: 'TIMEOUT' }));
+          }, timeoutMs);
+        });
+        const providerCtx: DashboardWidgetProviderContext = { ...ctx, signal: controller.signal };
+        const raw = await Promise.race([Promise.resolve(widget.provider(providerCtx)), timeoutPromise]);
+        const serializedSize = Buffer.byteLength(JSON.stringify(raw ?? null), 'utf8');
+        if (serializedSize > MAX_PAYLOAD_BYTES) {
+          return {
+            widgetId,
+            ok: false,
+            durationMs: Math.round(performance.now() - start),
+            updatedAt: new Date().toISOString(),
+            error: 'Widget response exceeded size limit.',
+            errorCode: 'PAYLOAD_TOO_LARGE',
+          };
+        }
+        const sanitized = sanitizeWidgetPayload(widget.type, raw);
+        if (!sanitized) {
+          return {
+            widgetId,
+            ok: false,
+            durationMs: Math.round(performance.now() - start),
+            updatedAt: new Date().toISOString(),
+            error: 'Widget returned invalid data format.',
+            errorCode: 'INVALID_DATA',
+          };
+        }
+        const updatedAt = new Date().toISOString();
+        if (widget.cacheTTL > 0) {
+          this.cache.set(cacheKey, {
+            data: sanitized,
+            expiresAt: Date.now() + widget.cacheTTL * 1000,
+            staleUntil: Date.now() + widget.cacheTTL * 3000,
+            updatedAt,
+          });
+        }
+        return {
+          widgetId,
+          ok: true,
+          cached: false,
+          durationMs: Math.round(performance.now() - start),
+          updatedAt,
+          data: sanitized,
+        };
+      } catch (err: any) {
+        const isTimeout = err?.code === 'TIMEOUT' || err?.name === 'AbortError';
+        const staleHit = this.cache.get(cacheKey);
+        if (staleHit && Date.now() < staleHit.staleUntil) {
+          return {
+            widgetId,
+            ok: true,
+            cached: true,
+            stale: true,
+            durationMs: Math.round(performance.now() - start),
+            updatedAt: staleHit.updatedAt,
+            data: staleHit.data,
+          };
+        }
+        return {
+          widgetId,
+          ok: false,
+          durationMs: Math.round(performance.now() - start),
+          updatedAt: new Date().toISOString(),
+          error: isTimeout ? 'Provider timed out.' : 'Unable to load widget data.',
+          errorCode: isTimeout ? 'TIMEOUT' : 'PROVIDER_ERROR',
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+        ctx.signal.removeEventListener('abort', onParentAbort);
+      }
+    });
+
+    if (!opts?.bypassCache) {
+      this.inflight.set(cacheKey, runPromise);
+      runPromise.finally(() => this.inflight.delete(cacheKey));
+    }
+    return runPromise;
+  }
+
+  public clearAll(): void {
+    this.widgets.clear();
+    this.cache.clear();
+    this.inflight.clear();
+  }
+}
+
+export const globalDashboardWidgetRegistry = new DashboardWidgetRegistry();

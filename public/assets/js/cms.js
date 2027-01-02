@@ -171,6 +171,28 @@
     return 'core';
   }
 
+  function resolveAdminGroupFromPath(pathname) {
+    var p = String(pathname || '/').replace(/\/+$/, '') || '/';
+    if (p === '/admin' || p === '/admin/dashboard' || p === '/admin/dashboard/settings') return '';
+    // Check dynamic plugin groups registered in the DOM by routePrefix or child link match
+    try {
+      var groups = document.querySelectorAll('.bh-nav-group[data-group-key]');
+      for (var i = 0; i < groups.length; i++) {
+        var g = groups[i];
+        var key = g.getAttribute('data-group-key') || '';
+        var prefix = (g.getAttribute('data-route-prefix') || '').replace(/\/+$/, '');
+        if (prefix && (p === prefix || p.startsWith(prefix + '/'))) return key;
+        var links = g.querySelectorAll('a.bh-nav-link[href]');
+        for (var j = 0; j < links.length; j++) {
+          var href = (links[j].getAttribute('href') || '').split('?')[0].replace(/\/+$/, '');
+          if (href && (p === href || p.startsWith(href + '/'))) return key;
+        }
+      }
+    } catch (e) {}
+    if (/^\/admin\/(users|branding|ip-security|audit|settings)(\/|$)/.test(p)) return 'tenant';
+    return '';
+  }
+
   function syncSidebarLinks(path) {
     try {
       var links = document.querySelectorAll('.bh-sidebar .bh-nav-link[href]');
@@ -194,10 +216,17 @@
     if (!window.Alpine) return;
 
     window.Alpine.data('cmsShell', function () {
-      var initialGroup = 'core';
+      var initialGroup = '';
       try {
         var shellEl = document.querySelector('.bh-shell[data-open-group]');
-        initialGroup = (shellEl && shellEl.dataset.openGroup) || resolveGroupFromPath(window.location.pathname);
+        if (shellEl && typeof shellEl.dataset.openGroup === 'string') {
+          initialGroup = shellEl.dataset.openGroup;
+        } else {
+          var p0 = window.location.pathname || '/';
+          initialGroup = p0.startsWith('/admin') || p0.startsWith('/app/')
+            ? resolveAdminGroupFromPath(p0)
+            : resolveGroupFromPath(p0);
+        }
       } catch (e) {}
 
       var initialCollapsed = false;
@@ -220,7 +249,9 @@
           var self = this;
           var sync = function () {
             var p = window.location.pathname || '/';
-            self.openGroup = resolveGroupFromPath(p);
+            self.openGroup = p.startsWith('/admin') || p.startsWith('/app/')
+              ? resolveAdminGroupFromPath(p)
+              : resolveGroupFromPath(p);
             syncSidebarLinks(p);
           };
           document.addEventListener('htmx:afterSettle', sync);

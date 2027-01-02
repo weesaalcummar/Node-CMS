@@ -108,7 +108,7 @@ export function sendIpBlockedResponse(
     statusCode: 403,
     errorHeading: 'IP Address Not Allowed',
     message: `Access from ${clientIp} was blocked. ${fullReason}`,
-    returnHref: hasSession ? (req.cmsSession?.role === 'super_admin' ? '/super-admin' : '/admin/users') : '/login',
+    returnHref: hasSession ? (req.cmsSession?.role === 'super_admin' ? '/super-admin' : '/admin') : '/login',
     returnLabel: hasSession ? 'Retry Request' : 'Return to Sign In',
   });
 }

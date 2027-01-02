@@ -24,6 +24,11 @@ import {
   globalPluginServiceRegistry,
   type PluginServiceMetadata,
 } from './plugin-service-registry.js';
+import {
+  globalDashboardWidgetRegistry,
+  type DashboardWidgetRegistration,
+  type RegisteredDashboardWidget,
+} from './dashboard-widget-registry.js';
 import type {
   BackgroundTaskRecord,
   StartBackgroundTaskInput,
@@ -85,6 +90,11 @@ export interface PluginSdkContext {
   ) => PluginServiceMetadata;
   readonly getService: <T = unknown>(name: string, requiredVersionRange?: string) => T | null;
   readonly hasService: (name: string, requiredVersionRange?: string) => boolean;
+  readonly dashboard: {
+    readonly registerWidget: (widget: DashboardWidgetRegistration) => RegisteredDashboardWidget;
+    readonly invalidateWidget: (widgetId?: string) => number;
+    readonly listWidgets: () => RegisteredDashboardWidget[];
+  };
   readonly startBackgroundTask: (
     input: Omit<StartBackgroundTaskInput, 'category'> & { category?: string }
   ) => { task: BackgroundTaskRecord; deduplicated: boolean };
@@ -184,6 +194,7 @@ export async function runPluginCleanups(): Promise<void> {
     }
   }
   globalPluginServiceRegistry.clear();
+  globalDashboardWidgetRegistry.unregisterByOwner('*');
 }
 
 function escapeHtml(raw: string): string {
@@ -316,6 +327,7 @@ async function loadSingleCompiledPlugin(
   const fail = async (reason: string, name = ptr.pluginId): Promise<LoadedCompiledPlugin> => {
     // Clear any stale services owned by this plugin before (re)loading
     globalPluginServiceRegistry.unregisterByOwner(ptr.pluginId);
+    globalDashboardWidgetRegistry.unregisterByOwner(ptr.pluginId);
     // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
     if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
       const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
@@ -406,6 +418,7 @@ async function loadSingleCompiledPlugin(
 
     // Clear any stale services previously registered by this plugin before re-registering
     globalPluginServiceRegistry.unregisterByOwner(manifest.pluginId);
+    globalDashboardWidgetRegistry.unregisterByOwner(manifest.pluginId);
 
     // Dependency validation before loading
     const depCheck = checkPluginDependencies(pkgService, manifest);
@@ -502,6 +515,23 @@ async function loadSingleCompiledPlugin(
         globalPluginServiceRegistry.get(name, requiredVersionRange),
       hasService: (name, requiredVersionRange) =>
         globalPluginServiceRegistry.has(name, requiredVersionRange),
+      dashboard: {
+        registerWidget: (widget) =>
+          globalDashboardWidgetRegistry.register({
+            ownerPluginId: manifest.pluginId,
+            ownerName: manifest.name || manifest.pluginId,
+            widget,
+          }),
+        invalidateWidget: (widgetId) =>
+          globalDashboardWidgetRegistry.invalidateCache(
+            manifest.pluginId,
+            widgetId ? (widgetId.includes('.') ? widgetId : `${manifest.pluginId}.${widgetId}`) : undefined
+          ),
+        listWidgets: () =>
+          globalDashboardWidgetRegistry
+            .list()
+            .filter((w) => w.ownerPluginId === manifest.pluginId.toLowerCase()),
+      },
       startBackgroundTask: (input) =>
         ctx.backgroundTasks.startTask({
           ...input,
