@@ -34,6 +34,20 @@
 
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
+      {% if compiledPluginMenus and compiledPluginMenus.length %}
+      <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
+        <button type="button" class="bh-nav-group-head open" title="Installed Applications" @click="toggleGroup('apps')" :aria-expanded="openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant'" :class="{ open: openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
+          <span class="bh-nav-group-icon">{{ icon('puzzle') }}</span>
+          <span class="bh-nav-group-label">Applications</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items">
+          {% for pm in compiledPluginMenus %}
+          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link">{{ icon('puzzle') }}<span>{{ pm.label }}</span></a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
       <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'tenant' || openGroup === 'apps' }">
         <button type="button" class="bh-nav-group-head open" title="Tenant Administration" @click="toggleGroup('tenant')" :aria-expanded="openGroup === 'tenant' || openGroup === 'apps'" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
           <span class="bh-nav-group-icon">{{ icon('building') }}</span>
@@ -46,9 +60,6 @@
           <a href="/admin/ip-security" title="IP &amp; VPN Security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
           <a href="/admin/audit" title="Audit History" class="bh-nav-link {% if activeNav == 'tenant-audit' %}active{% endif %}">{{ icon('terminal') }}<span>Audit History</span></a>
           <a href="/admin/settings" title="Application Settings" class="bh-nav-link {% if activeNav == 'tenant-settings' %}active{% endif %}">{{ icon('settings') }}<span>Application Settings</span></a>
-          {% for pm in compiledPluginMenus %}
-          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link">{{ icon('puzzle') }}<span>{{ pm.label }}</span></a>
-          {% endfor %}
         </div>
       </div>
       {% if isSuperAdmin %}
