@@ -100,7 +100,7 @@ export function registerDashboardRoutes(app, ctx) {
             return;
         const session = req.cmsSession;
         if (session.role !== 'super_admin') {
-            return reply.redirect('/admin/users');
+            return reply.redirect('/admin');
         }
         const cfg = ctx.configStore.get();
         const db = ctx.dbManager.get();

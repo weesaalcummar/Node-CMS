@@ -1,15 +1,18 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "releaseDate": "2027-01-02",
   "channel": "stable",
   "minCompatibleVersion": "1.0.0",
   "cumulativeUpgradeSupported": true,
-  "title": "Admin Center Sidebar Ordering — Application Admin Always Last",
+  "title": "Centralized Sidebar Accordion, Modular Admin Dashboard & Plugin SDK v1.2.0",
   "highlights": [
-    "Always renders the Application Admin menu group last in the Admin Center (tenant_admin) sidebar, immediately after all dynamically registered plugin menus and before Back to Super Admin.",
-    "Preserves existing plugin ordering, permissions, icons, active states, collapsed states, responsive behaviour, and leaves the Super Admin sidebar unchanged.",
-    "Preserves all v2.0.0 functionality including optional plugin signatures and TOTP QR code setup modal."
+    "Replaces conflicting sidebar expansion rules with a centralized single-open accordion controller across Admin Center, Super Admin, and all dynamic plugin menu groups.",
+    "Makes /admin a dedicated modular Dashboard with standalone Dashboard and Dashboard Settings entries at the top of the Admin Center sidebar, while preserving /admin/users.",
+    "Introduces Plugin SDK v1.2.0 sdk.dashboard widget contribution API supporting 10 standardized XSS-safe widget types, TTL caching, request deduplication, max-4 concurrency, 3s timeouts, and tenant/RBAC isolation.",
+    "Adds migration 0014_dashboard_widget_preferences for persistent organization defaults and per-user dashboard preferences on MariaDB, MySQL, and SQLite."
   ],
   "breakingChanges": [],
-  "databaseMigrations": []
+  "databaseMigrations": [
+    "0014_dashboard_widget_preferences"
+  ]
 }

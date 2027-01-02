@@ -7,6 +7,7 @@ import { assertPluginIdAllowed, checkPluginDependencies, isPluginEnabledForTenan
 import { RESERVED_ADMIN_MOUNTS, } from './plugin-package-service.js';
 import { hasPluginPermission } from './plugin-permissions.js';
 import { CMS_PLUGIN_SDK_VERSION, globalPluginServiceRegistry, } from './plugin-service-registry.js';
+import { globalDashboardWidgetRegistry, } from './dashboard-widget-registry.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 const loadedPluginsRegistry = new Map();
 const registeredRouteKeys = new Set();
@@ -43,6 +44,7 @@ export async function runPluginCleanups() {
         }
     }
     globalPluginServiceRegistry.clear();
+    globalDashboardWidgetRegistry.unregisterByOwner('*');
 }
 function escapeHtml(raw) {
     return raw
@@ -152,6 +154,7 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
     const fail = async (reason, name = ptr.pluginId) => {
         // Clear any stale services owned by this plugin before (re)loading
         globalPluginServiceRegistry.unregisterByOwner(ptr.pluginId);
+        globalDashboardWidgetRegistry.unregisterByOwner(ptr.pluginId);
         // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
         if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
             const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
@@ -232,6 +235,7 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
         }
         // Clear any stale services previously registered by this plugin before re-registering
         globalPluginServiceRegistry.unregisterByOwner(manifest.pluginId);
+        globalDashboardWidgetRegistry.unregisterByOwner(manifest.pluginId);
         // Dependency validation before loading
         const depCheck = checkPluginDependencies(pkgService, manifest);
         if (!depCheck.ok) {
@@ -311,6 +315,34 @@ async function loadSingleCompiledPlugin(app, ctx, pkgService, ptr) {
             }),
             getService: (name, requiredVersionRange) => globalPluginServiceRegistry.get(name, requiredVersionRange),
             hasService: (name, requiredVersionRange) => globalPluginServiceRegistry.has(name, requiredVersionRange),
+            dashboard: {
+                registerWidget: (widget) => globalDashboardWidgetRegistry.register({
+                    ownerPluginId: manifest.pluginId,
+                    ownerName: manifest.name || manifest.pluginId,
+                    widget,
+                }),
+                invalidateWidget: (widgetId) => globalDashboardWidgetRegistry.invalidateCache(manifest.pluginId, widgetId ? (widgetId.includes('.') ? widgetId : `${manifest.pluginId}.${widgetId}`) : undefined),
+                listWidgets: () => globalDashboardWidgetRegistry
+                    .list()
+                    .filter((w) => w.ownerPluginId === manifest.pluginId.toLowerCase()),
+            },
+            startBackgroundTask: (input) => ctx.backgroundTasks.startTask({
+                ...input,
+                category: input.category || `plugin:${manifest.pluginId}`,
+                type: input.type.startsWith(`${manifest.pluginId}.`)
+                    ? input.type
+                    : `${manifest.pluginId}.${input.type}`,
+            }),
+            getBackgroundTask: (taskId) => {
+                const rec = ctx.backgroundTasks.get(taskId);
+                if (!rec || !rec.type.startsWith(`${manifest.pluginId}.`))
+                    return null;
+                return rec;
+            },
+            listBackgroundTasks: (limit = 20) => ctx.backgroundTasks
+                .list(80)
+                .filter((t) => t.type.startsWith(`${manifest.pluginId}.`))
+                .slice(0, limit),
             requirePermission: async (req, reply, permissionCode) => {
                 if (!requireAuth(req, reply, ctx))
                     return false;

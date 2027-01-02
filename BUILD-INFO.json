@@ -1,8 +1,8 @@
 {
   "product": "baskethunt-cms",
-  "version": "2.1.0",
-  "commitSha": "a37a4653bbd18d2861718f3f962dafa1d0329fc2",
-  "buildTimestampUtc": "2027-01-02T09:14:21.836Z",
+  "version": "2.2.0",
+  "commitSha": "6f89c2bdc2107edf23b8211dba6e172acf2e244f",
+  "buildTimestampUtc": "2027-01-02T19:08:24.661Z",
   "nodeVersionRequired": ">=20.0.0",
   "entryPoint": "app.cjs",
   "pm2Config": "ecosystem.config.cjs",

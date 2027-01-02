@@ -20,6 +20,148 @@ import { getStructuredReleaseMetadata, isReleaseCompatibleWithInstalled } from '
 export function registerUpdaterRoutes(app, ctx) {
     registerUpdateSecurityRoutes(app, ctx);
     const queue = activationQueue(app, ctx);
+    // Register functional retry handlers preserving original task parameters
+    const runBackupTask = (category, encrypt, actorEmail, ipAddress, tenantId) => ctx.backgroundTasks.startTask({
+        type: 'backup.create',
+        title: `Create ${category} backup`,
+        category: 'backup',
+        tenantId: tenantId ?? null,
+        permission: 'platform:update:execute',
+        actorEmail,
+        idempotencyKey: `backup.create:${category}:${encrypt ? 'enc' : 'plain'}`,
+        retryable: true,
+        cancellable: false,
+        initialStage: 'Preparing backup',
+        initialMessage: 'Starting backup job…',
+        meta: { category, encrypt },
+        runner: async (tctx) => {
+            tctx.updateProgress({ stage: 'Creating backup', message: `Capturing ${category} snapshot…`, progress: null });
+            const backup = await ctx.backupService.createBackup({
+                version: ctx.configStore.getCurrentVersion(),
+                triggerType: 'manual',
+                category,
+                encrypt,
+                createdBy: actorEmail,
+            });
+            await ctx.audit.log({
+                eventType: 'backup.created',
+                actorEmail,
+                ipAddress: ipAddress || '127.0.0.1',
+                summary: `Created ${category}${encrypt ? ' encrypted' : ''} backup ${backup.backup_id} (v${backup.version})`,
+            });
+            return {
+                stage: 'Completed',
+                message: `Backup ${backup.backup_id} (v${backup.version}) created.`,
+                backupId: backup.backup_id,
+                version: backup.version,
+            };
+        },
+    });
+    const runCheckUpdatesTask = (actorEmail, ipAddress, tenantId) => ctx.backgroundTasks.startTask({
+        type: 'update.check',
+        title: 'Check for CMS updates',
+        category: 'updates',
+        tenantId: tenantId ?? null,
+        permission: 'platform:update:execute',
+        actorEmail,
+        idempotencyKey: 'update.check:active',
+        retryable: true,
+        cancellable: false,
+        initialStage: 'Checking for updates',
+        initialMessage: 'Checking for updates…',
+        runner: async (tctx) => {
+            tctx.updateProgress({ stage: 'Checking for updates', message: 'Contacting release repository…', progress: null });
+            const state = await ctx.gitReleaseService.checkForUpdates();
+            await ctx.audit.log({
+                eventType: 'release.check',
+                actorEmail,
+                ipAddress: ipAddress || '127.0.0.1',
+                summary: `Checked production branch (${state.lastCheckStatus})`,
+            });
+            if (state.lastCheckStatus === 'error') {
+                throw new Error(state.lastError || 'Unable to check for updates.');
+            }
+            const isAvailable = state.lastCheckStatus === 'update_available';
+            return {
+                stage: isAvailable ? 'Update available' : 'Up to date',
+                message: isAvailable
+                    ? `Update v${state.availableVersion || 'new'} is available.`
+                    : 'Your CMS is up to date.',
+                state,
+            };
+        },
+    });
+    const runDownloadAssetTask = (actorEmail, ipAddress, tenantId) => ctx.backgroundTasks.startTask({
+        type: 'update.download_asset',
+        title: 'Download & verify release ZIP',
+        category: 'updates',
+        tenantId: tenantId ?? null,
+        permission: 'platform:update:execute',
+        actorEmail,
+        idempotencyKey: 'update.download_asset:latest',
+        retryable: true,
+        cancellable: false,
+        initialStage: 'Preparing download',
+        initialMessage: 'Preparing download from GitHub Releases…',
+        runner: async (tctx) => {
+            let tmpPath = null;
+            try {
+                tctx.updateProgress({ stage: 'Downloading', message: 'Fetching latest official release package…', progress: null });
+                const downloaded = await ctx.gitReleaseService.downloadLatestReleaseAsset(ctx.paths.tempDir);
+                tmpPath = downloaded.filePath;
+                tctx.updateProgress({ stage: 'Verifying checksum', message: `Inspecting ${downloaded.selectedAsset.name}…`, progress: null });
+                const staged = await ctx.updateEngine.inspectAndStagePackage(downloaded.filePath, downloaded.selectedAsset.name);
+                tctx.updateProgress({ stage: 'Validating compatibility', message: `Checking plugin compatibility for v${staged.manifest.version}…`, progress: null });
+                const pluginCompat = checkCmsCompatibility(ctx.pluginPackages, staged.manifest.version);
+                if (!pluginCompat.compatible) {
+                    staged.compatibility.compatible = false;
+                    for (const p of pluginCompat.incompatible) {
+                        staged.compatibility.reasons.push(`Incompatible active plugin: ${p.pluginId}@${p.version} (${p.reason})`);
+                    }
+                }
+                await ctx.audit.log({
+                    eventType: 'release.asset_verified',
+                    actorEmail,
+                    ipAddress: ipAddress || '127.0.0.1',
+                    summary: `Selected & verified GitHub Release asset ${downloaded.selectedAsset.name} (${downloaded.tagName}, ${downloaded.totalAssets} assets)`,
+                    metadata: {
+                        tagName: downloaded.tagName,
+                        version: staged.manifest.version,
+                        selectedAsset: downloaded.selectedAsset.name,
+                        stagedId: staged.stagedId,
+                        signatureValid: staged.signature.valid,
+                    },
+                });
+                return {
+                    stage: 'Ready to install',
+                    message: `Verified ${downloaded.selectedAsset.name} (v${staged.manifest.version}) and staged for installation.`,
+                    stagedId: staged.stagedId,
+                    version: staged.manifest.version,
+                };
+            }
+            finally {
+                if (tmpPath && fs.existsSync(tmpPath)) {
+                    try {
+                        fs.unlinkSync(tmpPath);
+                    }
+                    catch { }
+                }
+            }
+        },
+    });
+    ctx.backgroundTasks.registerRetryHandler('backup.create', (task) => {
+        const allowedCategories = new Set(['database', 'config', 'media', 'plugins', 'complete']);
+        const rawCat = String(task.meta?.category || 'complete');
+        const cat = allowedCategories.has(rawCat) ? rawCat : 'complete';
+        const encrypt = Boolean(task.meta?.encrypt);
+        runBackupTask(cat, encrypt, task.actorEmail, undefined, task.tenantId);
+    });
+    ctx.backgroundTasks.registerRetryHandler('update.check', (task) => {
+        runCheckUpdatesTask(task.actorEmail, undefined, task.tenantId);
+    });
+    ctx.backgroundTasks.registerRetryHandler('update.download_asset', (task) => {
+        runDownloadAssetTask(task.actorEmail, undefined, task.tenantId);
+    });
     // Bounded display-only metadata cache for GET /updates (never used for activation/verification/rollback).
     // Automatically invalidated on any mutating request to /updates/* or after 2s TTL.
     const DISPLAY_META_TTL_MS = 2000;
@@ -649,6 +791,11 @@ export function registerUpdaterRoutes(app, ctx) {
         const rawCat = String(body.category || 'complete');
         const category = allowedCategories.has(rawCat) ? rawCat : 'complete';
         const encrypt = body.encrypt === 'true' || body.encrypt === '1' || body.encrypt === 'on';
+        const isAsync = String(req.headers['x-bh-async'] || '') === '1';
+        if (isAsync) {
+            const { task, deduplicated } = runBackupTask(category, encrypt, session.email, getClientIp(req), null);
+            return reply.code(202).send({ ok: true, accepted: true, deduplicated, task });
+        }
         try {
             const backup = await ctx.backupService.createBackup({
                 version: ctx.configStore.getCurrentVersion(),
@@ -916,6 +1063,11 @@ export function registerUpdaterRoutes(app, ctx) {
             return;
         const session = req.cmsSession;
         requireValidCsrf(req, session.csrfToken);
+        const isAsync = String(req.headers['x-bh-async'] || '') === '1';
+        if (isAsync) {
+            const { task, deduplicated } = runCheckUpdatesTask(session.email, getClientIp(req), null);
+            return reply.code(202).send({ ok: true, accepted: true, deduplicated, task });
+        }
         const state = await ctx.gitReleaseService.checkForUpdates();
         await ctx.audit.log({
             eventType: 'release.check',
@@ -1030,6 +1182,11 @@ export function registerUpdaterRoutes(app, ctx) {
             return;
         const session = req.cmsSession;
         requireValidCsrf(req, session.csrfToken);
+        const isAsync = String(req.headers['x-bh-async'] || '') === '1';
+        if (isAsync) {
+            const { task, deduplicated } = runDownloadAssetTask(session.email, getClientIp(req), null);
+            return reply.code(202).send({ ok: true, accepted: true, deduplicated, task });
+        }
         let tempAssetPath = null;
         try {
             const downloaded = await ctx.gitReleaseService.downloadLatestReleaseAsset(ctx.paths.tempDir);

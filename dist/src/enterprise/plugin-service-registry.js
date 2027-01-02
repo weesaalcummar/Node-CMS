@@ -1,5 +1,5 @@
 import semver from 'semver';
-export const CMS_PLUGIN_SDK_VERSION = '1.1.0';
+export const CMS_PLUGIN_SDK_VERSION = '1.2.0';
 const SERVICE_NAME_RE = /^[a-z][a-z0-9._-]{2,95}$/;
 /**
  * Lightweight, generic inter-plugin service registry.

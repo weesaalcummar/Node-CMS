@@ -3,7 +3,28 @@
 {% block body %}
 {% set serverOpenGroup = 'core' %}
 {% if panelMode == 'tenant_admin' %}
-  {% set serverOpenGroup = 'tenant' %}
+  {% set serverOpenGroup = '' %}
+  {% if activeNav == 'tenant-dashboard' or activeNav == 'tenant-dashboard-settings' %}
+    {% set serverOpenGroup = '' %}
+  {% elif compiledPluginMenuGroups and compiledPluginMenuGroups.length %}
+    {% for pg in compiledPluginMenuGroups %}
+      {% for pm in pg.items %}
+        {% if pm.activeNav and activeNav == pm.activeNav %}
+          {% set serverOpenGroup = 'pg-' + pg.id %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+  {% endif %}
+  {% if serverOpenGroup == '' and compiledPluginMenus and compiledPluginMenus.length %}
+    {% for pm in compiledPluginMenus %}
+      {% if pm.activeNav and activeNav == pm.activeNav %}
+        {% set serverOpenGroup = 'apps' %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {% if serverOpenGroup == '' and activeNav and activeNav.startsWith('tenant-') and activeNav != 'tenant-dashboard' and activeNav != 'tenant-dashboard-settings' %}
+    {% set serverOpenGroup = 'tenant' %}
+  {% endif %}
 {% elif activeNav == 'modules' or (activeNav and activeNav.startsWith('mod-')) %}
   {% set serverOpenGroup = 'modules' %}
 {% elif activeNav == 'tenants' %}
@@ -23,7 +44,7 @@
   <div class="bh-backdrop" :class="{ open: sidebarOpen }" @click="sidebarOpen = false"></div>
 
   <aside class="bh-sidebar" :class="{ open: sidebarOpen }" aria-label="Primary Navigation">
-    <a href="{% if panelMode == 'tenant_admin' %}/admin/users{% else %}/super-admin{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
+    <a href="{% if panelMode == 'tenant_admin' %}/admin{% else %}/super-admin{% endif %}" class="bh-brand-header" aria-label="{{ siteName or 'BasketHunt Enterprise CMS' }}">
       <span class="bh-brand-box bh-brand-box-expanded">
         <img decoding="async" width="165" height="32" data-fallback-src="{{ cmsAsset('images/brand/web-logo-330.png') }}" src="{{ activeBranding.headerLogoUrl if activeBranding else cmsAsset('images/brand/web-logo-330.png') }}" alt="{{ siteName or 'BasketHunt' }}" class="bh-brand-wordmark" />
       </span>
@@ -34,18 +55,20 @@
 
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
+      <div class="bh-nav-standalone">
+        <a href="/admin" title="Dashboard" class="bh-nav-link {% if activeNav == 'tenant-dashboard' %}active{% endif %}">{{ icon('dashboard') }}<span>Dashboard</span></a>
+        <a href="/admin/dashboard/settings" title="Dashboard Settings" class="bh-nav-link {% if activeNav == 'tenant-dashboard-settings' %}active{% endif %}">{{ icon('sliders') }}<span>Dashboard Settings</span></a>
+      </div>
       {% if compiledPluginMenuGroups and compiledPluginMenuGroups.length %}
       {% for pg in compiledPluginMenuGroups %}
       {% set pgKey = 'pg-' + pg.id %}
-      {% set pgHasActive = false %}
-      {% for pm in pg.items %}{% if pm.activeNav and activeNav == pm.activeNav %}{% set pgHasActive = true %}{% endif %}{% endfor %}
-      <div class="bh-nav-group {% if pgHasActive or pg.defaultExpanded %}is-expanded{% endif %}" :class="{ 'is-expanded': {{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps' }">
-        <button type="button" class="bh-nav-group-head {% if pgHasActive or pg.defaultExpanded %}open{% endif %}" title="{{ pg.label }}" @click="toggleGroup('{{ pgKey }}')" :aria-expanded="{{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps'" :class="{ open: {{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps' }">
+      <div class="bh-nav-group {% if serverOpenGroup == pgKey %}is-expanded{% endif %}" data-group-key="{{ pgKey }}" {% if pg.routePrefix %}data-route-prefix="{{ pg.routePrefix }}"{% endif %} :class="{ 'is-expanded': openGroup === '{{ pgKey }}' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == pgKey %}open{% endif %}" title="{{ pg.label }}" @click="toggleGroup('{{ pgKey }}')" aria-controls="nav-group-{{ pgKey }}" :aria-expanded="openGroup === '{{ pgKey }}'" :class="{ open: openGroup === '{{ pgKey }}' }">
           <span class="bh-nav-group-icon">{{ icon(pg.icon or 'puzzle') }}</span>
           <span class="bh-nav-group-label">{{ pg.label }}</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items">
+        <div id="nav-group-{{ pgKey }}" class="bh-nav-group-items" x-show="openGroup === '{{ pgKey }}' || sidebarCollapsed" {% if serverOpenGroup != pgKey %}x-cloak{% endif %}>
           {% for pm in pg.items %}
           <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link {% if pm.activeNav and activeNav == pm.activeNav %}active{% endif %}">{{ icon(pm.icon or 'puzzle') }}<span>{{ pm.label }}</span></a>
           {% endfor %}
@@ -54,26 +77,26 @@
       {% endfor %}
       {% endif %}
       {% if compiledPluginMenus and compiledPluginMenus.length %}
-      <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
-        <button type="button" class="bh-nav-group-head open" title="Installed Applications" @click="toggleGroup('apps')" :aria-expanded="openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant'" :class="{ open: openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'apps' %}is-expanded{% endif %}" data-group-key="apps" :class="{ 'is-expanded': openGroup === 'apps' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'apps' %}open{% endif %}" title="Installed Applications" @click="toggleGroup('apps')" aria-controls="nav-group-apps" :aria-expanded="openGroup === 'apps'" :class="{ open: openGroup === 'apps' }">
           <span class="bh-nav-group-icon">{{ icon('puzzle') }}</span>
           <span class="bh-nav-group-label">Applications</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items">
+        <div id="nav-group-apps" class="bh-nav-group-items" x-show="openGroup === 'apps' || sidebarCollapsed" {% if serverOpenGroup != 'apps' %}x-cloak{% endif %}>
           {% for pm in compiledPluginMenus %}
           <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link {% if pm.activeNav and activeNav == pm.activeNav %}active{% endif %}">{{ icon(pm.icon or 'puzzle') }}<span>{{ pm.label }}</span></a>
           {% endfor %}
         </div>
       </div>
       {% endif %}
-      <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'tenant' || openGroup === 'apps' }">
-        <button type="button" class="bh-nav-group-head open" title="Tenant Administration" @click="toggleGroup('tenant')" :aria-expanded="openGroup === 'tenant' || openGroup === 'apps'" :class="{ open: openGroup === 'tenant' || openGroup === 'apps' }">
+      <div class="bh-nav-group {% if serverOpenGroup == 'tenant' %}is-expanded{% endif %}" data-group-key="tenant" :class="{ 'is-expanded': openGroup === 'tenant' }">
+        <button type="button" class="bh-nav-group-head {% if serverOpenGroup == 'tenant' %}open{% endif %}" title="Tenant Administration" @click="toggleGroup('tenant')" aria-controls="nav-group-tenant" :aria-expanded="openGroup === 'tenant'" :class="{ open: openGroup === 'tenant' }">
           <span class="bh-nav-group-icon">{{ icon('building') }}</span>
           <span class="bh-nav-group-label">Application Admin</span>
           <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
         </button>
-        <div class="bh-nav-group-items">
+        <div id="nav-group-tenant" class="bh-nav-group-items" x-show="openGroup === 'tenant' || sidebarCollapsed" {% if serverOpenGroup != 'tenant' %}x-cloak{% endif %}>
           <a href="/admin/users" title="Users and Roles" class="bh-nav-link {% if activeNav == 'tenant-users' %}active{% endif %}">{{ icon('users') }}<span>Users and Roles</span></a>
           <a href="/admin/branding" title="Theme and Branding" class="bh-nav-link {% if activeNav == 'tenant-branding' %}active{% endif %}">{{ icon('palette') }}<span>Theme and Branding</span></a>
           <a href="/admin/ip-security" title="IP &amp; VPN Security" class="bh-nav-link {% if activeNav == 'tenant-ip' %}active{% endif %}">{{ icon('shield-check') }}<span>IP &amp; VPN Security</span></a>
@@ -297,6 +320,59 @@
       </div>
 
       <div class="bh-topbar-right">
+        <div class="bh-popover-wrap" x-data="bhBackgroundTasksStore()" x-init="init()" @click.outside="open = false">
+          <button
+            type="button"
+            class="bh-task-trigger"
+            :class="{ open: open, 'has-active': activeCount > 0 }"
+            @click="open = !open; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false; if (open) refresh()"
+            aria-label="Background tasks"
+            title="Background tasks &amp; activity"
+          >
+            <span class="bh-spinner-sm" x-show="activeCount > 0" x-cloak aria-hidden="true"></span>
+            <span x-show="activeCount === 0">{{ icon('activity') }}</span>
+            <span class="bh-task-count" x-show="activeCount > 0" x-text="activeCount" x-cloak></span>
+            <span class="bh-task-count is-failed" x-show="activeCount === 0 && failedCount > 0" x-text="failedCount" x-cloak></span>
+          </button>
+
+          <div class="bh-task-popover" x-show="open" x-cloak x-transition.opacity.duration.120ms role="region" aria-label="Background Tasks">
+            <div class="bh-task-pop-head">
+              <span>Background Activity</span>
+              <button type="button" class="bh-task-mini-btn" @click="clearCompleted()" x-show="tasks.some(t => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')">Clear done</button>
+            </div>
+            <div class="bh-task-pop-list">
+              <template x-if="tasks.length === 0">
+                <div class="bh-dropdown-empty" style="padding:18px 12px; text-align:center;">No background tasks yet.</div>
+              </template>
+              <template x-for="t in tasks" :key="t.id">
+                <div class="bh-task-item">
+                  <div class="bh-task-item-top">
+                    <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="t.title"></strong>
+                    <span class="bh-pill"
+                      :class="t.status === 'completed' ? 'bh-pill-ok' : (t.status === 'failed' ? 'bh-pill-err' : (t.status === 'running' || t.status === 'queued' ? 'bh-pill-blue' : 'bh-pill-slate'))"
+                      x-text="t.status"></span>
+                  </div>
+                  <div style="color:var(--text-secondary,#64748b); display:flex; justify-content:space-between; gap:8px;">
+                    <span x-text="t.message || t.stage"></span>
+                    <span class="mono" x-show="t.progress !== null" x-text="t.progress + '%'"></span>
+                  </div>
+                  <div class="bh-task-progress" x-show="t.progress !== null && (t.status === 'running' || t.status === 'queued')">
+                    <span :style="'width:' + (t.progress || 0) + '%'"></span>
+                  </div>
+                  <div style="color:#94a3b8; font-size:11px; margin-top:4px; display:flex; justify-content:space-between;">
+                    <span x-show="t.bytesDownloaded !== null" x-text="formatBytes(t.bytesDownloaded) + (t.totalBytes ? ' / ' + formatBytes(t.totalBytes) : '')"></span>
+                    <span x-text="formatElapsed(t.updatedAt)"></span>
+                  </div>
+                  <div class="bh-task-actions" x-show="(t.retryable && t.status === 'failed') || (t.cancellable && (t.status === 'running' || t.status === 'queued'))">
+                    <button type="button" class="bh-task-mini-btn" x-show="t.retryable && t.status === 'failed'" @click="retryTask(t.id)">Retry</button>
+                    <button type="button" class="bh-task-mini-btn" x-show="t.cancellable && (t.status === 'running' || t.status === 'queued')" @click="cancelTask(t.id)">Cancel</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
         <div class="bh-popover-wrap" @click.outside="quickMenuOpen = false">
           <button
             type="button"

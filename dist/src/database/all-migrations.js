@@ -11,6 +11,7 @@ import { phase2bIndexesAndPerfMigration } from '../../migrations/0010_phase2b_in
 import { pluginCenterFoundationMigration } from '../../migrations/0011_plugin_center_foundation.js';
 import { pluginHardeningMigration } from '../../migrations/0012_plugin_hardening.js';
 import { auditEventCreatedIndexMigration } from '../../migrations/0013_audit_event_created_index.js';
+import { dashboardWidgetPreferencesMigration } from '../../migrations/0014_dashboard_widget_preferences.js';
 export const ALL_CMS_MIGRATIONS = [
     initialSchemaMigration,
     enterpriseCmsSchemaMigration,
@@ -25,6 +26,7 @@ export const ALL_CMS_MIGRATIONS = [
     pluginCenterFoundationMigration,
     pluginHardeningMigration,
     auditEventCreatedIndexMigration,
+    dashboardWidgetPreferencesMigration,
 ];
 export const RUNTIME_ADDITIVE_MIGRATIONS = [
     enterpriseCmsSchemaMigration,
@@ -39,4 +41,5 @@ export const RUNTIME_ADDITIVE_MIGRATIONS = [
     pluginCenterFoundationMigration,
     pluginHardeningMigration,
     auditEventCreatedIndexMigration,
+    dashboardWidgetPreferencesMigration,
 ];
