@@ -68,7 +68,9 @@ export interface PluginAdminViewOptions {
 }
 
 export interface PluginSdkContext {
-  readonly sdkVersion: '1.1';
+  readonly sdkVersion: '1.2';
+  readonly sdkFullVersion: string;
+  readonly hasCapability: (capability: string) => boolean;
   readonly pluginId: string;
   readonly version: string;
   readonly adminBasePath: string;
@@ -469,7 +471,18 @@ async function loadSingleCompiledPlugin(
     };
 
     const sdk: PluginSdkContext = {
-      sdkVersion: '1.1',
+      sdkVersion: '1.2',
+      sdkFullVersion: CMS_PLUGIN_SDK_VERSION,
+      hasCapability: (capability: string) =>
+        new Set([
+          'admin-routes',
+          'menu-groups',
+          'service-registry',
+          'background-tasks',
+          'dashboard-widgets',
+          'dashboard-events',
+          'echarts',
+        ]).has(String(capability || '').trim().toLowerCase()),
       pluginId: manifest.pluginId,
       version: manifest.version,
       adminBasePath: allowedAdminPrefix,

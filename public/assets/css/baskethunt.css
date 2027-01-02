@@ -4453,3 +4453,18 @@ html.dark .bh-task-popover {
   background: #fef2f2;
   color: #991b1b;
 }
+
+/* ===== Prompt 04/06: Compact Enterprise Sidebar Density (Desktop) ===== */
+@media (min-width: 961px) {
+  .bh-sidebar .bh-nav-standalone .bh-nav-link,
+  .bh-sidebar .bh-nav-group-head {
+    min-height: 28px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .bh-sidebar .bh-nav-group-items .bh-nav-link {
+    min-height: 26px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+}

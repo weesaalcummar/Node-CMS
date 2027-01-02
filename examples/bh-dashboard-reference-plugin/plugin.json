@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0",
+  "pluginId": "bh-dashboard-reference",
+  "name": "BasketHunt Dashboard Reference Plugin",
+  "version": "1.0.0",
+  "publisherId": "baskethunt-official",
+  "description": "Isolated reference plugin demonstrating SDK v1.2.0 dashboard widgets. Not enabled in production.",
+  "entryPoint": "dist/index.js",
+  "minCmsVersion": "2.2.0",
+  "sdkVersion": "^1.2.0",
+  "nodeVersion": ">=20.0.0",
+  "tenantScope": "both",
+  "permissions": ["ref:dashboard:view"]
+}

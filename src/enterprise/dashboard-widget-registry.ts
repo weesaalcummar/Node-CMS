@@ -2,15 +2,44 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 
 export const DASHBOARD_WIDGET_TYPES = [
+  // KPI & Summary
   'metric',
   'multi_metric',
+  // Apache ECharts Visualizations
   'line_chart',
+  'area_chart',
   'bar_chart',
+  'pie_chart',
   'donut_chart',
+  'combo_chart',
+  'funnel_chart',
+  'gauge_chart',
+  'radar_chart',
+  'scatter_chart',
+  'heatmap_chart',
+  'treemap_chart',
+  'sunburst_chart',
+  'waterfall_chart',
+  'histogram_chart',
+  'boxplot_chart',
+  'sankey_chart',
+  'candlestick_chart',
+  'map_chart',
+  'graph_chart',
+  'rose_chart',
+  'pictorial_chart',
+  // Business Data Views
   'table',
-  'activity',
-  'alerts',
+  'data_grid',
+  'pivot_table',
+  'ranked_list',
+  'kanban_board',
+  'calendar_view',
+  'timeline_view',
+  'comparison_matrix',
   'progress',
+  'goal_tracking',
+  'alerts',
   'quick_actions',
 ] as const;
 export type DashboardWidgetType = (typeof DASHBOARD_WIDGET_TYPES)[number];
@@ -30,7 +59,7 @@ export const APPROVED_WIDGET_ICONS = new Set([
 const WIDGET_SHORT_ID_RE = /^[a-z][a-z0-9._-]{1,63}$/;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 3000;
 const DEFAULT_MAX_CONCURRENCY = 4;
-const MAX_PAYLOAD_BYTES = 64 * 1024; // 64 KB bounded response per widget
+const MAX_PAYLOAD_BYTES = 128 * 1024; // 128 KB bounded response per widget
 
 export function isSafeDeepLink(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -62,6 +91,7 @@ export interface DashboardWidgetProviderContext {
   readonly locale: string;
   readonly timezone: string;
   readonly dateRange: string;
+  readonly compareMode?: string;
   readonly settings: Record<string, unknown>;
   readonly signal: AbortSignal;
 }
@@ -83,6 +113,14 @@ export interface DashboardWidgetRegistration {
   settingsSchema?: Record<string, z.infer<typeof widgetSettingsFieldSchema>>;
   deepLink?: string;
   contractVersion?: string;
+  allowChartSwitch?: boolean;
+  alternativeTypes?: DashboardWidgetType[];
+  supportedFilters?: string[];
+  minSize?: DashboardWidgetSize;
+  maxSize?: DashboardWidgetSize;
+  eventSubscriptions?: string[];
+  exportCapabilities?: Array<'csv' | 'png' | 'svg' | 'xlsx' | 'pdf'>;
+  emptyState?: { title: string; description?: string; actionLabel?: string; actionHref?: string };
   provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
 }
 
@@ -106,6 +144,14 @@ export interface RegisteredDashboardWidget {
   readonly settingsSchema: Record<string, z.infer<typeof widgetSettingsFieldSchema>>;
   readonly deepLink: string | null;
   readonly contractVersion: string;
+  readonly allowChartSwitch: boolean;
+  readonly alternativeTypes: DashboardWidgetType[];
+  readonly supportedFilters: string[];
+  readonly minSize: DashboardWidgetSize;
+  readonly maxSize: DashboardWidgetSize;
+  readonly eventSubscriptions: string[];
+  readonly exportCapabilities: Array<'csv' | 'png' | 'svg' | 'xlsx' | 'pdf'>;
+  readonly emptyState: { title: string; description?: string; actionLabel?: string; actionHref?: string } | null;
   readonly registeredAt: string;
   readonly provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
 }
@@ -134,75 +180,237 @@ function sanitizeNum(val: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function sanitizeTreeNodes(raw: unknown, depth = 0): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw) || depth > 4) return [];
+  return raw
+    .slice(0, 40)
+    .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+    .map((n) => ({
+      name: clampStr(n.name, 60),
+      value: sanitizeNum(n.value),
+      children: Array.isArray(n.children) ? sanitizeTreeNodes(n.children, depth + 1) : undefined,
+    }));
+}
+
 /**
  * Validates and sanitizes plugin widget responses strictly into serializable,
- * XSS-safe native component payloads. Arbitrary HTML/JS/SQL is never allowed.
+ * XSS-safe native component / ECharts payloads. Arbitrary HTML/JS/SQL is never allowed.
  */
 export function sanitizeWidgetPayload(type: DashboardWidgetType, raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
 
-  let out: Record<string, unknown>;
   switch (type) {
     case 'metric':
-      out = {
+      return {
         value: obj.value !== undefined && obj.value !== null ? (typeof obj.value === 'number' ? obj.value : clampStr(obj.value, 64)) : 0,
         label: clampStr(obj.label || '', 80),
         sublabel: obj.sublabel ? clampStr(obj.sublabel, 100) : undefined,
         trend: obj.trend ? clampStr(obj.trend, 32) : undefined,
         trendDirection: obj.trendDirection === 'up' || obj.trendDirection === 'down' || obj.trendDirection === 'flat' ? obj.trendDirection : undefined,
+        sparkline: Array.isArray(obj.sparkline) ? obj.sparkline.slice(0, 48).map(sanitizeNum) : undefined,
+        previousValue: typeof obj.previousValue === 'number' ? obj.previousValue : undefined,
       };
-      break;
     case 'multi_metric': {
-      const items = Array.isArray(obj.items) ? obj.items.slice(0, 8) : [];
-      out = {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 12) : [];
+      return {
         items: items
           .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
           .map((i) => ({
             label: clampStr(i.label, 60),
             value: typeof i.value === 'number' ? i.value : clampStr(i.value, 48),
+            trend: i.trend ? clampStr(i.trend, 24) : undefined,
             tone: i.tone === 'ok' || i.tone === 'warn' || i.tone === 'error' || i.tone === 'orange' ? i.tone : 'slate',
           })),
       };
-      break;
     }
     case 'line_chart':
+    case 'area_chart':
     case 'bar_chart':
-    case 'donut_chart': {
-      const labels = Array.isArray(obj.labels) ? obj.labels.slice(0, 32).map((l) => clampStr(l, 40)) : [];
-      const values = Array.isArray(obj.values) ? obj.values.slice(0, 32).map(sanitizeNum) : [];
-      out = {
+    case 'pie_chart':
+    case 'donut_chart':
+    case 'combo_chart':
+    case 'funnel_chart':
+    case 'rose_chart':
+    case 'pictorial_chart':
+    case 'waterfall_chart':
+    case 'histogram_chart': {
+      const labels = Array.isArray(obj.labels) ? obj.labels.slice(0, 64).map((l) => clampStr(l, 48)) : [];
+      const values = Array.isArray(obj.values) ? obj.values.slice(0, 64).map(sanitizeNum) : [];
+      const series = Array.isArray(obj.series)
+        ? obj.series
+            .slice(0, 8)
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              name: clampStr(s.name, 48),
+              type: s.type ? clampStr(s.type, 20) : undefined,
+              yAxisIndex: s.yAxisIndex === 1 ? 1 : 0,
+              stack: s.stack ? clampStr(s.stack, 24) : undefined,
+              smooth: Boolean(s.smooth),
+              step: s.step === 'start' || s.step === 'middle' || s.step === 'end' ? s.step : undefined,
+              data: Array.isArray(s.data) ? s.data.slice(0, 64).map(sanitizeNum) : [],
+            }))
+        : undefined;
+      return {
         labels,
         values,
+        series,
+        horizontal: Boolean(obj.horizontal),
+        stacked: Boolean(obj.stacked),
+        smooth: Boolean(obj.smooth),
+        stepped: Boolean(obj.stepped),
         unit: obj.unit ? clampStr(obj.unit, 20) : undefined,
+        zoom: Boolean(obj.zoom),
       };
-      break;
     }
-    case 'table': {
-      const columns = Array.isArray(obj.columns) ? obj.columns.slice(0, 6).map((c) => clampStr(c, 40)) : [];
-      const rows = Array.isArray(obj.rows)
-        ? obj.rows.slice(0, 20).map((r) => (Array.isArray(r) ? r.slice(0, 6).map((cell) => clampStr(cell, 80)) : []))
+    case 'gauge_chart':
+      return {
+        value: sanitizeNum(obj.value),
+        min: obj.min !== undefined ? sanitizeNum(obj.min) : 0,
+        max: obj.max !== undefined ? sanitizeNum(obj.max) : 100,
+        label: clampStr(obj.label || '', 64),
+        unit: obj.unit ? clampStr(obj.unit, 16) : '%',
+      };
+    case 'radar_chart': {
+      const indicators = Array.isArray(obj.indicators)
+        ? obj.indicators
+            .slice(0, 12)
+            .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+            .map((i) => ({ name: clampStr(i.name, 36), max: Math.max(1, sanitizeNum(i.max || 100)) }))
         : [];
-      out = { columns, rows, emptyText: obj.emptyText ? clampStr(obj.emptyText, 120) : 'No records found.' };
-      break;
+      const series = Array.isArray(obj.series)
+        ? obj.series
+            .slice(0, 6)
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              name: clampStr(s.name, 40),
+              values: Array.isArray(s.values) ? s.values.slice(0, 12).map(sanitizeNum) : [],
+            }))
+        : [];
+      return { indicators, series };
     }
-    case 'activity': {
-      const items = Array.isArray(obj.items) ? obj.items.slice(0, 12) : [];
-      out = {
+    case 'scatter_chart': {
+      const points = Array.isArray(obj.points)
+        ? obj.points.slice(0, 150).map((p) => (Array.isArray(p) ? p.slice(0, 3).map(sanitizeNum) : [0, 0]))
+        : [];
+      return { points, xLabel: clampStr(obj.xLabel || '', 32), yLabel: clampStr(obj.yLabel || '', 32) };
+    }
+    case 'heatmap_chart': {
+      const xLabels = Array.isArray(obj.xLabels) ? obj.xLabels.slice(0, 32).map((l) => clampStr(l, 24)) : [];
+      const yLabels = Array.isArray(obj.yLabels) ? obj.yLabels.slice(0, 24).map((l) => clampStr(l, 24)) : [];
+      const cells = Array.isArray(obj.cells)
+        ? obj.cells.slice(0, 500).map((c) => (Array.isArray(c) ? [sanitizeNum(c[0]), sanitizeNum(c[1]), sanitizeNum(c[2])] : [0, 0, 0]))
+        : [];
+      return { xLabels, yLabels, cells, min: sanitizeNum(obj.min ?? 0), max: sanitizeNum(obj.max ?? 100) };
+    }
+    case 'treemap_chart':
+    case 'sunburst_chart':
+      return { nodes: sanitizeTreeNodes(obj.nodes) };
+    case 'boxplot_chart': {
+      const labels = Array.isArray(obj.labels) ? obj.labels.slice(0, 24).map((l) => clampStr(l, 32)) : [];
+      const boxes = Array.isArray(obj.boxes)
+        ? obj.boxes.slice(0, 24).map((b) => (Array.isArray(b) ? b.slice(0, 5).map(sanitizeNum) : [0, 0, 0, 0, 0]))
+        : [];
+      return { labels, boxes };
+    }
+    case 'sankey_chart':
+    case 'graph_chart': {
+      const nodes = Array.isArray(obj.nodes)
+        ? obj.nodes
+            .slice(0, 50)
+            .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+            .map((n) => ({ name: clampStr(n.name, 48), value: n.value !== undefined ? sanitizeNum(n.value) : undefined, category: n.category !== undefined ? sanitizeNum(n.category) : undefined }))
+        : [];
+      const links = Array.isArray(obj.links)
+        ? obj.links
+            .slice(0, 100)
+            .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === 'object'))
+            .map((l) => ({ source: clampStr(l.source, 48), target: clampStr(l.target, 48), value: sanitizeNum(l.value || 1) }))
+        : [];
+      return { nodes, links };
+    }
+    case 'candlestick_chart': {
+      const labels = Array.isArray(obj.labels) ? obj.labels.slice(0, 60).map((l) => clampStr(l, 24)) : [];
+      const ohlc = Array.isArray(obj.ohlc)
+        ? obj.ohlc.slice(0, 60).map((c) => (Array.isArray(c) ? c.slice(0, 4).map(sanitizeNum) : [0, 0, 0, 0]))
+        : [];
+      return { labels, ohlc };
+    }
+    case 'map_chart': {
+      const regions = Array.isArray(obj.regions)
+        ? obj.regions
+            .slice(0, 60)
+            .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+            .map((r) => ({ name: clampStr(r.name, 48), value: sanitizeNum(r.value) }))
+        : [];
+      return { regions, unit: obj.unit ? clampStr(obj.unit, 20) : undefined };
+    }
+    case 'table':
+    case 'data_grid':
+    case 'pivot_table':
+    case 'comparison_matrix': {
+      const columns = Array.isArray(obj.columns) ? obj.columns.slice(0, 10).map((c) => clampStr(c, 48)) : [];
+      const rows = Array.isArray(obj.rows)
+        ? obj.rows.slice(0, 50).map((r) => (Array.isArray(r) ? r.slice(0, 10).map((cell) => clampStr(cell, 96)) : []))
+        : [];
+      return { columns, rows, emptyText: obj.emptyText ? clampStr(obj.emptyText, 120) : 'No records found.' };
+    }
+    case 'ranked_list': {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 20) : [];
+      return {
         items: items
           .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
           .map((i) => ({
-            title: clampStr(i.title, 100),
-            subtitle: i.subtitle ? clampStr(i.subtitle, 120) : '',
-            time: i.time ? clampStr(i.time, 48) : '',
+            label: clampStr(i.label, 80),
+            value: typeof i.value === 'number' ? i.value : clampStr(i.value, 40),
+            percent: i.percent !== undefined ? Math.max(0, Math.min(100, sanitizeNum(i.percent))) : undefined,
             href: isSafeDeepLink(i.href),
           })),
       };
-      break;
     }
+    case 'kanban_board': {
+      const columns = Array.isArray(obj.columns) ? obj.columns.slice(0, 6) : [];
+      return {
+        columns: columns
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+          .map((c) => ({
+            title: clampStr(c.title, 40),
+            items: Array.isArray(c.items)
+              ? c.items.slice(0, 12).map((it) => {
+                  const o = (it && typeof it === 'object' ? it : { title: it }) as Record<string, unknown>;
+                  return { title: clampStr(o.title, 80), badge: o.badge ? clampStr(o.badge, 24) : undefined, href: isSafeDeepLink(o.href) };
+                })
+              : [],
+          })),
+      };
+    }
+    case 'calendar_view':
+    case 'timeline_view': {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 24) : [];
+      return {
+        items: items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+          .map((i) => ({
+            date: clampStr(i.date || i.time || '', 32),
+            title: clampStr(i.title, 96),
+            detail: i.detail ? clampStr(i.detail, 120) : '',
+            tone: i.tone === 'ok' || i.tone === 'warn' || i.tone === 'error' ? i.tone : 'slate',
+            href: isSafeDeepLink(i.href),
+          })),
+      };
+    }
+    case 'progress':
+    case 'goal_tracking':
+      return {
+        label: clampStr(obj.label || '', 80),
+        current: obj.current !== undefined ? sanitizeNum(obj.current) : undefined,
+        target: obj.target !== undefined ? sanitizeNum(obj.target) : undefined,
+        percent: Math.max(0, Math.min(100, Math.round(sanitizeNum(obj.percent)))),
+        detail: obj.detail ? clampStr(obj.detail, 120) : undefined,
+      };
     case 'alerts': {
-      const items = Array.isArray(obj.items) ? obj.items.slice(0, 10) : [];
-      out = {
+      const items = Array.isArray(obj.items) ? obj.items.slice(0, 12) : [];
+      return {
         items: items
           .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
           .map((i) => ({
@@ -211,18 +419,10 @@ export function sanitizeWidgetPayload(type: DashboardWidgetType, raw: unknown): 
             href: isSafeDeepLink(i.href),
           })),
       };
-      break;
     }
-    case 'progress':
-      out = {
-        label: clampStr(obj.label || '', 80),
-        percent: Math.max(0, Math.min(100, Math.round(sanitizeNum(obj.percent)))),
-        detail: obj.detail ? clampStr(obj.detail, 120) : undefined,
-      };
-      break;
     case 'quick_actions': {
-      const actions = Array.isArray(obj.actions) ? obj.actions.slice(0, 8) : [];
-      out = {
+      const actions = Array.isArray(obj.actions) ? obj.actions.slice(0, 10) : [];
+      return {
         actions: actions
           .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
           .map((a) => ({
@@ -231,13 +431,10 @@ export function sanitizeWidgetPayload(type: DashboardWidgetType, raw: unknown): 
             icon: APPROVED_WIDGET_ICONS.has(String(a.icon || '')) ? String(a.icon) : 'arrow-right',
           })),
       };
-      break;
     }
     default:
       return null;
   }
-
-  return out;
 }
 
 class ConcurrencySemaphore {
@@ -339,7 +536,30 @@ export class DashboardWidgetRegistry {
       cacheTTL,
       settingsSchema,
       deepLink: isSafeDeepLink(params.widget.deepLink) || null,
-      contractVersion: clampStr(params.widget.contractVersion || '1.0.0', 24),
+      contractVersion: clampStr(params.widget.contractVersion || '1.2.0', 24),
+      allowChartSwitch: params.widget.allowChartSwitch !== false,
+      alternativeTypes: Array.isArray(params.widget.alternativeTypes)
+        ? params.widget.alternativeTypes.filter((t): t is DashboardWidgetType => DASHBOARD_WIDGET_TYPES.includes(t))
+        : [],
+      supportedFilters: Array.isArray(params.widget.supportedFilters)
+        ? params.widget.supportedFilters.slice(0, 12).map((f) => clampStr(f, 32))
+        : ['dateRange'],
+      minSize: params.widget.minSize && DASHBOARD_WIDGET_SIZES.includes(params.widget.minSize) ? params.widget.minSize : 'small',
+      maxSize: params.widget.maxSize && DASHBOARD_WIDGET_SIZES.includes(params.widget.maxSize) ? params.widget.maxSize : 'full',
+      eventSubscriptions: Array.isArray(params.widget.eventSubscriptions)
+        ? params.widget.eventSubscriptions.slice(0, 16).map((e) => clampStr(e, 64).toLowerCase())
+        : [],
+      exportCapabilities: Array.isArray(params.widget.exportCapabilities)
+        ? params.widget.exportCapabilities.filter((c) => ['csv', 'png', 'svg', 'xlsx', 'pdf'].includes(c))
+        : ['csv', 'png'],
+      emptyState: params.widget.emptyState
+        ? {
+            title: clampStr(params.widget.emptyState.title, 80),
+            description: params.widget.emptyState.description ? clampStr(params.widget.emptyState.description, 160) : undefined,
+            actionLabel: params.widget.emptyState.actionLabel ? clampStr(params.widget.emptyState.actionLabel, 40) : undefined,
+            actionHref: isSafeDeepLink(params.widget.emptyState.actionHref),
+          }
+        : null,
       registeredAt: new Date().toISOString(),
       provider: params.widget.provider,
     };
@@ -397,7 +617,7 @@ export class DashboardWidgetRegistry {
       .update(JSON.stringify(ctx.settings || {}))
       .digest('hex')
       .slice(0, 12);
-    return `t:${ctx.tenantId}|w:${widget.widgetId}|r:${ctx.userRole}|u:${ctx.userId}|d:${ctx.dateRange}|s:${settingsHash}`;
+    return `t:${ctx.tenantId}|w:${widget.widgetId}|r:${ctx.userRole}|u:${ctx.userId}|d:${ctx.dateRange}|c:${ctx.compareMode || 'none'}|s:${settingsHash}`;
   }
 
   public async execute(
@@ -530,6 +750,18 @@ export class DashboardWidgetRegistry {
       runPromise.finally(() => this.inflight.delete(cacheKey));
     }
     return runPromise;
+  }
+
+  public emitEvent(eventName: string): number {
+    const normalized = String(eventName || '').trim().toLowerCase();
+    if (!normalized) return 0;
+    let invalidated = 0;
+    for (const w of this.widgets.values()) {
+      if (w.eventSubscriptions.includes(normalized)) {
+        invalidated += this.invalidateCache(w.ownerPluginId, w.widgetId);
+      }
+    }
+    return invalidated;
   }
 
   public clearAll(): void {

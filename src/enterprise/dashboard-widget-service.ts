@@ -121,27 +121,58 @@ export function registerNativeCmsDashboardWidgets(ctx: AppContext): void {
     ownerPluginId: 'cms',
     ownerName: 'BasketHunt CMS',
     widget: {
-      id: 'recent-audit',
-      title: 'Recent Activity',
-      description: 'Latest security and administrative audit events for this organization.',
-      category: 'Governance',
-      type: 'activity',
-      icon: 'terminal',
+      id: 'role-distribution',
+      title: 'Team Roles Distribution',
+      description: 'Active organization members grouped by assigned role.',
+      category: 'Organization',
+      type: 'donut_chart',
+      icon: 'users',
       defaultEnabled: true,
       defaultSize: 'medium',
       order: 30,
-      refreshInterval: 120,
-      cacheTTL: 30,
-      deepLink: '/admin/audit',
+      refreshInterval: 300,
+      cacheTTL: 60,
+      deepLink: '/admin/users',
       provider: async (pctx) => {
-        const rows = await ctx.audit.listRecentForTenant(pctx.tenantId, 6);
+        const db = ctx.dbManager.get();
+        const res = await db.query<{ role_slug: string; cnt: number }>(
+          `SELECT role_slug, COUNT(*) AS cnt
+             FROM ${db.table('tenant_memberships')}
+            WHERE tenant_id = ?
+            GROUP BY role_slug
+            ORDER BY cnt DESC`,
+          [pctx.tenantId]
+        );
         return {
-          items: rows.map((r) => ({
-            title: String(r.event_type || 'event'),
-            subtitle: String(r.summary || ''),
-            time: String(r.created_at || ''),
-            href: '/admin/audit',
-          })),
+          labels: res.rows.map((r) => String(r.role_slug || 'member')),
+          values: res.rows.map((r) => Number(r.cnt || 0)),
+          unit: 'users',
+        };
+      },
+    },
+  });
+
+  globalDashboardWidgetRegistry.register({
+    ownerPluginId: 'cms',
+    ownerName: 'BasketHunt CMS',
+    widget: {
+      id: 'installed-apps-summary',
+      title: 'Installed Applications Overview',
+      description: 'Enabled extensions contributing features to this workspace.',
+      category: 'Applications',
+      type: 'table',
+      icon: 'puzzle',
+      defaultEnabled: true,
+      defaultSize: 'medium',
+      order: 35,
+      refreshInterval: 300,
+      cacheTTL: 60,
+      provider: async () => {
+        const loaded = getLoadedCompiledPlugins().filter((p) => p.status === 'active');
+        return {
+          columns: ['Application', 'Version', 'Status'],
+          rows: loaded.map((p) => [p.name || p.pluginId, `v${p.version}`, 'Active']),
+          emptyText: 'No active applications installed yet.',
         };
       },
     },
@@ -158,7 +189,7 @@ export function registerNativeCmsDashboardWidgets(ctx: AppContext): void {
       type: 'quick_actions',
       icon: 'zap',
       defaultEnabled: true,
-      defaultSize: 'medium',
+      defaultSize: 'full',
       order: 40,
       refreshInterval: 0,
       cacheTTL: 300,
@@ -167,7 +198,7 @@ export function registerNativeCmsDashboardWidgets(ctx: AppContext): void {
           { label: 'Users & Roles', href: '/admin/users', icon: 'users' },
           { label: 'Theme & Branding', href: '/admin/branding', icon: 'palette' },
           { label: 'IP & VPN Security', href: '/admin/ip-security', icon: 'shield-check' },
-          { label: 'Audit History', href: '/admin/audit', icon: 'terminal' },
+          { label: 'Application Settings', href: '/admin/settings', icon: 'settings' },
           { label: 'Dashboard Settings', href: '/admin/dashboard/settings', icon: 'sliders' },
         ],
       }),

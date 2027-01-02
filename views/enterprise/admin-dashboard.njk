@@ -3,6 +3,8 @@
 {% block topbarTitle %}Dashboard · {{ activeTenant.name if activeTenant else siteName }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ cmsAsset('css/dashboard-widgets.css') }}" />
+<script data-cfasync="false" src="{{ cmsAsset('js/vendor/echarts.min.js') }}" defer></script>
+<script data-cfasync="false" src="{{ cmsAsset('js/vendor/bh-regions-geo.js') }}" defer></script>
 <script data-cfasync="false" src="{{ cmsAsset('js/dashboard-widgets.js') }}" defer></script>
 
 <div id="bh-admin-dashboard" data-widgets="{{ widgetsJson }}">
@@ -17,7 +19,21 @@
         <option value="7d" {% if dateRange == '7d' %}selected{% endif %}>Last 7 days</option>
         <option value="30d" {% if dateRange == '30d' %}selected{% endif %}>Last 30 days</option>
         <option value="90d" {% if dateRange == '90d' %}selected{% endif %}>Last 90 days</option>
+        <option value="ytd" {% if dateRange == 'ytd' %}selected{% endif %}>Year to date</option>
       </select>
+      <select id="bh-dash-compare" class="bh-select" style="width:auto; height:32px; font-size:12.5px;" aria-label="Comparison period">
+        <option value="none">No comparison</option>
+        <option value="previous">Previous period</option>
+        <option value="yoy">Year-on-year</option>
+      </select>
+      <a href="/api/v1/admin/dashboard/export?format=csv" class="bh-btn bh-btn-secondary bh-btn-sm" title="Export Dashboard CSV">
+        {{ icon('download') }}
+        <span>Export</span>
+      </a>
+      <button type="button" id="bh-dash-print" class="bh-btn bh-btn-secondary bh-btn-sm" title="Print Dashboard">
+        {{ icon('file-text') }}
+        <span>Print</span>
+      </button>
       <button type="button" id="bh-dash-refresh-all" class="bh-btn bh-btn-secondary bh-btn-sm">
         {{ icon('refresh') }}
         <span>Refresh</span>
@@ -36,6 +52,8 @@
       <div class="bh-dash-card-head">
         <h2 class="bh-dash-card-title" title="{{ w.description or w.title }}">{{ w.title }}</h2>
         <div class="bh-dash-card-actions">
+          <button type="button" class="bh-dash-icon-btn" data-widget-export-csv="{{ w.widgetId }}" title="Export CSV" aria-label="Export {{ w.title }} CSV">{{ icon('download') }}</button>
+          <button type="button" class="bh-dash-icon-btn" data-widget-fullscreen="{{ w.widgetId }}" title="Toggle fullscreen" aria-label="Toggle fullscreen {{ w.title }}">{{ icon('eye') }}</button>
           {% if w.deepLink %}
           <a href="{{ w.deepLink }}" class="bh-dash-icon-btn" title="Open {{ w.title }}" aria-label="Open {{ w.title }}">{{ icon('external-link') }}</a>
           {% endif %}
