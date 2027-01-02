@@ -8,6 +8,7 @@ import type { MaintenanceMode } from '../middleware/maintenance.js';
 import type { SessionService, ActiveSession } from '../auth/session.js';
 import type { LoginRateLimiter } from '../auth/rate-limiter.js';
 import type { AuditService } from '../services/audit-service.js';
+import type { BackgroundTaskService } from '../services/background-task-service.js';
 import type { BackupService } from '../updater/backup-service.js';
 import type { UpdateEngine } from '../updater/update-engine.js';
 import type { UpdateTrustStore } from '../updater/trust-store.js';
@@ -32,6 +33,7 @@ export interface AppContext {
   sessions: SessionService;
   rateLimiter: LoginRateLimiter;
   audit: AuditService;
+  backgroundTasks: BackgroundTaskService;
   backupService: BackupService;
   updateEngine: UpdateEngine;
   updateTrustStore: UpdateTrustStore;

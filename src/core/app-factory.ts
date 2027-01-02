@@ -33,6 +33,8 @@ import { registerInstallerRoutes } from '../installer/installer-routes.js';
 import { registerAuthRoutes, registerProfileRoutes } from '../auth/auth-routes.js';
 import { registerDashboardRoutes } from '../dashboard/dashboard-routes.js';
 import { registerUpdaterRoutes } from '../updater/updater-routes.js';
+import { BackgroundTaskService } from '../services/background-task-service.js';
+import { registerBackgroundTaskRoutes } from '../routes/task-routes.js';
 import { MigrationEngine } from '../database/migrations.js';
 import { RUNTIME_ADDITIVE_MIGRATIONS } from '../database/all-migrations.js';
 import { seedEnterpriseBaseline } from '../enterprise/bootstrap.js';
@@ -171,6 +173,19 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const sessions = new SessionService(() => dbManager.get());
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
+  const backgroundTasks = new BackgroundTaskService(path.join(paths.sharedRoot, 'state'), audit, {
+    verifyInterruptedInstall: (task) => {
+      const targetVer = String(task.meta?.targetVersion || '').replace(/^v/i, '').trim();
+      const targetSha = String(task.meta?.targetCommitSha || '').trim();
+      if (!targetVer && !targetSha) return false;
+      const ptr = releaseManager.getPointer();
+      const activeVer = String(ptr?.activeVersion || '').replace(/^v/i, '').split('-')[0]?.trim() || '';
+      const activeSha = String(ptr?.productionCommitSha || '').trim();
+      if (targetSha && activeSha && targetSha === activeSha) return true;
+      if (targetVer && activeVer && targetVer === activeVer) return true;
+      return false;
+    },
+  });
   const backupService = new BackupService(paths, () => dbManager.get());
   const interruptedRestore = backupService.detectInterruptedRestore();
   if (interruptedRestore) {
@@ -314,6 +329,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     sessions,
     rateLimiter,
     audit,
+    backgroundTasks,
     backupService,
     updateEngine,
     updateTrustStore,
@@ -713,6 +729,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerAuthRoutes(app, ctx);
   registerProfileRoutes(app, ctx);
   registerDashboardRoutes(app, ctx);
+  registerBackgroundTaskRoutes(app, ctx);
   await app.register(
     async (sa) => {
       registerProfileRoutes(sa, ctx);
@@ -772,6 +789,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
     if (jobWorkerTimer) clearTimeout(jobWorkerTimer);
     clearTimeout(imageBackfillTimer);
     autoUpdateScheduler.stop();
+    backgroundTasks.dispose();
   });
 
   // 404 handler

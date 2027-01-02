@@ -441,7 +441,7 @@ async function runSingleInstallation(browser, installNum) {
       const before = await waitForLivez(baseUrl);
       await page.goto(`${baseUrl}/super-admin/plugins?tab=installed`, { waitUntil: 'networkidle' });
       await Promise.all([
-        page.waitForNavigation({ waitUntil: 'networkidle' }),
+        page.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => {}),
         page.locator('form[action="/super-admin/plugins/restart"] button[type="submit"]').click(),
       ]);
       const after = await waitForLivez(baseUrl, (h) => h.bootInstanceId !== before.bootInstanceId, 45000);

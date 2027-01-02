@@ -129,10 +129,12 @@ function runSigkillWorker(workerFile, envVars, killOnMarker) {
 async function createBackupViaUi(page, baseUrl) {
   await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
   const beforeIds = new Set([...(await page.content()).matchAll(/bkp_[0-9]+_[a-f0-9]+/g)].map((m) => m[0]));
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: 'networkidle' }),
+  const [resp] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/super-admin/updates/backups/create') && r.request().method() === 'POST', { timeout: 20000 }),
     page.locator('form[action="/super-admin/updates/backups/create"] button[type="submit"]').first().click(),
   ]);
+  assert.equal(resp.status(), 202, `Expected HTTP 202 async ack for backup creation, got ${resp.status()}`);
+  await page.locator('#bh-update-async-status.is-ok').waitFor({ state: 'visible', timeout: 30000 });
   await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
   const afterIds = [...new Set([...(await page.content()).matchAll(/bkp_[0-9]+_[a-f0-9]+/g)].map((m) => m[0]))];
   const created = afterIds.find((id) => !beforeIds.has(id));
@@ -300,12 +302,12 @@ async function run() {
       assert.equal((await fetch(`${baseUrl}/`)).status, 503, 'node app.cjs must enter maintenance 503 from genuine crash journal');
 
       await ctx.clearCookies();
-      await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+      await page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
       await page.fill('input[name="email"]', adminEmail);
       await page.fill('input[name="password"]', adminPass);
       await Promise.all([page.waitForURL('**/super-admin**', { timeout: 20000 }), page.locator('button[type="submit"]').click()]);
 
-      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'domcontentloaded' });
       const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
       const recRes = await page.request.post(`${baseUrl}/super-admin/updates/backups/recover-restore`, {
         headers: { Origin: baseUrl, Accept: 'application/json' },

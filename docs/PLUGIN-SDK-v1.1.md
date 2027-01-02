@@ -78,6 +78,11 @@ export interface PluginSdkContext {
   readonly getService: <T = unknown>(name: string, requiredVersionRange?: string) => T | null;
   readonly hasService: (name: string, requiredVersionRange?: string) => boolean;
 
+  // Shared Background Task System (added in CMS v2.1.1 — backward compatible)
+  readonly startBackgroundTask: (input: StartBackgroundTaskInput) => { task: BackgroundTaskRecord; deduplicated: boolean };
+  readonly getBackgroundTask: (taskId: string) => BackgroundTaskRecord | null;
+  readonly listBackgroundTasks: (limit?: number) => BackgroundTaskRecord[];
+
   // Rendering
   readonly renderAdminView: (
     req: FastifyRequest,

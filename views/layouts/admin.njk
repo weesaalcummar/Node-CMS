@@ -297,6 +297,59 @@
       </div>
 
       <div class="bh-topbar-right">
+        <div class="bh-popover-wrap" x-data="bhBackgroundTasksStore()" x-init="init()" @click.outside="open = false">
+          <button
+            type="button"
+            class="bh-task-trigger"
+            :class="{ open: open, 'has-active': activeCount > 0 }"
+            @click="open = !open; orgMenuOpen = false; panelMenuOpen = false; appsMenuOpen = false; quickMenuOpen = false; if (open) refresh()"
+            aria-label="Background tasks"
+            title="Background tasks &amp; activity"
+          >
+            <span class="bh-spinner-sm" x-show="activeCount > 0" x-cloak aria-hidden="true"></span>
+            <span x-show="activeCount === 0">{{ icon('activity') }}</span>
+            <span class="bh-task-count" x-show="activeCount > 0" x-text="activeCount" x-cloak></span>
+            <span class="bh-task-count is-failed" x-show="activeCount === 0 && failedCount > 0" x-text="failedCount" x-cloak></span>
+          </button>
+
+          <div class="bh-task-popover" x-show="open" x-cloak x-transition.opacity.duration.120ms role="region" aria-label="Background Tasks">
+            <div class="bh-task-pop-head">
+              <span>Background Activity</span>
+              <button type="button" class="bh-task-mini-btn" @click="clearCompleted()" x-show="tasks.some(t => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')">Clear done</button>
+            </div>
+            <div class="bh-task-pop-list">
+              <template x-if="tasks.length === 0">
+                <div class="bh-dropdown-empty" style="padding:18px 12px; text-align:center;">No background tasks yet.</div>
+              </template>
+              <template x-for="t in tasks" :key="t.id">
+                <div class="bh-task-item">
+                  <div class="bh-task-item-top">
+                    <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="t.title"></strong>
+                    <span class="bh-pill"
+                      :class="t.status === 'completed' ? 'bh-pill-ok' : (t.status === 'failed' ? 'bh-pill-err' : (t.status === 'running' || t.status === 'queued' ? 'bh-pill-blue' : 'bh-pill-slate'))"
+                      x-text="t.status"></span>
+                  </div>
+                  <div style="color:var(--text-secondary,#64748b); display:flex; justify-content:space-between; gap:8px;">
+                    <span x-text="t.message || t.stage"></span>
+                    <span class="mono" x-show="t.progress !== null" x-text="t.progress + '%'"></span>
+                  </div>
+                  <div class="bh-task-progress" x-show="t.progress !== null && (t.status === 'running' || t.status === 'queued')">
+                    <span :style="'width:' + (t.progress || 0) + '%'"></span>
+                  </div>
+                  <div style="color:#94a3b8; font-size:11px; margin-top:4px; display:flex; justify-content:space-between;">
+                    <span x-show="t.bytesDownloaded !== null" x-text="formatBytes(t.bytesDownloaded) + (t.totalBytes ? ' / ' + formatBytes(t.totalBytes) : '')"></span>
+                    <span x-text="formatElapsed(t.updatedAt)"></span>
+                  </div>
+                  <div class="bh-task-actions" x-show="(t.retryable && t.status === 'failed') || (t.cancellable && (t.status === 'running' || t.status === 'queued'))">
+                    <button type="button" class="bh-task-mini-btn" x-show="t.retryable && t.status === 'failed'" @click="retryTask(t.id)">Retry</button>
+                    <button type="button" class="bh-task-mini-btn" x-show="t.cancellable && (t.status === 'running' || t.status === 'queued')" @click="cancelTask(t.id)">Cancel</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
         <div class="bh-popover-wrap" @click.outside="quickMenuOpen = false">
           <button
             type="button"

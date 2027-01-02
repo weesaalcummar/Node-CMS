@@ -1,0 +1,16 @@
+{
+  "version": "2.1.1",
+  "releaseDate": "2027-01-02",
+  "channel": "stable",
+  "minCompatibleVersion": "1.0.0",
+  "cumulativeUpgradeSupported": true,
+  "title": "Non-Blocking UI & Persistent Background Task Processing",
+  "highlights": [
+    "Adds a reusable file-backed BackgroundTaskService with immediate async acknowledgement, idempotency deduplication, real progress/bytes tracking, cancellation, retry handlers, restart recovery, and audit logging.",
+    "Adds a compact global background activity indicator in the admin topbar with visibility-aware polling, Retry/Cancel/Clear done controls, and state persistence across navigation and restarts.",
+    "Converts Update Center actions (Check for Updates, Download & Verify Release ZIP, Create Backup) to non-blocking HTTP 202 async execution with instant orange spinner feedback while preserving 100% synchronous HTML form fallback.",
+    "Exposes backward-compatible startBackgroundTask(), getBackgroundTask(), and listBackgroundTasks() helpers on the official Plugin SDK."
+  ],
+  "breakingChanges": [],
+  "databaseMigrations": []
+}
