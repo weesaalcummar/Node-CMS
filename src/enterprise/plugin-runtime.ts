@@ -19,6 +19,11 @@ import {
   type PluginPackageService,
 } from './plugin-package-service.js';
 import { hasPluginPermission } from './plugin-permissions.js';
+import {
+  CMS_PLUGIN_SDK_VERSION,
+  globalPluginServiceRegistry,
+  type PluginServiceMetadata,
+} from './plugin-service-registry.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 
 export interface PluginRegisteredMenu {
@@ -66,7 +71,16 @@ export interface PluginSdkContext {
   readonly requireCsrf: (req: FastifyRequest, token: string) => void;
   readonly resolveTenant: (req: FastifyRequest) => ReturnType<typeof resolveActiveTenant>;
   readonly hasPermission: (req: FastifyRequest, permissionCode: string) => Promise<boolean>;
+  readonly hasPluginPermission: (req: FastifyRequest, permissionCode: string) => Promise<boolean>;
   readonly requirePermission: (req: FastifyRequest, reply: FastifyReply, permissionCode: string) => Promise<boolean>;
+  readonly registerService: <T>(
+    name: string,
+    version: string,
+    implementation: T,
+    description?: string
+  ) => PluginServiceMetadata;
+  readonly getService: <T = unknown>(name: string, requiredVersionRange?: string) => T | null;
+  readonly hasService: (name: string, requiredVersionRange?: string) => boolean;
   readonly registerRoute: (
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     routePath: string,
@@ -160,6 +174,7 @@ export async function runPluginCleanups(): Promise<void> {
       // swallow cleanup errors so shutdown completes reliably
     }
   }
+  globalPluginServiceRegistry.clear();
 }
 
 function escapeHtml(raw: string): string {
@@ -290,6 +305,8 @@ async function loadSingleCompiledPlugin(
   const releaseDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.activeVersion);
 
   const fail = async (reason: string, name = ptr.pluginId): Promise<LoadedCompiledPlugin> => {
+    // Clear any stale services owned by this plugin before (re)loading
+    globalPluginServiceRegistry.unregisterByOwner(ptr.pluginId);
     // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
     if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
       const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
@@ -364,6 +381,20 @@ async function loadSingleCompiledPlugin(
     }
     const manifest = verification.manifest;
 
+    // Validate optional SDK version requirement before initializing plugin code
+    if (manifest.sdkVersion) {
+      const semverMod = await import('semver');
+      if (!semverMod.default.satisfies(CMS_PLUGIN_SDK_VERSION, manifest.sdkVersion)) {
+        return await fail(
+          `Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v${CMS_PLUGIN_SDK_VERSION}).`,
+          manifest.name
+        );
+      }
+    }
+
+    // Clear any stale services previously registered by this plugin before re-registering
+    globalPluginServiceRegistry.unregisterByOwner(manifest.pluginId);
+
     // Dependency validation before loading
     const depCheck = checkPluginDependencies(pkgService, manifest);
     if (!depCheck.ok) {
@@ -437,6 +468,28 @@ async function loadSingleCompiledPlugin(
           permissionCode,
         });
       },
+      hasPluginPermission: async (req, permissionCode) => {
+        if (!req.cmsSession) return false;
+        const { activeTenant } = await resolveActiveTenant(req, ctx);
+        return await hasPluginPermission(ctx.dbManager.get(), {
+          role: req.cmsSession.role,
+          tenantId: activeTenant.tenant_id,
+          pluginId: manifest.pluginId,
+          permissionCode,
+        });
+      },
+      registerService: (name, version, implementation, description) =>
+        globalPluginServiceRegistry.register({
+          ownerPluginId: manifest.pluginId,
+          name,
+          version,
+          implementation,
+          description,
+        }),
+      getService: (name, requiredVersionRange) =>
+        globalPluginServiceRegistry.get(name, requiredVersionRange),
+      hasService: (name, requiredVersionRange) =>
+        globalPluginServiceRegistry.has(name, requiredVersionRange),
       requirePermission: async (req, reply, permissionCode) => {
         if (!requireAuth(req, reply, ctx)) return false;
         const { activeTenant } = await resolveActiveTenant(req, ctx);

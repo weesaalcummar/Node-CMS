@@ -47,6 +47,7 @@ export const PluginManifestSchema = z.object({
     .optional(),
   minCmsVersion: z.string().refine((v) => Boolean(semver.valid(v)), 'minCmsVersion must be valid SemVer').default('1.0.0'),
   maxCmsVersion: z.string().refine((v) => Boolean(semver.valid(v)), 'maxCmsVersion must be valid SemVer').optional(),
+  sdkVersion: z.string().min(1).max(32).optional(),
   nodeVersion: z.string().min(1).max(32).default('>=20.0.0'),
   permissions: z
     .array(z.string().regex(/^[a-z][a-z0-9_-]*:[a-z][a-z0-9_:-]*$/))
@@ -300,12 +301,15 @@ export class PluginPackageService {
       }
       const manifest = manifestParsed.data;
 
-      // Verify CMS & Node.js compatibility
+      // Verify CMS, SDK & Node.js compatibility
       if (semver.lt(CMS_VERSION, manifest.minCmsVersion)) {
         throw new Error(`Plugin requires CMS >= v${manifest.minCmsVersion} (running v${CMS_VERSION}).`);
       }
       if (manifest.maxCmsVersion && semver.gt(CMS_VERSION, manifest.maxCmsVersion)) {
         throw new Error(`Plugin supports CMS <= v${manifest.maxCmsVersion} (running v${CMS_VERSION}).`);
+      }
+      if (manifest.sdkVersion && !semver.satisfies('1.1.0', manifest.sdkVersion)) {
+        throw new Error(`Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v1.1.0).`);
       }
       if (!semver.satisfies(process.version, manifest.nodeVersion)) {
         throw new Error(`Plugin requires Node.js ${manifest.nodeVersion} (running ${process.version}).`);

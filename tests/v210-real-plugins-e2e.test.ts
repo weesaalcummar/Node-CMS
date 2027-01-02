@@ -14,7 +14,7 @@ import { SESSION_COOKIE_NAME } from '../src/core/constants.js';
 const PLUGIN_DIR = '/Users/vishal/Desktop/BasketHunt Websites/UP Pharmacy Retail Project/artifacts/plugins';
 const pimZip = path.join(PLUGIN_DIR, 'bh-pharmacy-pim-v1.4.1.zip');
 const inv112Zip = path.join(PLUGIN_DIR, 'bh-pharmacy-inventory-v1.1.2.zip');
-const inv113Zip = path.join(PLUGIN_DIR, 'bh-pharmacy-inventory-v1.1.3.zip');
+const inv113Zip = path.join(PLUGIN_DIR, 'bh-pharmacy-inventory-v1.2.1.zip');
 
 const hasRealPlugins =
   fs.existsSync(pimZip) && fs.existsSync(inv112Zip) && fs.existsSync(inv113Zip);
@@ -106,7 +106,7 @@ test('v2.1.0 real UP Pharmacy plugins E2E: upload, upgrade, SDK v1.1, /admin sid
       actorEmail: 'admin@test.local',
     });
     assert.equal(invUpd.action, 'update');
-    assert.equal(invUpd.pointer.activeVersion, '1.1.3');
+    assert.equal(invUpd.pointer.activeVersion, '1.2.1');
     assert.equal(invUpd.pointer.previousVersion, '1.1.2');
 
     await inst.app.close();
@@ -126,7 +126,7 @@ test('v2.1.0 real UP Pharmacy plugins E2E: upload, upgrade, SDK v1.1, /admin sid
       ['admin@test.local']
     )).rows[0]!;
     const sess = await inst.ctx.sessions.create({ adminId: adminRow.id, ipAddress: '127.0.0.1', userAgent: 'v210-test' });
-    const authCookies = `${SESSION_COOKIE_NAME}=${sess.rawToken ?? (sess as unknown as { sessionToken?: string }).sessionToken ?? sess.token}; bh_cms_panel=tenant_admin`;
+    const authCookies = `${SESSION_COOKIE_NAME}=${sess.rawToken}; bh_cms_panel=tenant_admin`;
 
     const adminUsers = await inst.app.inject({ method: 'GET', url: '/admin/users', headers: { cookie: authCookies } });
     assert.equal(adminUsers.statusCode, 200);
