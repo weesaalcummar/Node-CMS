@@ -302,7 +302,7 @@ async function run() {
       assert.equal((await fetch(`${baseUrl}/`)).status, 503, 'node app.cjs must enter maintenance 503 from genuine crash journal');
 
       await ctx.clearCookies();
-      await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
+      await page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
       await page.fill('input[name="email"]', adminEmail);
       await page.fill('input[name="password"]', adminPass);
       await Promise.all([page.waitForURL('**/super-admin**', { timeout: 20000 }), page.locator('button[type="submit"]').click()]);

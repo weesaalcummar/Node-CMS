@@ -723,10 +723,13 @@ async function run() {
       const before1110 = await waitForLivez(baseUrl, (h) => h.version === NEXT_VER);
       fixture.headSha = sha1110;
       await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
-      await Promise.all([
-        page.waitForNavigation({ waitUntil: 'networkidle' }),
+      const [check2Resp] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/super-admin/updates/git/check') && r.request().method() === 'POST', { timeout: 20000 }),
         page.locator('form[action="/super-admin/updates/git/check"] button[type="submit"]').click(),
       ]);
+      assert.equal(check2Resp.status(), 202, `Expected HTTP 202 async ack for second update check, got ${check2Resp.status()}`);
+      await page.locator('#bh-update-async-status.is-ok').waitFor({ state: 'visible', timeout: 20000 });
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
       assert.ok((await page.textContent('body')).includes(NEXT2_VER), `Update Center did not show v${NEXT2_VER} after Check for Updates`);
 
       await Promise.all([
