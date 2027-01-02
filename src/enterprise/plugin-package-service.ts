@@ -5,6 +5,7 @@ import semver from 'semver';
 import { z } from 'zod';
 import type { AppPaths } from '../core/paths.js';
 import { CMS_VERSION } from '../core/constants.js';
+import { CMS_PLUGIN_SDK_VERSION } from './plugin-service-registry.js';
 import type { DatabaseAdapter } from '../database/types.js';
 import { formatFingerprint, parseAndValidateEd25519PublicKey } from '../updater/crypto.js';
 import { extractAndValidateZip } from '../updater/zip-validator.js';
@@ -312,8 +313,8 @@ export class PluginPackageService {
         const sdkRange = /^\d+\.\d+$/.test(manifest.sdkVersion.trim())
           ? `^${manifest.sdkVersion.trim()}.0`
           : manifest.sdkVersion;
-        if (!semver.satisfies('1.1.0', sdkRange)) {
-          throw new Error(`Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v1.1.0).`);
+        if (!semver.satisfies(CMS_PLUGIN_SDK_VERSION, sdkRange)) {
+          throw new Error(`Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v${CMS_PLUGIN_SDK_VERSION}).`);
         }
       }
       if (!semver.satisfies(process.version, manifest.nodeVersion)) {

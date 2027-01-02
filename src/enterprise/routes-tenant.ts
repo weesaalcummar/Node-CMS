@@ -606,6 +606,64 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
     }
     return reply.send({ ok: true, saved: items.length });
   });
+
+  // Complete Dashboard Export (CSV / JSON) honoring auth, tenant isolation & permissions
+  app.get('/api/v1/admin/dashboard/export', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const hasTenantAccess =
+      session.role === 'super_admin'
+        ? await assertTenantAccess(ctx, session.adminId, session.role, tenantId)
+        : enterprise.authorizedTenants.some((t) => t.tenant_id === tenantId && t.status === 'active');
+    if (!hasTenantAccess) return reply.code(403).send({ ok: false, error: 'Forbidden' });
+
+    const q = (req.query || {}) as { format?: string; dateRange?: string };
+    const format = q.format === 'json' ? 'json' : 'csv';
+    const dateRange = ['today', '7d', '30d', '90d', 'ytd'].includes(String(q.dateRange || '')) ? String(q.dateRange) : '30d';
+    const effective = await resolveEffectiveWidgets(ctx, {
+      tenantId,
+      adminId: session.adminId,
+      role: session.role,
+      includeDisabled: false,
+    });
+    const abortCtrl = new AbortController();
+    const results = await Promise.all(
+      effective.map((eff) =>
+        globalDashboardWidgetRegistry.execute(eff.widgetId, {
+          tenantId,
+          organizationName: enterprise.activeTenant.name,
+          userId: session.adminId,
+          userEmail: session.email,
+          userRole: session.role,
+          permissions: new Set<string>(),
+          locale: 'en-IN',
+          timezone: 'Asia/Kolkata',
+          dateRange,
+          settings: eff.settings,
+          signal: abortCtrl.signal,
+        })
+      )
+    );
+    if (format === 'json') {
+      return reply
+        .header('Content-Disposition', `attachment; filename="dashboard-${tenantId}.json"`)
+        .type('application/json')
+        .send({ tenantId, dateRange, exportedAt: new Date().toISOString(), widgets: results });
+    }
+    const escCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = ['"WidgetId","Title","Status","UpdatedAt","Summary"'];
+    for (let i = 0; i < effective.length; i++) {
+      const w = effective[i]!;
+      const r = results[i]!;
+      lines.push([w.widgetId, w.title, r.ok ? 'ok' : r.errorCode || 'error', r.updatedAt, JSON.stringify(r.data ?? r.error ?? '')].map(escCsv).join(','));
+    }
+    return reply
+      .header('Content-Disposition', `attachment; filename="dashboard-${tenantId}.csv"`)
+      .type('text/csv; charset=utf-8')
+      .send(lines.join('\n'));
+  });
   app.get('/admin/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
   app.get('/admin/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));
   app.get('/admin/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP & VPN Security'));

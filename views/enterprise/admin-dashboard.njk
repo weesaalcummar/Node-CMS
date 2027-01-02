@@ -4,6 +4,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ cmsAsset('css/dashboard-widgets.css') }}" />
 <script data-cfasync="false" src="{{ cmsAsset('js/vendor/echarts.min.js') }}" defer></script>
+<script data-cfasync="false" src="{{ cmsAsset('js/vendor/bh-regions-geo.js') }}" defer></script>
 <script data-cfasync="false" src="{{ cmsAsset('js/dashboard-widgets.js') }}" defer></script>
 
 <div id="bh-admin-dashboard" data-widgets="{{ widgetsJson }}">
@@ -25,6 +26,10 @@
         <option value="previous">Previous period</option>
         <option value="yoy">Year-on-year</option>
       </select>
+      <a href="/api/v1/admin/dashboard/export?format=csv" class="bh-btn bh-btn-secondary bh-btn-sm" title="Export Dashboard CSV">
+        {{ icon('download') }}
+        <span>Export</span>
+      </a>
       <button type="button" id="bh-dash-print" class="bh-btn bh-btn-secondary bh-btn-sm" title="Print Dashboard">
         {{ icon('file-text') }}
         <span>Print</span>

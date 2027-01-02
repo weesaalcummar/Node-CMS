@@ -1,0 +1,3 @@
+# Visualization Schemas (36 Types)
+
+KPI (`metric`, `multi_metric`), ECharts (`line_chart`, `area_chart`, `bar_chart`, `pie_chart`, `donut_chart`, `combo_chart`, `funnel_chart`, `gauge_chart`, `radar_chart`, `scatter_chart`, `heatmap_chart`, `treemap_chart`, `sunburst_chart`, `waterfall_chart`, `histogram_chart`, `boxplot_chart`, `sankey_chart`, `candlestick_chart`, `map_chart`, `graph_chart`, `rose_chart`, `pictorial_chart`), Business Views (`table`, `data_grid`, `pivot_table`, `ranked_list`, `kanban_board`, `calendar_view`, `timeline_view`, `comparison_matrix`, `progress`, `goal_tracking`, `alerts`, `quick_actions`).

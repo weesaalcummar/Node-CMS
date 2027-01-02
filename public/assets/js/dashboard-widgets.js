@@ -180,6 +180,21 @@
       };
     }
 
+    if (type === 'map_chart') {
+      return {
+        color: PALETTE,
+        tooltip: { trigger: 'item', confine: true, formatter: '{b}: {c}' + (data.unit ? ' ' + data.unit : '') },
+        visualMap: { min: 0, max: Math.max(10, (data.regions || []).reduce(function (m, r) { return Math.max(m, Number(r.value) || 0); }, 0)), left: 'left', bottom: 4, inRange: { color: ['#fff7ed', '#fdba74', '#FF6B00', '#9a3412'] }, calculable: false },
+        series: [{
+          type: 'map',
+          map: 'bh_regions',
+          roam: true,
+          emphasis: { label: { show: true } },
+          data: Array.isArray(data.regions) ? data.regions : [],
+        }],
+      };
+    }
+
     if (type === 'candlestick_chart') {
       return Object.assign({}, base, {
         xAxis: { type: 'category', data: labels, axisLabel: { color: textCol, fontSize: 10 } },
@@ -255,7 +270,7 @@
     'line_chart', 'area_chart', 'bar_chart', 'pie_chart', 'donut_chart', 'combo_chart',
     'funnel_chart', 'gauge_chart', 'radar_chart', 'scatter_chart', 'heatmap_chart',
     'treemap_chart', 'sunburst_chart', 'waterfall_chart', 'histogram_chart',
-    'boxplot_chart', 'sankey_chart', 'candlestick_chart', 'graph_chart', 'rose_chart',
+    'boxplot_chart', 'sankey_chart', 'candlestick_chart', 'map_chart', 'graph_chart', 'rose_chart',
     'pictorial_chart',
   ]);
 

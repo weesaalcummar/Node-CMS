@@ -194,7 +194,7 @@ describe('v2.1.0 SDK v1.1, service registry & official starter plugin', () => {
 
       const page = await inst.app.inject({ method: 'GET', url: '/admin/starter', headers: { cookie: cookies } });
       assert.equal(page.statusCode, 200);
-      assert.ok(page.body.includes('Hello, Admin from SDK v1.1!'));
+      assert.ok(page.body.includes('Hello, Admin from SDK v1.2!'));
       assert.ok(page.body.includes('bh-sidebar'));
       assert.ok(
         page.body.indexOf('<span class="bh-nav-group-label">Starter</span>') <
