@@ -468,12 +468,13 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       return reply.code(403).send({ ok: false, error: 'Forbidden' });
     }
 
-    const body = (req.body || {}) as { widgetIds?: unknown; dateRange?: unknown; bypassCache?: unknown };
+    const body = (req.body || {}) as { widgetIds?: unknown; dateRange?: unknown; compareMode?: unknown; bypassCache?: unknown };
     const reqIds = Array.isArray(body.widgetIds)
       ? body.widgetIds.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 50)
       : [];
-    const allowedRanges = new Set(['today', '7d', '30d', '90d']);
+    const allowedRanges = new Set(['today', '7d', '30d', '90d', 'ytd']);
     const dateRange = allowedRanges.has(String(body.dateRange || '')) ? String(body.dateRange) : '30d';
+    const compareMode = body.compareMode === 'previous' || body.compareMode === 'yoy' ? body.compareMode : 'none';
     const bypassCache = body.bypassCache === true;
 
     const effective = await resolveEffectiveWidgets(ctx, {
@@ -524,6 +525,7 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
             locale: 'en-IN',
             timezone: 'Asia/Kolkata',
             dateRange,
+            compareMode,
             settings: eff.settings,
             signal: abortCtrl.signal,
           },
@@ -567,6 +569,42 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
       { bypassCache: true }
     );
     return reply.send({ ok: result.ok, result });
+  });
+
+  // Persist drag-and-drop dashboard widget order per user/tenant
+  app.post('/api/v1/admin/dashboard/layout', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const body = (req.body || {}) as { items?: Array<{ widgetId?: string; order?: number }> };
+    const items = Array.isArray(body.items) ? body.items.slice(0, 100) : [];
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+
+    for (const it of items) {
+      const wid = String(it?.widgetId || '').trim();
+      if (!wid) continue;
+      const ord = Math.max(0, Math.min(9999, Math.round(Number(it?.order ?? 100))));
+      const existing = await db.query<{ widget_id: string }>(
+        `SELECT widget_id FROM ${db.table('dashboard_user_preferences')} WHERE tenant_id = ? AND admin_id = ? AND widget_id = ? LIMIT 1`,
+        [tenantId, session.adminId, wid]
+      );
+      if (existing.rows.length > 0) {
+        await db.query(
+          `UPDATE ${db.table('dashboard_user_preferences')} SET display_order = ?, updated_at = ? WHERE tenant_id = ? AND admin_id = ? AND widget_id = ?`,
+          [ord, now, tenantId, session.adminId, wid]
+        );
+      } else {
+        await db.query(
+          `INSERT INTO ${db.table('dashboard_user_preferences')} (tenant_id, admin_id, widget_id, enabled, display_order, size, refresh_interval, settings_json, updated_at)
+           VALUES (?, ?, ?, NULL, ?, NULL, NULL, NULL, ?)`,
+          [tenantId, session.adminId, wid, ord, now]
+        );
+      }
+    }
+    return reply.send({ ok: true, saved: items.length });
   });
   app.get('/admin/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
   app.get('/admin/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));

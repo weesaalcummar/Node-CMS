@@ -19,7 +19,7 @@ import { hashPassword } from '../src/auth/password.js';
 
 test('v2.2.0 DashboardWidgetRegistry: 10 types, security, cache, concurrency, timeout & isolation', async () => {
   assert.equal(CMS_PLUGIN_SDK_VERSION, '1.2.0');
-  assert.equal(DASHBOARD_WIDGET_TYPES.length, 10);
+  assert.equal(DASHBOARD_WIDGET_TYPES.length, 36);
 
   // Safe deep-link validation
   assert.equal(isSafeDeepLink('/admin/pim/products'), '/admin/pim/products');
@@ -223,6 +223,8 @@ test('v2.2.0 Admin Center /admin Dashboard, Settings persistence & strict sideba
     assert.ok(dashRes.body.includes('href="/admin/dashboard/settings"'), 'Standalone Dashboard Settings link missing');
     assert.ok(!dashRes.body.includes('openGroup === \'tenant\' || openGroup === \'apps\''), 'Conflicting OR expansion rule must be removed');
     assert.ok(dashRes.body.includes('cms.org-members'), 'Native CMS org-members widget missing');
+    assert.ok(!dashRes.body.includes('cms.recent-audit'), 'Audit logs MUST NOT appear on the Admin Center Dashboard');
+    assert.ok(dashRes.body.includes('echarts.min.js'), 'Local bundled ECharts script missing');
 
     // /admin/users expands ONLY tenant group
     const usersRes = await inst.app.inject({ method: 'GET', url: '/admin/users', headers: { cookie: adminCookie } });
