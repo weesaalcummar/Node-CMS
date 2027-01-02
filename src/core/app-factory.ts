@@ -173,7 +173,19 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   const sessions = new SessionService(() => dbManager.get());
   const rateLimiter = new LoginRateLimiter(() => dbManager.get());
   const audit = new AuditService(() => (dbManager.isConnected() ? dbManager.get() : null));
-  const backgroundTasks = new BackgroundTaskService(path.join(paths.sharedRoot, 'state'), audit);
+  const backgroundTasks = new BackgroundTaskService(path.join(paths.sharedRoot, 'state'), audit, {
+    verifyInterruptedInstall: (task) => {
+      const targetVer = String(task.meta?.targetVersion || '').replace(/^v/i, '').trim();
+      const targetSha = String(task.meta?.targetCommitSha || '').trim();
+      if (!targetVer && !targetSha) return false;
+      const ptr = releaseManager.getPointer();
+      const activeVer = String(ptr?.activeVersion || '').replace(/^v/i, '').split('-')[0]?.trim() || '';
+      const activeSha = String(ptr?.productionCommitSha || '').trim();
+      if (targetSha && activeSha && targetSha === activeSha) return true;
+      if (targetVer && activeVer && targetVer === activeVer) return true;
+      return false;
+    },
+  });
   const backupService = new BackupService(paths, () => dbManager.get());
   const interruptedRestore = backupService.detectInterruptedRestore();
   if (interruptedRestore) {

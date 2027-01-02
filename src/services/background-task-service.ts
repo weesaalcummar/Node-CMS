@@ -70,13 +70,19 @@ export class BackgroundTaskService {
   private readonly tasks = new Map<string, BackgroundTaskRecord>();
   private readonly controllers = new Map<string, AbortController>();
   private readonly retryHandlers = new Map<string, (task: BackgroundTaskRecord) => Promise<void> | void>();
+  private readonly verifyInterruptedInstall?: (task: BackgroundTaskRecord) => boolean;
   private persistTimer: NodeJS.Timeout | null = null;
   private loaded = false;
 
-  constructor(stateDir: string, audit: AuditService) {
+  constructor(
+    stateDir: string,
+    audit: AuditService,
+    opts?: { verifyInterruptedInstall?: (task: BackgroundTaskRecord) => boolean }
+  ) {
     fs.mkdirSync(stateDir, { recursive: true });
     this.storePath = path.join(stateDir, 'background-tasks.json');
     this.audit = audit;
+    this.verifyInterruptedInstall = opts?.verifyInterruptedInstall;
     this.loadFromDisk();
   }
 
@@ -94,17 +100,25 @@ export class BackgroundTaskService {
         const rec = item as BackgroundTaskRecord;
         // Restart recovery: any task left running/queued from a previous process is safely marked failed+retryable
         if (rec.status === 'running' || rec.status === 'queued') {
-          if (rec.type === 'update.install' || rec.type === 'update.activate') {
-            rec.stage = 'Verifying system health';
-            rec.message = 'CMS restarted during activation — verify version and health status.';
+          const isUpdateInstall = rec.type === 'update.install' || rec.type === 'update.activate';
+          const verifiedInstalled =
+            isUpdateInstall && this.verifyInterruptedInstall
+              ? Boolean(this.verifyInterruptedInstall(rec))
+              : false;
+          if (verifiedInstalled) {
+            rec.stage = 'Completed';
+            rec.message = 'Target version verified active after restart.';
             rec.status = 'completed';
             rec.progress = 100;
+            rec.cancellable = false;
             rec.completedAt = now;
             rec.updatedAt = now;
           } else {
             rec.status = 'failed';
             rec.stage = 'Interrupted';
-            rec.message = 'Task was interrupted by an application restart.';
+            rec.message = isUpdateInstall
+              ? 'Update activation was interrupted before the target version was confirmed active.'
+              : 'Task was interrupted by an application restart.';
             rec.error = 'INTERRUPTED_BY_RESTART';
             rec.retryable = true;
             rec.cancellable = false;

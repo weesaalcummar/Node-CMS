@@ -529,13 +529,16 @@ async function run() {
     // ---- GH-05: CMS ITSELF fetches /releases/latest, selects exact signed ZIP from 5 assets, downloads & verifies ----
     await record('GH-05', 'CMS Update Center selects, downloads & verifies exact signed update ZIP from multiple GitHub Release assets', async () => {
       await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
-      await Promise.all([
-        page.waitForURL(/status=release_asset_verified|error=/, { timeout: 20000 }),
+      const [assetResp] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/super-admin/updates/git/download-release-asset') && r.request().method() === 'POST', { timeout: 20000 }),
         page.locator('form[action="/super-admin/updates/git/download-release-asset"] button[type="submit"]').click(),
       ]);
-      const resultUrl = page.url();
-      assert.ok(resultUrl.includes('status=release_asset_verified'), `CMS release asset fetch failed: ${resultUrl}`);
-      assert.ok(resultUrl.includes(`BasketHunt-CMS-v${NEXT_VER}-update.zip`), `Expected exact asset in redirect: ${resultUrl}`);
+      assert.equal(assetResp.status(), 202, `Expected HTTP 202 async ack for release asset fetch, got ${assetResp.status()}`);
+      const statusBox = page.locator('#bh-update-async-status');
+      await statusBox.waitFor({ state: 'visible', timeout: 20000 });
+      const statusText = (await statusBox.textContent()) || '';
+      assert.ok(statusText.includes(`BasketHunt-CMS-v${NEXT_VER}-update.zip`), `Expected exact asset in async status: ${statusText}`);
+      assert.ok(/Verified|staged/i.test(statusText), `Expected verified/staged status, got: ${statusText}`);
 
       const relApiReq = fixture.requests.find((r) => r.url === '/repos/weesaalcummar/Node-CMS/releases/latest');
       assert.ok(relApiReq && relApiReq.hasAuth, 'CMS did not call /releases/latest with Bearer auth');
@@ -543,17 +546,20 @@ async function run() {
       assert.ok(assetReq && assetReq.hasAuth, `CMS did not download selected BasketHunt-CMS-v${NEXT_VER}-update.zip with Bearer auth`);
       const decoyReqs = fixture.requests.filter((r) => /^\/assets\/(fresh\.zip|update\.sha256|update\.sig|source\.zip)$/.test(r.url || ''));
       assert.equal(decoyReqs.length, 0, `CMS unexpectedly requested decoy asset(s): ${JSON.stringify(decoyReqs)}`);
-      return `CMS called /releases/latest (Bearer), selected & downloaded BasketHunt-CMS-v${NEXT_VER}-update.zip, verified Ed25519 + SHA-256 (0 decoys hit)`;
+      return `CMS called /releases/latest (Bearer), selected & downloaded BasketHunt-CMS-v${NEXT_VER}-update.zip asynchronously (HTTP 202), verified Ed25519 + SHA-256 (0 decoys hit)`;
     });
 
-    // ---- Check for Updates via real Chromium button click ----
+    // ---- Check for Updates via real Chromium async button click (no document reload) ----
     await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'networkidle' }),
+    const [checkResp] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/super-admin/updates/git/check') && r.request().method() === 'POST', { timeout: 20000 }),
       page.locator('form[action="/super-admin/updates/git/check"] button[type="submit"]').click(),
     ]);
+    assert.equal(checkResp.status(), 202, `Expected HTTP 202 async ack for update check, got ${checkResp.status()}`);
+    await page.locator('#bh-update-async-status.is-ok').waitFor({ state: 'visible', timeout: 20000 });
+    await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
     const afterCheckText = await page.textContent('body');
-    assert.ok(afterCheckText.includes(NEXT_VER), `Update Center did not show v${NEXT_VER} after clicking Check for Updates`);
+    assert.ok(afterCheckText.includes(NEXT_VER), `Update Center did not show v${NEXT_VER} after async Check for Updates`);
     assert.ok(fixture.requests.some((r) => r.url.includes('/branches/production') && r.hasAuth), 'CMS did not send Bearer auth header');
     await page.screenshot({ path: path.join(SHOT_DIR, `02-update-available-${DB_ENGINE}.png`), fullPage: false });
 

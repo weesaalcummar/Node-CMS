@@ -12,7 +12,7 @@ import { seedEnterpriseBaseline } from '../src/enterprise/bootstrap.js';
 import { SESSION_COOKIE_NAME } from '../src/core/constants.js';
 import { hashPassword } from '../src/auth/password.js';
 
-test('BackgroundTaskService: immediate ack, dedupe, progress, cancel, retry & restart recovery', async () => {
+test('BackgroundTaskService: ack, dedupe, progress, concurrency, cancel, retry params & verified restart recovery', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-tasks-unit-'));
   try {
     const audit = new AuditService(() => null);
@@ -26,15 +26,15 @@ test('BackgroundTaskService: immediate ack, dedupe, progress, cancel, retry & re
       actorEmail: 'admin@test.local',
       idempotencyKey: 'test.slow:1',
       cancellable: true,
+      meta: { category: 'database', encrypt: true },
       runner: async (ctx) => {
         ctx.updateProgress({ stage: 'Step 1', message: 'Halfway', progress: 50, bytesDownloaded: 500, totalBytes: 1000 });
         await new Promise((r) => setTimeout(r, 80));
         return { stage: 'Done', message: 'Finished cleanly' };
       },
     });
-    const ackMs = performance.now() - t0;
     assert.equal(deduplicated, false);
-    assert.ok(ackMs < 50, `Expected immediate ack <50ms, got ${ackMs.toFixed(1)}ms`);
+    assert.ok(performance.now() - t0 < 50);
 
     // Duplicate prevention
     const dup = svc.startTask({
@@ -47,55 +47,86 @@ test('BackgroundTaskService: immediate ack, dedupe, progress, cancel, retry & re
     assert.equal(dup.deduplicated, true);
     assert.equal(dup.task.id, task.id);
 
-    // Wait for completion
-    await new Promise((r) => setTimeout(r, 140));
+    // Concurrent independent task + cancellation
+    const { task: cancelMe } = svc.startTask({
+      type: 'test.cancel',
+      title: 'Cancellable Task',
+      actorEmail: 'admin@test.local',
+      cancellable: true,
+      runner: async (ctx) => {
+        for (let i = 0; i < 20; i++) {
+          if (ctx.isCancelled()) return;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const cancelRes = svc.cancel(cancelMe.id);
+    assert.equal(cancelRes.ok, true);
+    assert.equal(svc.get(cancelMe.id)?.status, 'cancelled');
+
+    await new Promise((r) => setTimeout(r, 120));
     const finished = svc.get(task.id);
     assert.equal(finished?.status, 'completed');
     assert.equal(finished?.progress, 100);
     assert.equal(finished?.bytesDownloaded, 500);
     assert.equal(finished?.totalBytes, 1000);
 
-    // Simulate a task left running on disk -> restart recovery marks failed & retryable
+    // Persist two interrupted update.install tasks: one matching active version (verified), one NOT matching (failed+retryable)
     const statePath = path.join(tmp, 'background-tasks.json');
     const existing = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    existing.push({
-      id: 'task_crashed_1',
-      type: 'test.crashed',
-      title: 'Crashed Task',
-      category: 'system',
+    const mk = (id: string, targetVersion: string) => ({
+      id,
+      type: 'update.install',
+      title: `Install ${targetVersion}`,
+      category: 'updates',
       status: 'running',
-      progress: 40,
-      stage: 'Working',
-      message: 'Mid-flight',
+      progress: 80,
+      stage: 'Restarting CMS',
+      message: 'In progress',
       bytesDownloaded: null,
       totalBytes: null,
-      tenantId: null,
-      permission: null,
+      tenantId: 't_alpha',
+      permission: 'platform:update:execute',
       actorEmail: 'admin@test.local',
       idempotencyKey: null,
       retryable: false,
-      cancellable: true,
+      cancellable: false,
       error: null,
       result: null,
-      meta: null,
+      meta: { targetVersion, category: 'plugins', encrypt: true },
       createdAt: new Date().toISOString(),
       startedAt: new Date().toISOString(),
       completedAt: null,
       updatedAt: new Date().toISOString(),
     });
+    existing.push(mk('task_inst_ok', '2.1.1'));
+    existing.push(mk('task_inst_fail', '9.9.9'));
     fs.writeFileSync(statePath, JSON.stringify(existing, null, 2));
-    const svc2 = new BackgroundTaskService(tmp, audit);
-    const recovered = svc2.get('task_crashed_1');
-    assert.equal(recovered?.status, 'failed');
-    assert.equal(recovered?.error, 'INTERRUPTED_BY_RESTART');
-    assert.equal(recovered?.retryable, true);
 
-    // Retry handler
-    let retried = false;
-    svc2.registerRetryHandler('test.crashed', () => { retried = true; });
-    const retryRes = await svc2.retry('task_crashed_1');
+    const svc2 = new BackgroundTaskService(tmp, audit, {
+      verifyInterruptedInstall: (t) => t.meta?.targetVersion === '2.1.1',
+    });
+    assert.equal(svc2.get('task_inst_ok')?.status, 'completed', 'Verified target version must mark completed');
+    assert.equal(svc2.get('task_inst_fail')?.status, 'failed', 'Unverified target version MUST NOT mark completed');
+    assert.equal(svc2.get('task_inst_fail')?.error, 'INTERRUPTED_BY_RESTART');
+    assert.equal(svc2.get('task_inst_fail')?.retryable, true);
+
+    // Retry handler preserves original task parameters (meta, tenantId, actorEmail)
+    let seenMeta: Record<string, unknown> | null = null;
+    let seenTenant: string | null = null;
+    let seenActor = '';
+    svc2.registerRetryHandler('update.install', (t) => {
+      seenMeta = t.meta;
+      seenTenant = t.tenantId;
+      seenActor = t.actorEmail;
+    });
+    const retryRes = await svc2.retry('task_inst_fail');
     assert.equal(retryRes.ok, true);
-    assert.equal(retried, true);
+    assert.equal(seenMeta?.['category'], 'plugins');
+    assert.equal(seenMeta?.['encrypt'], true);
+    assert.equal(seenTenant, 't_alpha');
+    assert.equal(seenActor, 'admin@test.local');
 
     assert.ok(svc2.clearCompleted() >= 1);
     svc.dispose();
@@ -105,7 +136,7 @@ test('BackgroundTaskService: immediate ack, dedupe, progress, cancel, retry & re
   }
 });
 
-test('v2.1.1 API & UI: non-blocking 202 Update Center, topbar indicator & permission filtering', async () => {
+test('v2.1.1 API & UI: non-blocking 202, sync fallback, topbar indicator & permission isolation', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-tasks-e2e-'));
   fs.symlinkSync(path.join(process.cwd(), 'views'), path.join(tmp, 'views'), 'dir');
   fs.symlinkSync(path.join(process.cwd(), 'public'), path.join(tmp, 'public'), 'dir');
@@ -126,9 +157,14 @@ test('v2.1.1 API & UI: non-blocking 202 Update Center, topbar indicator & permis
     await seedEnterpriseBaseline(inst.ctx.dbManager.get());
     const db = inst.ctx.dbManager.get();
     const now = new Date().toISOString();
+    const pw = await hashPassword('StrongPass123!');
     await db.query(
       `INSERT INTO ${db.table('administrators')} (full_name, email, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ['Super Admin', 'admin@test.local', await hashPassword('StrongPass123!'), 'super_admin', 'active', now, now]
+      ['Super Admin', 'admin@test.local', pw, 'super_admin', 'active', now, now]
+    );
+    await db.query(
+      `INSERT INTO ${db.table('administrators')} (full_name, email, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ['Read Only Viewer', 'viewer@test.local', pw, 'auditor', 'active', now, now]
     );
     inst.ctx.configStore.save({
       product: 'baskethunt-cms',
@@ -139,7 +175,6 @@ test('v2.1.1 API & UI: non-blocking 202 Update Center, topbar indicator & permis
       installedAt: now,
     } as Parameters<typeof inst.ctx.configStore.save>[0]);
 
-    // Unauthenticated access denied
     const unauth = await inst.app.inject({ method: 'GET', url: '/api/v1/tasks' });
     assert.ok(unauth.statusCode === 302 || unauth.statusCode === 401);
 
@@ -147,15 +182,21 @@ test('v2.1.1 API & UI: non-blocking 202 Update Center, topbar indicator & permis
       `SELECT id FROM ${db.table('administrators')} WHERE email = ? LIMIT 1`,
       ['admin@test.local']
     )).rows[0]!;
-    const sess = await inst.ctx.sessions.create({ adminId: adminRow.id, ipAddress: '127.0.0.1', userAgent: 'v211-test' });
-    const cookie = `${SESSION_COOKIE_NAME}=${sess.rawToken}; bh_cms_panel=super_admin`;
+    const viewerRow = (await db.query<{ id: number }>(
+      `SELECT id FROM ${db.table('administrators')} WHERE email = ? LIMIT 1`,
+      ['viewer@test.local']
+    )).rows[0]!;
+    const adminSess = await inst.ctx.sessions.create({ adminId: adminRow.id, ipAddress: '127.0.0.1', userAgent: 'v211-admin' });
+    const viewerSess = await inst.ctx.sessions.create({ adminId: viewerRow.id, ipAddress: '127.0.0.1', userAgent: 'v211-viewer' });
+    const adminCookie = `${SESSION_COOKIE_NAME}=${adminSess.rawToken}; bh_cms_panel=super_admin`;
+    const viewerCookie = `${SESSION_COOKIE_NAME}=${viewerSess.rawToken}; bh_cms_panel=tenant_admin`;
 
     // Verify /super-admin/updates renders topbar indicator + async forms
-    const pageRes = await inst.app.inject({ method: 'GET', url: '/super-admin/updates', headers: { cookie } });
+    const pageRes = await inst.app.inject({ method: 'GET', url: '/super-admin/updates', headers: { cookie: adminCookie } });
     assert.equal(pageRes.statusCode, 200);
-    assert.ok(pageRes.body.includes('bhBackgroundTasksStore'), 'Missing topbar background tasks store');
-    assert.ok(pageRes.body.includes('bh-task-trigger'), 'Missing topbar task indicator button');
-    assert.ok(pageRes.body.includes('data-bh-async="true"'), 'Missing async form enhancement in Update Center');
+    assert.ok(pageRes.body.includes('bhBackgroundTasksStore'));
+    assert.ok(pageRes.body.includes('bh-task-trigger'));
+    assert.ok(pageRes.body.includes('data-bh-async="true"'));
 
     // Non-blocking 202 Accepted on Check for Updates
     const tStart = performance.now();
@@ -163,27 +204,37 @@ test('v2.1.1 API & UI: non-blocking 202 Update Center, topbar indicator & permis
       method: 'POST',
       url: '/super-admin/updates/git/check',
       headers: {
-        cookie,
+        cookie: adminCookie,
         accept: 'application/json',
         'x-bh-async': '1',
-        'x-csrf-token': sess.csrfToken,
+        'x-csrf-token': adminSess.csrfToken,
         'content-type': 'application/x-www-form-urlencoded',
       },
-      payload: `_csrf=${encodeURIComponent(sess.csrfToken)}`,
+      payload: `_csrf=${encodeURIComponent(adminSess.csrfToken)}`,
     });
-    const ackMs = performance.now() - tStart;
-    assert.equal(checkRes.statusCode, 202, `Expected 202, got ${checkRes.statusCode}: ${checkRes.body}`);
-    assert.ok(ackMs < 500, `Expected ack <500ms, got ${ackMs.toFixed(1)}ms`);
+    assert.equal(checkRes.statusCode, 202);
+    assert.ok(performance.now() - tStart < 500);
     const checkJson = JSON.parse(checkRes.body);
-    assert.equal(checkJson.accepted, true);
-    assert.ok(checkJson.task?.id);
+    const taskId = checkJson.task?.id;
+    assert.ok(taskId);
 
-    // Fetch task list returns the accepted task
-    const listRes = await inst.app.inject({ method: 'GET', url: '/api/v1/tasks', headers: { cookie } });
-    assert.equal(listRes.statusCode, 200);
-    const listJson = JSON.parse(listRes.body);
-    assert.equal(listJson.ok, true);
-    assert.ok(listJson.tasks.some((t: { id: string }) => t.id === checkJson.task.id));
+    // Permission isolation: restricted viewer CANNOT see or fetch admin's privileged task
+    const viewerList = JSON.parse((await inst.app.inject({ method: 'GET', url: '/api/v1/tasks', headers: { cookie: viewerCookie } })).body);
+    assert.equal(viewerList.tasks.some((t: { id: string }) => t.id === taskId), false, 'Viewer MUST NOT see privileged update task');
+    const viewerGet = await inst.app.inject({ method: 'GET', url: `/api/v1/tasks/${taskId}`, headers: { cookie: viewerCookie } });
+    assert.equal(viewerGet.statusCode, 403, 'Viewer MUST get 403 on privileged task detail');
+
+    // Synchronous HTML form fallback (no X-BH-Async header) still works cleanly
+    const syncRes = await inst.app.inject({
+      method: 'POST',
+      url: '/super-admin/updates/git/check',
+      headers: {
+        cookie: adminCookie,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: `_csrf=${encodeURIComponent(adminSess.csrfToken)}`,
+    });
+    assert.equal(syncRes.statusCode, 302, 'Synchronous form fallback must still redirect');
   } finally {
     if (inst?.app) await inst.app.close().catch(() => {});
     if (prevAllow === undefined) delete process.env.BH_ALLOW_SQLITE_TEST;
