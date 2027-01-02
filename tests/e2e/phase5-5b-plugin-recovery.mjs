@@ -58,7 +58,7 @@ function buildSignedPluginZip(workDir, opts) {
     description: `Genuine signed fixture ${pluginId} v${version}`,
     entryPoint: 'dist/index.js',
     minCmsVersion: '1.0.0',
-    maxCmsVersion: '2.0.0',
+    maxCmsVersion: '9.9.9',
     nodeVersion: '>=20.0.0',
     permissions,
     requiresRestart,

@@ -7,7 +7,13 @@ import { cmsAssetUrl } from '../core/release-assets.js';
 import { BoundedTtlMap } from '../core/bounded-cache.js';
 import { resolveCookieOptions } from '../middleware/security.js';
 import { DEFAULT_APP_ID, getPrimaryTenantId, PRIMARY_TENANT_ID } from './bootstrap.js';
-import { getLoadedCompiledPluginMenus, type PluginRegisteredMenu } from './plugin-runtime.js';
+import {
+  getLoadedCompiledPluginMenuGroups,
+  getLoadedCompiledPluginMenus,
+  type PluginRegisteredMenu,
+  type PluginRegisteredMenuGroup,
+} from './plugin-runtime.js';
+import { hasPluginPermission } from './plugin-permissions.js';
 
 export const ACTIVE_TENANT_COOKIE = 'bh_cms_tenant';
 export const ACTIVE_PANEL_COOKIE = 'bh_cms_panel';
@@ -75,6 +81,7 @@ export interface EnterpriseLayoutData {
   authorizedApps: AppLauncherItem[];
   directoryApps: DirectoryAppItem[];
   moduleLinks: Array<{ module_key: string; name: string }>;
+  compiledPluginMenuGroups: PluginRegisteredMenuGroup[];
   compiledPluginMenus: PluginRegisteredMenu[];
   tenantAppMenus: TenantAppMenuItem[];
   activeApp: AppLauncherItem;
@@ -624,6 +631,45 @@ async function buildEnterpriseViewDataInternal(
         })
       : [];
 
+  const scopeMatches = (scope: string) =>
+    effectivePanelMode === 'super_admin'
+      ? scope === 'super_admin' || scope === 'both'
+      : scope === 'tenant_admin' || scope === 'both';
+
+  const canSeeMenuItem = async (pluginId: string, permission?: string) => {
+    if (!permission || session.role === 'super_admin') return true;
+    return await hasPluginPermission(db, {
+      role: session.role,
+      tenantId: tenantInfo.activeTenant.tenant_id,
+      pluginId,
+      permissionCode: permission,
+    }).catch(() => false);
+  };
+
+  const rawGroups = getLoadedCompiledPluginMenuGroups().filter((g) => scopeMatches(g.scope));
+  const compiledPluginMenuGroups: PluginRegisteredMenuGroup[] = [];
+  const groupedPaths = new Set<string>();
+  for (const g of rawGroups) {
+    const visibleItems: PluginRegisteredMenu[] = [];
+    for (const item of g.items) {
+      if (!scopeMatches(item.scope)) continue;
+      if (!(await canSeeMenuItem(item.pluginId, item.permission))) continue;
+      visibleItems.push(item);
+      groupedPaths.add(`${item.pluginId}:${item.path}`);
+    }
+    if (visibleItems.length > 0) {
+      compiledPluginMenuGroups.push({ ...g, items: visibleItems });
+    }
+  }
+
+  const compiledPluginMenus: PluginRegisteredMenu[] = [];
+  for (const m of getLoadedCompiledPluginMenus()) {
+    if (!scopeMatches(m.scope)) continue;
+    if (groupedPaths.has(`${m.pluginId}:${m.path}`)) continue;
+    if (!(await canSeeMenuItem(m.pluginId, m.permission))) continue;
+    compiledPluginMenus.push(m);
+  }
+
   return {
     operatingMode,
     panelMode: effectivePanelMode,
@@ -632,11 +678,8 @@ async function buildEnterpriseViewDataInternal(
     authorizedApps: [singleApp],
     directoryApps,
     moduleLinks,
-    compiledPluginMenus: getLoadedCompiledPluginMenus().filter((m) =>
-      effectivePanelMode === 'super_admin'
-        ? m.scope === 'super_admin' || m.scope === 'both'
-        : m.scope === 'tenant_admin' || m.scope === 'both'
-    ),
+    compiledPluginMenuGroups,
+    compiledPluginMenus,
     tenantAppMenus,
     activeApp: singleApp,
     activeBranding,

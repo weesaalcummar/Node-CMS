@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../core/app-context.js';
 import { requireAuth, requireValidCsrf } from '../middleware/auth-guard.js';
-import { resolveActiveTenant } from './enterprise-context.js';
+import { buildEnterpriseViewData, resolveActiveTenant } from './enterprise-context.js';
 import {
   assertPluginIdAllowed,
   checkPluginDependencies,
@@ -13,8 +13,17 @@ import {
   sortPluginsTopologically,
   verifyInstalledPackage,
 } from './plugin-hardening.js';
-import type { PluginCurrentPointer, PluginPackageService } from './plugin-package-service.js';
+import {
+  RESERVED_ADMIN_MOUNTS,
+  type PluginCurrentPointer,
+  type PluginPackageService,
+} from './plugin-package-service.js';
 import { hasPluginPermission } from './plugin-permissions.js';
+import {
+  CMS_PLUGIN_SDK_VERSION,
+  globalPluginServiceRegistry,
+  type PluginServiceMetadata,
+} from './plugin-service-registry.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 
 export interface PluginRegisteredMenu {
@@ -22,12 +31,38 @@ export interface PluginRegisteredMenu {
   label: string;
   path: string;
   scope: 'super_admin' | 'tenant_admin' | 'both';
+  activeNav?: string;
+  icon?: string;
+  order?: number;
+  permission?: string;
+}
+
+export interface PluginRegisteredMenuGroup {
+  pluginId: string;
+  id: string;
+  label: string;
+  icon?: string;
+  order: number;
+  scope: 'super_admin' | 'tenant_admin' | 'both';
+  routePrefix?: string;
+  defaultExpanded?: boolean;
+  items: PluginRegisteredMenu[];
+}
+
+export interface PluginAdminViewOptions {
+  title: string;
+  topbarTitle?: string;
+  activeNav?: string;
+  heading?: string;
+  breadcrumbs?: Array<{ label: string; href?: string }>;
+  bodyHtml: string;
 }
 
 export interface PluginSdkContext {
-  readonly sdkVersion: '1.0';
+  readonly sdkVersion: '1.1';
   readonly pluginId: string;
   readonly version: string;
+  readonly adminBasePath: string;
   readonly db: () => ReturnType<AppContext['dbManager']['get']>;
   readonly logger: AppContext['logger'];
   readonly audit: AppContext['audit'];
@@ -36,15 +71,56 @@ export interface PluginSdkContext {
   readonly requireCsrf: (req: FastifyRequest, token: string) => void;
   readonly resolveTenant: (req: FastifyRequest) => ReturnType<typeof resolveActiveTenant>;
   readonly hasPermission: (req: FastifyRequest, permissionCode: string) => Promise<boolean>;
+  readonly hasPluginPermission: (req: FastifyRequest, permissionCode: string) => Promise<boolean>;
   readonly requirePermission: (req: FastifyRequest, reply: FastifyReply, permissionCode: string) => Promise<boolean>;
+  readonly registerService: <T>(
+    name: string,
+    version: string,
+    implementation: T,
+    description?: string
+  ) => PluginServiceMetadata;
+  readonly getService: <T = unknown>(name: string, requiredVersionRange?: string) => T | null;
+  readonly hasService: (name: string, requiredVersionRange?: string) => boolean;
   readonly registerRoute: (
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     routePath: string,
     handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown
   ) => void;
-  readonly registerMenu: (menu: { label: string; path: string; scope?: 'super_admin' | 'tenant_admin' | 'both' }) => void;
+  readonly registerAdminRoute: (
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    routePath: string,
+    handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown
+  ) => void;
+  readonly registerMenu: (menu: {
+    label: string;
+    path: string;
+    scope?: 'super_admin' | 'tenant_admin' | 'both';
+    activeNav?: string;
+    icon?: string;
+    order?: number;
+    permission?: string;
+  }) => void;
+  readonly registerMenuGroup: (group: {
+    id: string;
+    label: string;
+    icon?: string;
+    order?: number;
+    scope?: 'super_admin' | 'tenant_admin' | 'both';
+    routePrefix?: string;
+    defaultExpanded?: boolean;
+    items: Array<{
+      label: string;
+      path: string;
+      scope?: 'super_admin' | 'tenant_admin' | 'both';
+      activeNav?: string;
+      icon?: string;
+      order?: number;
+      permission?: string;
+    }>;
+  }) => void;
   readonly onCleanup: (fn: () => Promise<void> | void) => void;
   readonly renderPage: (reply: FastifyReply, title: string, bodyHtml: string) => FastifyReply;
+  readonly renderAdminView: (req: FastifyRequest, reply: FastifyReply, options: PluginAdminViewOptions) => Promise<FastifyReply>;
 }
 
 export interface LoadedCompiledPlugin {
@@ -58,6 +134,7 @@ export interface LoadedCompiledPlugin {
   loadedAt: string;
   initDurationMs: number;
   menus: PluginRegisteredMenu[];
+  menuGroups?: PluginRegisteredMenuGroup[];
 }
 
 const loadedPluginsRegistry = new Map<string, LoadedCompiledPlugin>();
@@ -68,6 +145,16 @@ export function getLoadedCompiledPlugins(): LoadedCompiledPlugin[] {
   return Array.from(loadedPluginsRegistry.values());
 }
 
+export function getLoadedCompiledPluginMenuGroups(): PluginRegisteredMenuGroup[] {
+  const out: PluginRegisteredMenuGroup[] = [];
+  for (const p of loadedPluginsRegistry.values()) {
+    if (p.status === 'active' && p.menuGroups?.length) {
+      out.push(...p.menuGroups);
+    }
+  }
+  return out.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+}
+
 export function getLoadedCompiledPluginMenus(): PluginRegisteredMenu[] {
   const out: PluginRegisteredMenu[] = [];
   for (const p of loadedPluginsRegistry.values()) {
@@ -75,7 +162,7 @@ export function getLoadedCompiledPluginMenus(): PluginRegisteredMenu[] {
       out.push(...p.menus);
     }
   }
-  return out;
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.label.localeCompare(b.label));
 }
 
 export async function runPluginCleanups(): Promise<void> {
@@ -87,6 +174,7 @@ export async function runPluginCleanups(): Promise<void> {
       // swallow cleanup errors so shutdown completes reliably
     }
   }
+  globalPluginServiceRegistry.clear();
 }
 
 function escapeHtml(raw: string): string {
@@ -217,6 +305,8 @@ async function loadSingleCompiledPlugin(
   const releaseDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.activeVersion);
 
   const fail = async (reason: string, name = ptr.pluginId): Promise<LoadedCompiledPlugin> => {
+    // Clear any stale services owned by this plugin before (re)loading
+    globalPluginServiceRegistry.unregisterByOwner(ptr.pluginId);
     // Automatic recovery: if a previous working release exists on disk, restore it + DB snapshot & reload!
     if (ptr.previousVersion && ptr.previousVersion !== ptr.activeVersion) {
       const prevDir = resolveConfinedPath(path.join(pluginRoot, 'releases'), ptr.previousVersion);
@@ -291,6 +381,20 @@ async function loadSingleCompiledPlugin(
     }
     const manifest = verification.manifest;
 
+    // Validate optional SDK version requirement before initializing plugin code
+    if (manifest.sdkVersion) {
+      const semverMod = await import('semver');
+      if (!semverMod.default.satisfies(CMS_PLUGIN_SDK_VERSION, manifest.sdkVersion)) {
+        return await fail(
+          `Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v${CMS_PLUGIN_SDK_VERSION}).`,
+          manifest.name
+        );
+      }
+    }
+
+    // Clear any stale services previously registered by this plugin before re-registering
+    globalPluginServiceRegistry.unregisterByOwner(manifest.pluginId);
+
     // Dependency validation before loading
     const depCheck = checkPluginDependencies(pkgService, manifest);
     if (!depCheck.ok) {
@@ -298,9 +402,14 @@ async function loadSingleCompiledPlugin(
     }
 
     const entryPath = resolveConfinedPath(releaseDir, manifest.entryPoint);
+    const adminMount = manifest.adminMount && !RESERVED_ADMIN_MOUNTS.has(manifest.adminMount)
+      ? manifest.adminMount
+      : manifest.pluginId;
     const allowedAppPrefix = `/app/${manifest.pluginId}`;
+    const allowedAdminPrefix = `/admin/${adminMount}`;
     const allowedApiPrefix = `/api/v1/plugins/${manifest.pluginId}`;
     const menus: PluginRegisteredMenu[] = [];
+    const menuGroups: PluginRegisteredMenuGroup[] = [];
     const pendingRoutes: Array<{
       method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
       url: string;
@@ -310,10 +419,35 @@ async function loadSingleCompiledPlugin(
     const pendingRouteKeys = new Set<string>();
     const safeTablePrefix = manifest.pluginId.replace(/[^a-z0-9]/g, '_').slice(0, 20);
 
+    const queuePluginRoute = (
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      routePath: string,
+      handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown,
+      adminOnly: boolean
+    ) => {
+      const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
+      const inAppScope = normalized === allowedAppPrefix || normalized.startsWith(`${allowedAppPrefix}/`);
+      const inAdminScope = normalized === allowedAdminPrefix || normalized.startsWith(`${allowedAdminPrefix}/`);
+      const inApiScope = normalized === allowedApiPrefix || normalized.startsWith(`${allowedApiPrefix}/`);
+      const allowed = adminOnly ? (inAdminScope || inApiScope) : (inAppScope || inAdminScope || inApiScope);
+      if (!allowed) {
+        throw new Error(
+          `Plugin ${manifest.pluginId} attempted to register disallowed route "${normalized}". Allowed prefixes: ${allowedAppPrefix}, ${allowedAdminPrefix}, ${allowedApiPrefix}.`
+        );
+      }
+      const routeKey = `${method}:${normalized}`;
+      if (registeredRouteKeys.has(routeKey) || pendingRouteKeys.has(routeKey)) {
+        throw new Error(`Duplicate plugin route registration: ${routeKey}`);
+      }
+      pendingRouteKeys.add(routeKey);
+      pendingRoutes.push({ method, url: normalized, routeKey, handler });
+    };
+
     const sdk: PluginSdkContext = {
-      sdkVersion: '1.0',
+      sdkVersion: '1.1',
       pluginId: manifest.pluginId,
       version: manifest.version,
+      adminBasePath: allowedAdminPrefix,
       db: () => ctx.dbManager.get(),
       logger: ctx.logger,
       audit: ctx.audit,
@@ -334,6 +468,28 @@ async function loadSingleCompiledPlugin(
           permissionCode,
         });
       },
+      hasPluginPermission: async (req, permissionCode) => {
+        if (!req.cmsSession) return false;
+        const { activeTenant } = await resolveActiveTenant(req, ctx);
+        return await hasPluginPermission(ctx.dbManager.get(), {
+          role: req.cmsSession.role,
+          tenantId: activeTenant.tenant_id,
+          pluginId: manifest.pluginId,
+          permissionCode,
+        });
+      },
+      registerService: (name, version, implementation, description) =>
+        globalPluginServiceRegistry.register({
+          ownerPluginId: manifest.pluginId,
+          name,
+          version,
+          implementation,
+          description,
+        }),
+      getService: (name, requiredVersionRange) =>
+        globalPluginServiceRegistry.get(name, requiredVersionRange),
+      hasService: (name, requiredVersionRange) =>
+        globalPluginServiceRegistry.has(name, requiredVersionRange),
       requirePermission: async (req, reply, permissionCode) => {
         if (!requireAuth(req, reply, ctx)) return false;
         const { activeTenant } = await resolveActiveTenant(req, ctx);
@@ -354,31 +510,43 @@ async function loadSingleCompiledPlugin(
       onCleanup: (fn) => {
         cleanupCallbacks.push({ pluginId: manifest.pluginId, fn });
       },
-      registerRoute: (method, routePath, handler) => {
-        const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
-        const inAllowedScope =
-          normalized === allowedAppPrefix ||
-          normalized.startsWith(`${allowedAppPrefix}/`) ||
-          normalized === allowedApiPrefix ||
-          normalized.startsWith(`${allowedApiPrefix}/`);
-        if (!inAllowedScope) {
-          throw new Error(
-            `Plugin ${manifest.pluginId} attempted to register disallowed route "${normalized}". Allowed prefixes: ${allowedAppPrefix}, ${allowedApiPrefix}.`
-          );
-        }
-        const routeKey = `${method}:${normalized}`;
-        if (registeredRouteKeys.has(routeKey) || pendingRouteKeys.has(routeKey)) {
-          throw new Error(`Duplicate plugin route registration: ${routeKey}`);
-        }
-        pendingRouteKeys.add(routeKey);
-        pendingRoutes.push({ method, url: normalized, routeKey, handler });
-      },
+      registerRoute: (method, routePath, handler) => queuePluginRoute(method, routePath, handler, false),
+      registerAdminRoute: (method, routePath, handler) => queuePluginRoute(method, routePath, handler, true),
       registerMenu: (menu) => {
         menus.push({
           pluginId: manifest.pluginId,
           label: menu.label,
           path: menu.path,
           scope: menu.scope || 'tenant_admin',
+          ...(menu.activeNav ? { activeNav: menu.activeNav } : {}),
+          ...(menu.icon ? { icon: menu.icon } : {}),
+          ...(typeof menu.order === 'number' ? { order: menu.order } : {}),
+          ...(menu.permission ? { permission: menu.permission } : {}),
+        });
+      },
+      registerMenuGroup: (group) => {
+        const items = (group.items || [])
+          .map((item) => ({
+            pluginId: manifest.pluginId,
+            label: item.label,
+            path: item.path,
+            scope: item.scope || group.scope || 'tenant_admin',
+            ...(item.activeNav ? { activeNav: item.activeNav } : {}),
+            ...(item.icon ? { icon: item.icon } : {}),
+            ...(typeof item.order === 'number' ? { order: item.order } : {}),
+            ...(item.permission ? { permission: item.permission } : {}),
+          }))
+          .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.label.localeCompare(b.label));
+        menuGroups.push({
+          pluginId: manifest.pluginId,
+          id: group.id || manifest.pluginId,
+          label: group.label || manifest.name,
+          ...(group.icon ? { icon: group.icon } : {}),
+          order: typeof group.order === 'number' ? group.order : 100,
+          scope: group.scope || 'tenant_admin',
+          ...(group.routePrefix ? { routePrefix: group.routePrefix } : {}),
+          defaultExpanded: Boolean(group.defaultExpanded),
+          items,
         });
       },
       renderPage: (reply, title, bodyHtml) => {
@@ -386,6 +554,19 @@ async function loadSingleCompiledPlugin(
         const safeVer = escapeHtml(manifest.version);
         const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle} · BasketHunt Plugin</title><style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f8fafc;color:#0f172a}.top{background:#111318;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}.top a{color:#ff8a21;text-decoration:none;font-size:13px;font-weight:600}.badge{background:rgba(255,107,0,.18);color:#ff9b52;border:1px solid rgba(255,107,0,.4);padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}.wrap{max-width:960px;margin:24px auto;padding:0 20px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px;margin-bottom:16px}table{width:100%;border-collapse:collapse}th,td{padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}input,button{font-size:13px;padding:7px 10px;border-radius:6px;border:1px solid #cbd5e1}button.pri{background:#ff6b00;color:#fff;border-color:#ff6b00;cursor:pointer}button.dng{background:#ef4444;color:#fff;border-color:#ef4444;cursor:pointer}</style></head><body><div class="top"><div><strong>${safeTitle}</strong> <span class="badge">v${safeVer}</span></div><div><a href="/super-admin/plugins">← Plugin Center</a></div></div><div class="wrap">${bodyHtml}</div></body></html>`;
         return reply.type('text/html; charset=utf-8').send(page);
+      },
+      renderAdminView: async (req, reply, options) => {
+        const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+        return reply.view('enterprise/plugin-host.njk', {
+          ...enterprise,
+          session: req.cmsSession,
+          title: options.title,
+          topbarTitle: options.topbarTitle || options.title,
+          activeNav: options.activeNav || `plugin-${manifest.pluginId}`,
+          heading: options.heading || '',
+          breadcrumbs: options.breadcrumbs || [],
+          bodyHtml: options.bodyHtml,
+        });
       },
     };
 
@@ -455,14 +636,23 @@ async function loadSingleCompiledPlugin(
       }
     }
 
-    if (menus.length === 0 && manifest.menus.length > 0) {
+    if (menus.length === 0 && menuGroups.length === 0 && manifest.menus.length > 0) {
       for (const m of manifest.menus) {
-        menus.push({ pluginId: manifest.pluginId, label: m.label, path: m.path, scope: m.scope });
+        menus.push({
+          pluginId: manifest.pluginId,
+          label: m.label,
+          path: m.path,
+          scope: m.scope,
+          ...(m.activeNav ? { activeNav: m.activeNav } : {}),
+          ...(m.icon ? { icon: m.icon } : {}),
+          ...(typeof m.order === 'number' ? { order: m.order } : {}),
+          ...(m.permission ? { permission: m.permission } : {}),
+        });
       }
     }
 
     const initDurationMs = Date.now() - startedAt;
-    ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menus.length} menu(s), ${initDurationMs}ms)`);
+    ctx.logger.info('plugins', `Loaded compiled plugin ${manifest.pluginId} v${manifest.version} (${menuGroups.length} group(s), ${menus.length} menu(s), ${initDurationMs}ms)`);
     return {
       pluginId: manifest.pluginId,
       name: manifest.name,
@@ -473,6 +663,7 @@ async function loadSingleCompiledPlugin(
       loadedAt: new Date().toISOString(),
       initDurationMs,
       menus,
+      menuGroups,
     };
   } catch (err) {
     return await fail(err instanceof Error ? err.message : String(err));

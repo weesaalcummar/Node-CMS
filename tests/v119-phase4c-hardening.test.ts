@@ -153,7 +153,7 @@ async function runPhase4CHardeningSuite(db: DatabaseAdapter, workDir: string): P
     keyId: pub.key_id,
     privateKeyPem: privPem,
     minCmsVersion: '1.0.0',
-    maxCmsVersion: '2.0.0',
+    maxCmsVersion: '9.9.9',
   });
   await createSignedZip({
     outPath: depZip,
@@ -194,7 +194,7 @@ async function runPhase4CHardeningSuite(db: DatabaseAdapter, workDir: string): P
 
   // 7. CMS version compatibility check
   assert.equal(checkCmsCompatibility(svc, '1.1.9').compatible, true);
-  assert.equal(checkCmsCompatibility(svc, '3.0.0').compatible, false);
+  assert.equal(checkCmsCompatibility(svc, '10.0.0').compatible, false);
 
   // 8. Complete installed-package verification catches tampering on NON-entry file & unlisted file
   const okCheck = await verifyInstalledPackage(svc, db, 'bh-base-plugin');

@@ -34,6 +34,25 @@
 
     <nav class="bh-nav">
       {% if panelMode == 'tenant_admin' %}
+      {% if compiledPluginMenuGroups and compiledPluginMenuGroups.length %}
+      {% for pg in compiledPluginMenuGroups %}
+      {% set pgKey = 'pg-' + pg.id %}
+      {% set pgHasActive = false %}
+      {% for pm in pg.items %}{% if pm.activeNav and activeNav == pm.activeNav %}{% set pgHasActive = true %}{% endif %}{% endfor %}
+      <div class="bh-nav-group {% if pgHasActive or pg.defaultExpanded %}is-expanded{% endif %}" :class="{ 'is-expanded': {{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps' }">
+        <button type="button" class="bh-nav-group-head {% if pgHasActive or pg.defaultExpanded %}open{% endif %}" title="{{ pg.label }}" @click="toggleGroup('{{ pgKey }}')" :aria-expanded="{{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps'" :class="{ open: {{ 'true' if pgHasActive else 'false' }} || openGroup === '{{ pgKey }}' || openGroup === 'tenant' || openGroup === 'apps' }">
+          <span class="bh-nav-group-icon">{{ icon(pg.icon or 'puzzle') }}</span>
+          <span class="bh-nav-group-label">{{ pg.label }}</span>
+          <span class="bh-nav-group-caret">{{ icon('chevron-down') }}</span>
+        </button>
+        <div class="bh-nav-group-items">
+          {% for pm in pg.items %}
+          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link {% if pm.activeNav and activeNav == pm.activeNav %}active{% endif %}">{{ icon(pm.icon or 'puzzle') }}<span>{{ pm.label }}</span></a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      {% endif %}
       {% if compiledPluginMenus and compiledPluginMenus.length %}
       <div class="bh-nav-group is-expanded" :class="{ 'is-expanded': openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
         <button type="button" class="bh-nav-group-head open" title="Installed Applications" @click="toggleGroup('apps')" :aria-expanded="openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant'" :class="{ open: openGroup === 'apps' || openGroup === 'compiled-plugins' || openGroup === 'tenant' }">
@@ -43,7 +62,7 @@
         </button>
         <div class="bh-nav-group-items">
           {% for pm in compiledPluginMenus %}
-          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link">{{ icon('puzzle') }}<span>{{ pm.label }}</span></a>
+          <a href="{{ pm.path }}" title="{{ pm.label }}" class="bh-nav-link {% if pm.activeNav and activeNav == pm.activeNav %}active{% endif %}">{{ icon(pm.icon or 'puzzle') }}<span>{{ pm.label }}</span></a>
           {% endfor %}
         </div>
       </div>
