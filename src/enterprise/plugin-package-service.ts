@@ -10,6 +10,28 @@ import { formatFingerprint, parseAndValidateEd25519PublicKey } from '../updater/
 import { extractAndValidateZip } from '../updater/zip-validator.js';
 import { atomicWriteJson, readJsonIfExists, removeDirectorySafe, resolveConfinedPath } from '../utilities/fs-safe.js';
 
+export const RESERVED_ADMIN_MOUNTS = new Set([
+  'users',
+  'branding',
+  'ip-security',
+  'audit',
+  'settings',
+  'login',
+  'logout',
+  'profile',
+  'api',
+  'plugins',
+  'updates',
+  'migrations',
+  'tenants',
+  'modules',
+  'themes',
+  'security',
+  'media',
+  'storage',
+  'webhooks',
+]);
+
 export const PluginManifestSchema = z.object({
   schemaVersion: z.literal('1.0'),
   pluginId: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/, 'pluginId must be lowercase alphanumeric/hyphens (3-64 chars)'),
@@ -18,6 +40,11 @@ export const PluginManifestSchema = z.object({
   publisherId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, 'publisherId must be lowercase alphanumeric/hyphens'),
   description: z.string().min(5).max(500),
   entryPoint: z.string().regex(/^dist\/[a-zA-Z0-9._/-]+\.js$/, 'entryPoint must be a compiled JS file under dist/'),
+  adminMount: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{1,31}$/, 'adminMount must be lowercase alphanumeric/hyphens (2-32 chars)')
+    .refine((m) => !RESERVED_ADMIN_MOUNTS.has(m), 'adminMount conflicts with a reserved core /admin route')
+    .optional(),
   minCmsVersion: z.string().refine((v) => Boolean(semver.valid(v)), 'minCmsVersion must be valid SemVer').default('1.0.0'),
   maxCmsVersion: z.string().refine((v) => Boolean(semver.valid(v)), 'maxCmsVersion must be valid SemVer').optional(),
   nodeVersion: z.string().min(1).max(32).default('>=20.0.0'),
@@ -36,11 +63,22 @@ export const PluginManifestSchema = z.object({
     .array(
       z.object({
         label: z.string().min(1).max(48),
-        path: z.string().regex(/^\/app\/[a-z0-9-]+(?:\/[a-z0-9._/-]*)?$/),
+        path: z
+          .string()
+          .regex(/^\/(?:app|admin)\/[a-z0-9-]+(?:\/[a-z0-9._/-]*)?$/, 'menu path must start with /app/<slug> or /admin/<mount>')
+          .refine((p) => {
+            if (!p.startsWith('/admin/')) return true;
+            const mount = p.slice('/admin/'.length).split('/')[0] || '';
+            return Boolean(mount) && !RESERVED_ADMIN_MOUNTS.has(mount);
+          }, 'menu path conflicts with a reserved core /admin route'),
         scope: z.enum(['super_admin', 'tenant_admin', 'both']).default('tenant_admin'),
+        activeNav: z.string().min(1).max(64).optional(),
+        icon: z.string().min(1).max(32).optional(),
+        order: z.number().finite().min(0).max(10000).optional(),
+        permission: z.string().min(1).max(96).optional(),
       })
     )
-    .max(10)
+    .max(25)
     .default([]),
 });
 
