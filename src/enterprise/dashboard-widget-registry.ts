@@ -114,6 +114,13 @@ export interface DashboardWidgetRegistration {
   deepLink?: string;
   contractVersion?: string;
   allowChartSwitch?: boolean;
+  alternativeTypes?: DashboardWidgetType[];
+  supportedFilters?: string[];
+  minSize?: DashboardWidgetSize;
+  maxSize?: DashboardWidgetSize;
+  eventSubscriptions?: string[];
+  exportCapabilities?: Array<'csv' | 'png' | 'svg' | 'xlsx' | 'pdf'>;
+  emptyState?: { title: string; description?: string; actionLabel?: string; actionHref?: string };
   provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
 }
 
@@ -138,6 +145,13 @@ export interface RegisteredDashboardWidget {
   readonly deepLink: string | null;
   readonly contractVersion: string;
   readonly allowChartSwitch: boolean;
+  readonly alternativeTypes: DashboardWidgetType[];
+  readonly supportedFilters: string[];
+  readonly minSize: DashboardWidgetSize;
+  readonly maxSize: DashboardWidgetSize;
+  readonly eventSubscriptions: string[];
+  readonly exportCapabilities: Array<'csv' | 'png' | 'svg' | 'xlsx' | 'pdf'>;
+  readonly emptyState: { title: string; description?: string; actionLabel?: string; actionHref?: string } | null;
   readonly registeredAt: string;
   readonly provider: (context: DashboardWidgetProviderContext) => Promise<unknown> | unknown;
 }
@@ -524,6 +538,28 @@ export class DashboardWidgetRegistry {
       deepLink: isSafeDeepLink(params.widget.deepLink) || null,
       contractVersion: clampStr(params.widget.contractVersion || '1.2.0', 24),
       allowChartSwitch: params.widget.allowChartSwitch !== false,
+      alternativeTypes: Array.isArray(params.widget.alternativeTypes)
+        ? params.widget.alternativeTypes.filter((t): t is DashboardWidgetType => DASHBOARD_WIDGET_TYPES.includes(t))
+        : [],
+      supportedFilters: Array.isArray(params.widget.supportedFilters)
+        ? params.widget.supportedFilters.slice(0, 12).map((f) => clampStr(f, 32))
+        : ['dateRange'],
+      minSize: params.widget.minSize && DASHBOARD_WIDGET_SIZES.includes(params.widget.minSize) ? params.widget.minSize : 'small',
+      maxSize: params.widget.maxSize && DASHBOARD_WIDGET_SIZES.includes(params.widget.maxSize) ? params.widget.maxSize : 'full',
+      eventSubscriptions: Array.isArray(params.widget.eventSubscriptions)
+        ? params.widget.eventSubscriptions.slice(0, 16).map((e) => clampStr(e, 64).toLowerCase())
+        : [],
+      exportCapabilities: Array.isArray(params.widget.exportCapabilities)
+        ? params.widget.exportCapabilities.filter((c) => ['csv', 'png', 'svg', 'xlsx', 'pdf'].includes(c))
+        : ['csv', 'png'],
+      emptyState: params.widget.emptyState
+        ? {
+            title: clampStr(params.widget.emptyState.title, 80),
+            description: params.widget.emptyState.description ? clampStr(params.widget.emptyState.description, 160) : undefined,
+            actionLabel: params.widget.emptyState.actionLabel ? clampStr(params.widget.emptyState.actionLabel, 40) : undefined,
+            actionHref: isSafeDeepLink(params.widget.emptyState.actionHref),
+          }
+        : null,
       registeredAt: new Date().toISOString(),
       provider: params.widget.provider,
     };
@@ -714,6 +750,18 @@ export class DashboardWidgetRegistry {
       runPromise.finally(() => this.inflight.delete(cacheKey));
     }
     return runPromise;
+  }
+
+  public emitEvent(eventName: string): number {
+    const normalized = String(eventName || '').trim().toLowerCase();
+    if (!normalized) return 0;
+    let invalidated = 0;
+    for (const w of this.widgets.values()) {
+      if (w.eventSubscriptions.includes(normalized)) {
+        invalidated += this.invalidateCache(w.ownerPluginId, w.widgetId);
+      }
+    }
+    return invalidated;
   }
 
   public clearAll(): void {
