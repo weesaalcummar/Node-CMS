@@ -512,7 +512,7 @@ test('Restart persistence, custom login branding (no moon toggle), OIDC SSO + ro
       headers: { cookie: buildCookieHeader(oidcJar) },
     });
     assert.equal(oidcCb.statusCode, 302);
-    assert.equal(oidcCb.headers.location, '/admin/users');
+    assert.equal(oidcCb.headers.location, '/admin');
     updateJar(oidcJar, oidcCb.headers['set-cookie']);
     assert.ok(oidcJar[SESSION_COOKIE_NAME], 'OIDC callback must issue an authenticated CMS session cookie');
 

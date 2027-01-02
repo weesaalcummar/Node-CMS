@@ -331,15 +331,14 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.ok(sessionCsrf);
 
     // Tenant Admin cleanup assertions:
-    // - /tenant redirects to /admin/users
+    // - /admin returns HTTP 200 (modular Admin Center Dashboard)
     // - /admin/application, /admin/usage, and /admin/media are completely removed (404)
     const tenantRootRedirect = await app.inject({
       method: 'GET',
       url: '/admin',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessionCookie}` },
     });
-    assert.equal(tenantRootRedirect.statusCode, 302);
-    assert.equal(tenantRootRedirect.headers.location, '/admin/users');
+    assert.equal(tenantRootRedirect.statusCode, 200);
 
     for (const removedTenantRoute of ['/admin/application', '/admin/usage', '/admin/media']) {
       const removedRes = await app.inject({
@@ -570,7 +569,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }).toString(),
     });
     assert.equal(loginBPost.statusCode, 302);
-    assert.equal(loginBPost.headers.location, '/admin/users');
+    assert.equal(loginBPost.headers.location, '/admin');
     const sessionCookieB = extractCookieValue(loginBPost.headers['set-cookie'], SESSION_COOKIE_NAME)!;
     const tenantBPage = await app.inject({
       method: 'GET',
@@ -738,7 +737,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
     assert.match(blockedLoginPost.body, /IP Address Not Allowed/);
     assert.equal(Boolean(extractCookieValue(blockedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME)), false);
 
-    // Allowed static IP login succeeds and redirects to /admin/users
+    // Allowed static IP login succeeds and redirects to /admin
     const allowedLoginGet = await app.inject({ method: 'GET', url: '/login' });
     const allowedLoginCsrf = extractCookieValue(allowedLoginGet.headers['set-cookie'], CSRF_COOKIE_NAME)!;
     const allowedLoginPost = await app.inject({
@@ -756,7 +755,7 @@ test('Enterprise CMS routes, views, vault, jobs, cache isolation, module gates, 
       }).toString(),
     });
     assert.equal(allowedLoginPost.statusCode, 302);
-    assert.equal(allowedLoginPost.headers.location, '/admin/users');
+    assert.equal(allowedLoginPost.headers.location, '/admin');
     assert.ok(extractCookieValue(allowedLoginPost.headers['set-cookie'], SESSION_COOKIE_NAME));
 
     const addVpnRes = await app.inject({

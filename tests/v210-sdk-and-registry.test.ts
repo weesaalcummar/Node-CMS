@@ -125,7 +125,7 @@ describe('v2.1.0 SDK v1.1, service registry & official starter plugin', () => {
     const removed = reg.unregisterByOwner('plugin-a');
     assert.deepEqual(removed, ['vendor.items']);
     assert.equal(reg.has('vendor.items'), false);
-    assert.equal(CMS_PLUGIN_SDK_VERSION, '1.1.0');
+    assert.equal(CMS_PLUGIN_SDK_VERSION, '1.2.0');
   });
 
   it('builds official starter plugin ZIP, rejects incompatible sdkVersion, installs & renders natively', async () => {

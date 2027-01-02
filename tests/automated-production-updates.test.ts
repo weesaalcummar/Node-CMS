@@ -401,8 +401,8 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.ok(failedState.downloadError && failedState.downloadError.includes('validating metadata failed'));
     assert.equal(fs.readdirSync(ctx.paths.releasesRoot).length, 1, 'Failed staging must not leave partial dirs');
 
-    // Fix v2.2.0 build and stage + activate
-    writeBuild('2.2.0', false);
+    // Fix v2.3.0 build and stage + activate
+    writeBuild('2.3.0', false);
     execFileSync('git', ['push', 'origin', 'production'], { cwd: workDir });
     const v110Sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir, encoding: 'utf8' }).trim();
 
@@ -411,7 +411,7 @@ test('GitReleaseService surfaces sanitized downloadError, cleans partial staging
     assert.equal(checkRes.availableCommitSha, v110Sha);
 
     const staged = await ctx.gitReleaseService.downloadAndStageUpdate({ skipNpmInstall: true, actor: 'owner@upgrade.test' });
-    assert.equal(staged.version, '2.2.0');
+    assert.equal(staged.version, '2.3.0');
     const manifestPath = path.join(ctx.paths.releasesRoot, staged.releaseId, 'release-metadata.json');
     const savedManifest = fs.readFileSync(manifestPath, 'utf8');
     fs.unlinkSync(manifestPath);
