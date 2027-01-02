@@ -384,7 +384,10 @@ async function loadSingleCompiledPlugin(
     // Validate optional SDK version requirement before initializing plugin code
     if (manifest.sdkVersion) {
       const semverMod = await import('semver');
-      if (!semverMod.default.satisfies(CMS_PLUGIN_SDK_VERSION, manifest.sdkVersion)) {
+      const sdkRange = /^\d+\.\d+$/.test(manifest.sdkVersion.trim())
+        ? `^${manifest.sdkVersion.trim()}.0`
+        : manifest.sdkVersion;
+      if (!semverMod.default.satisfies(CMS_PLUGIN_SDK_VERSION, sdkRange)) {
         return await fail(
           `Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v${CMS_PLUGIN_SDK_VERSION}).`,
           manifest.name

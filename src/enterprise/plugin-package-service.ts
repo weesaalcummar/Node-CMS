@@ -308,8 +308,13 @@ export class PluginPackageService {
       if (manifest.maxCmsVersion && semver.gt(CMS_VERSION, manifest.maxCmsVersion)) {
         throw new Error(`Plugin supports CMS <= v${manifest.maxCmsVersion} (running v${CMS_VERSION}).`);
       }
-      if (manifest.sdkVersion && !semver.satisfies('1.1.0', manifest.sdkVersion)) {
-        throw new Error(`Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v1.1.0).`);
+      if (manifest.sdkVersion) {
+        const sdkRange = /^\d+\.\d+$/.test(manifest.sdkVersion.trim())
+          ? `^${manifest.sdkVersion.trim()}.0`
+          : manifest.sdkVersion;
+        if (!semver.satisfies('1.1.0', sdkRange)) {
+          throw new Error(`Plugin requires Plugin SDK ${manifest.sdkVersion} (CMS provides SDK v1.1.0).`);
+        }
       }
       if (!semver.satisfies(process.version, manifest.nodeVersion)) {
         throw new Error(`Plugin requires Node.js ${manifest.nodeVersion} (running ${process.version}).`);
