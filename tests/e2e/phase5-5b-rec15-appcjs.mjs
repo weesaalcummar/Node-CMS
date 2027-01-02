@@ -307,7 +307,7 @@ async function run() {
       await page.fill('input[name="password"]', adminPass);
       await Promise.all([page.waitForURL('**/super-admin**', { timeout: 20000 }), page.locator('button[type="submit"]').click()]);
 
-      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'networkidle' });
+      await page.goto(`${baseUrl}/super-admin/updates`, { waitUntil: 'domcontentloaded' });
       const csrf = await page.getAttribute('meta[name="csrf-token"]', 'content');
       const recRes = await page.request.post(`${baseUrl}/super-admin/updates/backups/recover-restore`, {
         headers: { Origin: baseUrl, Accept: 'application/json' },
