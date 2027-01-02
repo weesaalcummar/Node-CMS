@@ -1,0 +1,15 @@
+{
+  "version": "2.1.0",
+  "releaseDate": "2027-01-02",
+  "channel": "stable",
+  "minCompatibleVersion": "1.0.0",
+  "cumulativeUpgradeSupported": true,
+  "title": "Admin Center Sidebar Ordering — Application Admin Always Last",
+  "highlights": [
+    "Always renders the Application Admin menu group last in the Admin Center (tenant_admin) sidebar, immediately after all dynamically registered plugin menus and before Back to Super Admin.",
+    "Preserves existing plugin ordering, permissions, icons, active states, collapsed states, responsive behaviour, and leaves the Super Admin sidebar unchanged.",
+    "Preserves all v2.0.0 functionality including optional plugin signatures and TOTP QR code setup modal."
+  ],
+  "breakingChanges": [],
+  "databaseMigrations": []
+}
