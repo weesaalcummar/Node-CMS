@@ -1,0 +1,9 @@
+# BasketHunt Enterprise CMS — Changelog
+
+## v2.1.1 (2027-01-02) — Non-Blocking UI & Background Task Processing
+- **Shared Persistent Background Task System (`src/services/background-task-service.ts`):** File-backed atomic JSON store (`private/state/background-tasks.json`) with immediate async acknowledgement (`<50ms`), `idempotencyKey` deduplication, real progress/bytes/stage tracking (never fake percentages), `AbortController` cancellation, retry handlers, restart recovery, and audit logging. Zero Redis/PM2/cron required.
+- **Background Task REST API (`src/routes/task-routes.ts`):** Added `/api/v1/tasks`, `/api/v1/tasks/:taskId`, `/api/v1/tasks/:taskId/cancel`, `/api/v1/tasks/:taskId/retry`, and `/api/v1/tasks/clear-completed` with authentication, CSRF, and per-task RBAC filtering.
+- **Global Topbar Background Activity Indicator:** Compact indicator in `views/layouts/admin.njk` + `public/assets/js/background-tasks.js` + CSS spinner (`#FF6B00`), displaying active/failed counts, real progress bars, Retry/Cancel/Clear done actions, and smart visibility-aware polling (`2s` active / `15s` idle).
+- **Non-Blocking Update Center (`src/updater/updater-routes.ts`, `views/updates/index.njk`):** Added `202 Accepted` async execution (`X-BH-Async: 1`) for Check for Updates, Download & Verify Release ZIP, and Create Backup with instant button spinner, duplicate-click prevention, live inline status bar, and zero full-page reloads. Preserved 100% backward compatibility with normal HTML form POSTs.
+- **Plugin SDK v1.1.1 Additions (`src/enterprise/plugin-runtime.ts`):** Added `startBackgroundTask()`, `getBackgroundTask()`, and `listBackgroundTasks()` (owner-namespaced, backward compatible with SDK `1.0` and `1.1`). Documented in `docs/PLUGIN-SDK-v1.1.md`.
+- **Tests:** Added `tests/v211-background-tasks.test.ts` covering immediate ack, deduplication, progress, restart recovery, retry, RBAC, and `202 Accepted` Update Center responses.

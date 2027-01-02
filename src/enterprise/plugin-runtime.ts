@@ -24,6 +24,10 @@ import {
   globalPluginServiceRegistry,
   type PluginServiceMetadata,
 } from './plugin-service-registry.js';
+import type {
+  BackgroundTaskRecord,
+  StartBackgroundTaskInput,
+} from '../services/background-task-service.js';
 import { resolveConfinedPath } from '../utilities/fs-safe.js';
 
 export interface PluginRegisteredMenu {
@@ -81,6 +85,11 @@ export interface PluginSdkContext {
   ) => PluginServiceMetadata;
   readonly getService: <T = unknown>(name: string, requiredVersionRange?: string) => T | null;
   readonly hasService: (name: string, requiredVersionRange?: string) => boolean;
+  readonly startBackgroundTask: (
+    input: Omit<StartBackgroundTaskInput, 'category'> & { category?: string }
+  ) => { task: BackgroundTaskRecord; deduplicated: boolean };
+  readonly getBackgroundTask: (taskId: string) => BackgroundTaskRecord | null;
+  readonly listBackgroundTasks: (limit?: number) => BackgroundTaskRecord[];
   readonly registerRoute: (
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     routePath: string,
@@ -493,6 +502,24 @@ async function loadSingleCompiledPlugin(
         globalPluginServiceRegistry.get(name, requiredVersionRange),
       hasService: (name, requiredVersionRange) =>
         globalPluginServiceRegistry.has(name, requiredVersionRange),
+      startBackgroundTask: (input) =>
+        ctx.backgroundTasks.startTask({
+          ...input,
+          category: input.category || `plugin:${manifest.pluginId}`,
+          type: input.type.startsWith(`${manifest.pluginId}.`)
+            ? input.type
+            : `${manifest.pluginId}.${input.type}`,
+        }),
+      getBackgroundTask: (taskId) => {
+        const rec = ctx.backgroundTasks.get(taskId);
+        if (!rec || !rec.type.startsWith(`${manifest.pluginId}.`)) return null;
+        return rec;
+      },
+      listBackgroundTasks: (limit = 20) =>
+        ctx.backgroundTasks
+          .list(80)
+          .filter((t) => t.type.startsWith(`${manifest.pluginId}.`))
+          .slice(0, limit),
       requirePermission: async (req, reply, permissionCode) => {
         if (!requireAuth(req, reply, ctx)) return false;
         const { activeTenant } = await resolveActiveTenant(req, ctx);
