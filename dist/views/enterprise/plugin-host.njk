@@ -1,0 +1,20 @@
+{% extends "layouts/admin.njk" %}
+{% block topbarTitle %}{{ topbarTitle or title }}{% endblock %}
+{% block content %}
+{% if breadcrumbs and breadcrumbs.length %}
+<nav aria-label="Breadcrumb" style="font-size:12px; color:#64748b; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+  {% for bc in breadcrumbs %}
+    {% if not loop.first %}<span aria-hidden="true">/</span>{% endif %}
+    {% if bc.href %}<a href="{{ bc.href }}" style="color:#475569; text-decoration:none;">{{ bc.label }}</a>{% else %}<span style="color:#0f172a; font-weight:600;">{{ bc.label }}</span>{% endif %}
+  {% endfor %}
+</nav>
+{% endif %}
+{% if heading %}
+<div class="bh-page-head">
+  <div><h1 class="bh-page-title">{{ heading }}</h1></div>
+</div>
+{% endif %}
+<div class="bh-plugin-host-body">
+  {{ bodyHtml | safe }}
+</div>
+{% endblock %}

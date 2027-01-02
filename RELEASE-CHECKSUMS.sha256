@@ -1,8 +1,8 @@
 bc3b72bfcab3ae2ca0f85f4eacc214819729d2ad609bb4037417d40dd9f08176  ./.env.example
 fc69068495254e6b21ed69db59398e13c3319ee45766205aaf23ca65281fbabc  ./.gitignore
-5f4c8975a7b30ab39b963c289c0bfbeb4e39b2899cac8f570d84155ccf50e5dd  ./BUILD-INFO.json
-253060a717ddfb2cb389ef78d34ac41cc412b07255cd4e109e9faf7d1d435093  ./DEPLOYMENT.md
-c28fcca53637bc88e124af1725df13cb98c69dedefd62fb3cdbe1cdb6b760624  ./VERSION
+d2c74da332f30661072c3cc5ce02096a92fc1d7fea2c4592bddaadeaefba879a  ./BUILD-INFO.json
+1fc0a1de27914190dea4a7cb30fa8ab3b37d882813292794cb4e680345b7cf2d  ./DEPLOYMENT.md
+c89b87c262e9d5ffd20e73aac74a1772adcc9f5a21682cc33adcf5086e5fef5c  ./VERSION
 4572c5402d5473e649ee02e9985fb7c1ceb78664e228713ec0e2bd88b44496ea  ./app.cjs
 bd3e8845d2e52be0523831eca6e0dfb34792db055a2ce42d007a06068dd36b20  ./bootstrap/supervisor.mjs
 7515a9be0faa3a60343a4c9bc2613222c21394e0599fd7a86278d2edf9bb8f41  ./deploy/systemd/baskethunt-updater.service
@@ -56,7 +56,7 @@ f8dbc92ebf722729de98738c8652086cff618ff430401009d10b6bde0f3c2056  ./dist/src/con
 8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881  ./dist/src/core/app-context.js
 c41eaf7542bc1539dba648bf71f05d725353f6355df2819329e468026b76374a  ./dist/src/core/app-factory.js
 10a5e0bcb09ca32412212e41f21b9f68c38396e5c266e3b5832c2388a462c225  ./dist/src/core/bounded-cache.js
-635b73ab2e67d862c7827ba769ddec4a33d6e6bc577e13f4500ca7ada2295c9d  ./dist/src/core/constants.js
+3935f87547f112a0042a2484d81cfbe5342f244f1952d4874fcf7043a803d977  ./dist/src/core/constants.js
 8bd2fcf6dffcb379eed1cfbda4b6e57808f06c9f224f2eedf2b5bb59b55ccef9  ./dist/src/core/errors.js
 f81da73b83d8cccd854cf90c19cae68fa9b1537dc99f3905f901d24edfd92950  ./dist/src/core/health-service.js
 cc54d859861218f5390658ac6112c07db56be8bb98dd74a1ab9ee6dffa02ba9f  ./dist/src/core/logger.js
@@ -78,7 +78,7 @@ c362e6d385df49c915a16d65a0c9f7897eac709b554a99dfb4b8891fb64bfa1b  ./dist/src/dat
 0ac386fecc35ccb0fe24a71edfcabdb03042268070a8ed7caddf8801bcf45494  ./dist/src/enterprise/bootstrap.js
 1f7b6a7394c3dbfdf42c5486ced3b35c52d9675c8e0134619a731d03499b00e6  ./dist/src/enterprise/comm-email-service.js
 6b6d5cf13e9a0bc4fbf9160880d0d0b2682781f6b660d264290ed48a7075e007  ./dist/src/enterprise/crypto-vault.js
-86a6056b169b04cb4572fd6476feeac9dd881171f318cd66a3f193276321c481  ./dist/src/enterprise/enterprise-context.js
+6fb483b4e3b45a6fbea9ad57c7a30e5622dc870fb3dd1eabd56663e5a9b0d735  ./dist/src/enterprise/enterprise-context.js
 eb91230aa614ba5173cb3705a816cd2491f30252b2ae857b4ee53c7536ebaf38  ./dist/src/enterprise/favicon-service.js
 c85be04a4612baee5d533aa1c36ca40dc346f4ac36030b762f38317905805e40  ./dist/src/enterprise/image-optimizer.js
 1c4d3805942e50915ae8085524cb1b5186e0d45dfab1acd14134c02d8544b8af  ./dist/src/enterprise/ip-policy.js
@@ -89,10 +89,11 @@ c366d19a411fec12660fb9e6adc784fd7f25b66b8635e4ede3a4a4fa7c756cf8  ./dist/src/ent
 edf7e5a61e672e841f7742657171f65fcd204074a3fa7b93d72168abdbb3c0e4  ./dist/src/enterprise/module-contracts.js
 0148f515b7c4696343c5982c3db113ef9c0d11d05e456fc5bd431331d22e2f2d  ./dist/src/enterprise/oidc-service.js
 76ffa530e26b4b3990199aa2d812add5c83b32278796147a04a73072bcb270a5  ./dist/src/enterprise/plugin-hardening.js
-524935ead7679d9f94dac560f05aa48886194a4ca0ffd916c0decf2ea6eaa325  ./dist/src/enterprise/plugin-package-service.js
+a000f02d5a40ff81e03c186bf38e9678715d570f2ad73b833c12536c925aa08c  ./dist/src/enterprise/plugin-package-service.js
 fb869a2041aa89a7e1ed7717cb60d5af6dad9ea51e2766f4f38ee771c2011a5f  ./dist/src/enterprise/plugin-permissions.js
-ac1d3c66463c251e17aea1e4ace60471019d5b5b4bcfc87cfc110318b43eeeff  ./dist/src/enterprise/plugin-runtime.js
+1117b58469499633702400616728d6552615ee483bb201020b7b1c2e51d04ce2  ./dist/src/enterprise/plugin-runtime.js
 6c99ccbc82c23a724f7af03d936b3c416d87b879ae710f67cf527458dc45fc25  ./dist/src/enterprise/plugin-sdk.js
+f387150427e9398034d8ab0312b024a1462c97ae5beef4173b675848718777d2  ./dist/src/enterprise/plugin-service-registry.js
 6357f58e21d944b75243507b20a827411ea23829cd9144908101592271e1ce20  ./dist/src/enterprise/plugin-validator.js
 a9b076f42690efbb001337ef02321fc22ae4f6c8740351a211ee034bc564a7cf  ./dist/src/enterprise/rbac-service.js
 4a3623e8cf94cb819804b0486957d2d2bf983329eec9cf8b66a946a133b3c985  ./dist/src/enterprise/routes-api.js
@@ -146,6 +147,7 @@ fd0fcdcd181767264b3fbefe42fe192c965d4319a2303fe2ed72d4be25f3caf3  ./dist/views/e
 7b00d227ec5e1ebebad1bc197183c688fd6a3ca9a801d7abf8a2c433268c8ec5  ./dist/views/enterprise/migrations.njk
 d6d64b17858ad5f223bfb171ddd2a9d0311034e4a37119de82b0dd4a21be5b0f  ./dist/views/enterprise/operating-mode.njk
 c1048ee0e7d0ff31b28904cbfa357eac9b33563733d249abb98a3d24e48dc191  ./dist/views/enterprise/organization-profile.njk
+2a004acedeaf7436c7f2eee1706fabe88e85866fa88c77a93b4077b70d920caa  ./dist/views/enterprise/plugin-host.njk
 7be6abf86c8d7a07a96c4ca511223d70113c0b3898f6980053b55c8c7adb5b7b  ./dist/views/enterprise/plugins.njk
 7ab8da24a90375887328a30046d73366f7a4463f34602a6159ba8f6dd45127ad  ./dist/views/enterprise/secrets.njk
 e002657e56c47e5378c05df47c97038de97fb2345f1eb26c66ee8f21c8e85f5f  ./dist/views/enterprise/security.njk
@@ -158,7 +160,7 @@ c2be74b0a51605d697a4f70f3239d659568b041960407ed60a5f7b9c715c4467  ./dist/views/e
 ca8b9ec5af8897fcbbf59d4ee0791e014ad58092b30eaf88bddd42ce7d2aa305  ./dist/views/installer/partials/db-test.njk
 85b552da668ed8f16bfb6e100c5bb75032d766dc3a41abaf7f4db50a7f654e5e  ./dist/views/installer/partials/req-checks.njk
 d94b866324cfdaad960d219f488fdaf8a15a711998831f9209c417b7eac97ba6  ./dist/views/installer/wizard.njk
-6df25ddd896d18f709d0fc443c6ba5d87867a447eeaf10865f580d6fa7f25df0  ./dist/views/layouts/admin.njk
+d99505ff785503897f18e8ec7736ce110761838ca6fbef6c0261755263e32126  ./dist/views/layouts/admin.njk
 155c64122af55ca4f2cf5b6b24ee81ed91f8fd93459ba802b66902bf99f2c0cb  ./dist/views/layouts/auth.njk
 2f8f35395b7f5954351343f05daa696af3fc7466d4a91f017fc58efa031e49ca  ./dist/views/layouts/base.njk
 47c188694bf0a47728999fe56cca099056028de7f97c594bb8fd862e88ac1a72  ./dist/views/layouts/installer.njk
@@ -173,7 +175,7 @@ c18f55e60304d1bcf60ef3523bd4a205373d8c97bc237b6c02546ff49c46e7b2  ./dist/views/u
 c63391d963859085a238636527f4ee1b8f5974dcf0e4d4c5cba7890d4daf34c5  ./dist/views/updates/security.njk
 9fb9864f0691a64dea76c9bb69211b74e4bf62b5f458a8acd414734471e621cb  ./ecosystem.config.cjs
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./log/stderr.log
-964d04bfa66c9879394982f9c3390ed1440ef60d818ec13e10b8e063ce3415f2  ./node_modules/.package-lock.json
+1cf0a626d4e753c9860bf5782fe5c047c1a2c3635a3e2f394f0232249102f00d  ./node_modules/.package-lock.json
 e173bffc6cde613d3e6d06e49f2b1d05385cb02aa68c4931656b5b051ab649dd  ./node_modules/@fastify/accept-negotiator/.gitattributes
 fed0703d37709ec385b507e8e826709f94c3d72c8804487f918d16b862a265bb  ./node_modules/@fastify/accept-negotiator/.github/dependabot.yml
 ce408e754858b6cc2ed3ba2066f1dcf7b0cd499ffbf2352c3d4b01c1ac6d22e7  ./node_modules/@fastify/accept-negotiator/.github/workflows/ci.yml
@@ -5084,9 +5086,9 @@ e954d72f6cb37823e76f2d38fb3a754ad5f7ee8848911c6503d797c3479ccc8a  ./node_modules
 47deebf947c136a77a88afb2e1d45b538c1050d12299c2860bd93178eb074a68  ./node_modules/zod/v4/mini/schemas.d.ts
 5614339bbec6b9be13ed1809e1215fe44d78e99f5f0eee848c0bb3b25dc1c9b6  ./node_modules/zod/v4/mini/schemas.js
 3e3125b5a537a24c3632c1c5c09640ce7bcb3935901b127ad8ae3c37a27f133f  ./node_modules/zod/v4/package.json
-807af56e797886091413fe59cfb28a892351496aea438a86d36da7debbd51caa  ./package-lock.json
-dfab20190ed058d785f52dee82e914a10aa2f9c1e63070e5d54ada8f8acb8f74  ./package.json
-4597e7507863851691af4c58949feef7a07cbd99dd6d46bc11241bea450a35e9  ./release-metadata.json
+3d21fc4262fe160f750e621280fc8178afb69c16372e4a9cad4011b4ee1bb6ff  ./package-lock.json
+9a664a6d0026b9f45a1a70102f7eb00ce29954392c90d4c8956459cfc95bd94c  ./package.json
+8515add956deaf1f7329be73a117ce94adcf84e22a213296c7443e0e30fd7907  ./release-metadata.json
 47b836b163825932d112f7a3f29df43a6f88b7397d41f562521c1642ac4d201b  ./scripts/bhcms
 f9869671df56f09c5bdd155d592d945e0d711af54e47b9f36d523b0dad97b126  ./scripts/migrate-private-to-shared.mjs
 ea41095e45b0e8e3363c858536e18b7a1372bda0e217c44442520ea480f755f4  ./scripts/setup-server.sh
