@@ -252,7 +252,7 @@ test('End-to-End UI & Asset Audit: every route across Super Admin, Application A
       }).toString(),
     });
     assert.equal(switchRes.statusCode, 302);
-    assert.equal(switchRes.headers.location, '/admin/users');
+    assert.equal(switchRes.headers.location, '/admin');
     updateJar(jar, switchRes.headers['set-cookie']);
 
     const tenantAdminRoutes = [

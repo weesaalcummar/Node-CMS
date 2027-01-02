@@ -88,42 +88,42 @@ test('v1.1.6 Update Center UX: CMS_VERSION source of truth (even with stale conf
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
       availableCommitSha: sha121,
-      availableVersion: '2.2.1',
+      availableVersion: '2.3.1',
       downloadStage: 'downloading',
       downloadProgress: 42,
       incoming: [
-        { sha: sha121, version: '2.2.1', source: '2'.repeat(40), date: '2026-12-28T12:00:00Z', summary: 'v2.2.1' },
-        { sha: sha120, version: '2.2.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'v2.2.0' },
+        { sha: sha121, version: '2.3.1', source: '2'.repeat(40), date: '2026-12-28T12:00:00Z', summary: 'v2.3.1' },
+        { sha: sha120, version: '2.3.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'v2.3.0' },
       ],
     });
     const rTwo = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });
     assert.equal(rTwo.statusCode, 200);
     assert.match(rTwo.body, /2 updates are available\./);
-    assert.match(rTwo.body, /Install v2\.2\.0 first/);
+    assert.match(rTwo.body, /Install v2\.3\.0 first/);
     assert.match(rTwo.body, /1\. Checking for updates[\s\S]*completed/);
     assert.match(rTwo.body, /2\. Downloading update[\s\S]*current/);
 
-    // Attempting to skip v2.2.0 and download v2.2.1 directly must fail (400)
+    // Attempting to skip v2.3.0 and download v2.3.1 directly must fail (400)
     const skipRes = await app.inject({
       method: 'POST',
       url: '/super-admin/updates/git/download',
       headers: { ...headers, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-      payload: new URLSearchParams({ _csrf: session.csrfToken, target_sha: sha121, target_version: '2.2.1' }).toString(),
+      payload: new URLSearchParams({ _csrf: session.csrfToken, target_sha: sha121, target_version: '2.3.1' }).toString(),
     });
     assert.equal(skipRes.statusCode, 400);
-    assert.match(skipRes.body, /Sequential upgrade required: install v2\.2\.0 before v2\.2\.1/);
+    assert.match(skipRes.body, /Sequential upgrade required: install v2\.3\.0 before v2\.3\.1/);
 
-    // 4. Duplicate builds of 2.2.0 -> 1 eligible update
+    // 4. Duplicate builds of 2.3.0 -> 1 eligible update
     const sha120b = '4444444444444444444444444444444444444444';
     writeState({
       lastCheckAt: new Date().toISOString(),
       lastCheckStatus: 'update_available',
       availableCommitSha: sha120b,
-      availableVersion: '2.2.0',
+      availableVersion: '2.3.0',
       downloadStage: 'idle',
       incoming: [
-        { sha: sha120b, version: '2.2.0', source: '5'.repeat(40), date: '2026-12-28T10:00:00Z', summary: 'rebuild' },
-        { sha: sha120, version: '2.2.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'initial' },
+        { sha: sha120b, version: '2.3.0', source: '5'.repeat(40), date: '2026-12-28T10:00:00Z', summary: 'rebuild' },
+        { sha: sha120, version: '2.3.0', source: '3'.repeat(40), date: '2026-12-28T08:00:00Z', summary: 'initial' },
       ],
     });
     const rDup = await app.inject({ method: 'GET', url: '/super-admin/updates', headers });

@@ -62,6 +62,7 @@ import { registerPublicGatewayRoutes } from '../enterprise/routes-public.js';
 import { registerMediaRoutes } from '../enterprise/routes-media.js';
 import { PluginPackageService } from '../enterprise/plugin-package-service.js';
 import { loadActiveCompiledPlugins } from '../enterprise/plugin-runtime.js';
+import { registerNativeCmsDashboardWidgets } from '../enterprise/dashboard-widget-service.js';
 import { buildViewContext } from './view-context.js';
 import { MAX_UPLOAD_SIZE_BYTES, PRODUCT_NAME } from './constants.js';
 import { formatDateTime } from '../utilities/format.js';
@@ -614,7 +615,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
         if (String(req.headers.accept || '').includes('application/json')) {
           return reply.code(403).send({ error: 'Active panel is Tenant Admin. Switch to Super Admin panel to access /super-admin.' });
         }
-        return reply.redirect('/admin/users');
+        return reply.redirect('/admin');
       }
     }
 
@@ -743,6 +744,7 @@ export async function createCmsApp(options: CreateAppOptions = {}): Promise<{ ap
   registerMediaRoutes(app, ctx);
   registerApiRoutes(app, ctx);
   registerTenantAdminRoutes(app, ctx);
+  registerNativeCmsDashboardWidgets(ctx);
   registerPublicGatewayRoutes(app, ctx);
   await loadActiveCompiledPlugins(app, ctx, ctx.pluginPackages);
 

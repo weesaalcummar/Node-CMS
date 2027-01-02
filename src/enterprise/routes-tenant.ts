@@ -10,6 +10,15 @@ import { parseIpRuleInput } from './ip-policy.js';
 import { executeGovernedPluginOperation } from './plugin-sdk.js';
 import { requirePermission } from './rbac-service.js';
 import {
+  canAccessWidget,
+  resolveEffectiveWidgets,
+} from './dashboard-widget-service.js';
+import {
+  DASHBOARD_WIDGET_SIZES,
+  globalDashboardWidgetRegistry,
+  type DashboardWidgetSize,
+} from './dashboard-widget-registry.js';
+import {
   createTenantVpnConnection,
   deleteTenantVpnConnection,
   listTenantVpnConnections,
@@ -231,7 +240,334 @@ export function registerTenantAdminRoutes(app: FastifyInstance, ctx: AppContext)
   }
   app.get('/tenant/app/:pluginId', (req, reply) =>
     reply.redirect('/app/' + encodeURIComponent((req.params as {pluginId: string}).pluginId)));
-  app.get('/admin', (_req, reply) => reply.redirect('/admin/users'));
+  app.get('/admin', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const hasTenantAccess =
+      session.role === 'super_admin'
+        ? await assertTenantAccess(ctx, session.adminId, session.role, tenantId)
+        : enterprise.authorizedTenants.some((t) => t.tenant_id === tenantId && t.status === 'active');
+    if (!hasTenantAccess) {
+      return reply.code(403).view('errors/error.njk', {
+        title: 'Access Denied',
+        statusCode: 403,
+        message: 'You are not authorized to access this tenant workspace.',
+      });
+    }
+    const clientIp = getClientIp(req);
+    const ipEval = await ctx.ipPolicy.evaluate(tenantId, 'app_central_cms', clientIp);
+    if (!ipEval.allowed && session.role !== 'super_admin') {
+      return reply.code(403).view('errors/error.njk', {
+        title: 'Access Restricted',
+        statusCode: 403,
+        message: ipEval.reason || 'Access restricted by IP/VPN policy.',
+      });
+    }
+
+    const widgets = await resolveEffectiveWidgets(ctx, {
+      tenantId,
+      adminId: session.adminId,
+      role: session.role,
+      includeDisabled: false,
+    });
+    const q = (req.query || {}) as { range?: string };
+    const allowedRanges = new Set(['today', '7d', '30d', '90d']);
+    const dateRange = allowedRanges.has(String(q.range || '')) ? String(q.range) : '30d';
+
+    return reply.view('enterprise/admin-dashboard.njk', {
+      title: `Dashboard · Application Admin · ${PRODUCT_NAME}`,
+      activeNav: 'tenant-dashboard',
+      session,
+      ...enterprise,
+      widgets,
+      dateRange,
+      widgetsJson: JSON.stringify(widgets.map((w) => ({
+        widgetId: w.widgetId,
+        type: w.type,
+        title: w.title,
+        size: w.size,
+        refreshInterval: w.refreshInterval,
+        deepLink: w.deepLink,
+        icon: w.icon,
+      }))),
+    });
+  });
+
+  app.get('/admin/dashboard', (_req, reply) => reply.redirect('/admin'));
+
+  app.get('/admin/dashboard/settings', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const hasTenantAccess =
+      session.role === 'super_admin'
+        ? await assertTenantAccess(ctx, session.adminId, session.role, tenantId)
+        : enterprise.authorizedTenants.some((t) => t.tenant_id === tenantId && t.status === 'active');
+    if (!hasTenantAccess) {
+      return reply.code(403).view('errors/error.njk', {
+        title: 'Access Denied',
+        statusCode: 403,
+        message: 'You are not authorized to access this tenant workspace.',
+      });
+    }
+
+    const q = (req.query || {}) as { status?: string; error?: string; scope?: string };
+    const canManageOrg = session.role === 'super_admin' || session.role === 'tenant_admin';
+    const scope = q.scope === 'org' && canManageOrg ? 'org' : 'user';
+    const widgets = await resolveEffectiveWidgets(ctx, {
+      tenantId,
+      adminId: session.adminId,
+      role: session.role,
+      includeDisabled: true,
+    });
+    const groupedMap = new Map<string, { ownerPluginId: string; ownerName: string; widgets: typeof widgets }>();
+    for (const w of widgets) {
+      const existing = groupedMap.get(w.ownerPluginId);
+      if (existing) existing.widgets.push(w);
+      else groupedMap.set(w.ownerPluginId, { ownerPluginId: w.ownerPluginId, ownerName: w.ownerName, widgets: [w] });
+    }
+
+    return reply.view('enterprise/admin-dashboard-settings.njk', {
+      title: `Dashboard Settings · Application Admin · ${PRODUCT_NAME}`,
+      activeNav: 'tenant-dashboard-settings',
+      session,
+      ...enterprise,
+      scope,
+      canManageOrg,
+      widgetGroups: Array.from(groupedMap.values()),
+      totalWidgets: widgets.length,
+      supportedSizes: DASHBOARD_WIDGET_SIZES,
+      notice: q.status === 'saved' ? 'Dashboard layout saved.' : q.status === 'reset' ? 'Default dashboard layout restored.' : null,
+      error: q.error || null,
+    });
+  });
+
+  app.post('/admin/dashboard/settings', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const body = (req.body || {}) as Record<string, string | string[]>;
+    const canManageOrg = session.role === 'super_admin' || session.role === 'tenant_admin';
+    const scope = body.scope === 'org' && canManageOrg ? 'org' : 'user';
+
+    const db = ctx.dbManager.get();
+    const now = new Date().toISOString();
+    const allRegistered = globalDashboardWidgetRegistry.list();
+
+    for (const w of allRegistered) {
+      const prefix = `w_${w.widgetId.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+      const present = body[`${prefix}_present`] === '1';
+      if (!present) continue;
+      const enabled = body[`${prefix}_enabled`] === 'on' || body[`${prefix}_enabled`] === '1' || body[`${prefix}_enabled`] === 'true';
+      const rawOrder = Number.parseInt(String(body[`${prefix}_order`] ?? w.order), 10);
+      const displayOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(9999, rawOrder)) : w.order;
+      const rawSize = String(body[`${prefix}_size`] || w.defaultSize) as DashboardWidgetSize;
+      const size: DashboardWidgetSize = w.supportedSizes.includes(rawSize) ? rawSize : w.defaultSize;
+      const rawRefresh = Number.parseInt(String(body[`${prefix}_refresh`] ?? w.refreshInterval), 10);
+      const refreshInterval = rawRefresh <= 0 ? 0 : Math.max(30, Math.min(3600, Number.isFinite(rawRefresh) ? rawRefresh : w.refreshInterval));
+
+      if (scope === 'org') {
+        const existing = await db.query<{ widget_id: string }>(
+          `SELECT widget_id FROM ${db.table('dashboard_org_settings')} WHERE tenant_id = ? AND widget_id = ? LIMIT 1`,
+          [tenantId, w.widgetId]
+        );
+        if (existing.rows.length > 0) {
+          await db.query(
+            `UPDATE ${db.table('dashboard_org_settings')}
+                SET enabled = ?, display_order = ?, size = ?, refresh_interval = ?, updated_by = ?, updated_at = ?
+              WHERE tenant_id = ? AND widget_id = ?`,
+            [enabled ? 1 : 0, displayOrder, size, refreshInterval, session.email, now, tenantId, w.widgetId]
+          );
+        } else {
+          await db.query(
+            `INSERT INTO ${db.table('dashboard_org_settings')}
+              (tenant_id, widget_id, enabled, display_order, size, refresh_interval, settings_json, allowed_roles_json, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+            [tenantId, w.widgetId, enabled ? 1 : 0, displayOrder, size, refreshInterval, session.email, now]
+          );
+        }
+      } else {
+        const existing = await db.query<{ widget_id: string }>(
+          `SELECT widget_id FROM ${db.table('dashboard_user_preferences')} WHERE tenant_id = ? AND admin_id = ? AND widget_id = ? LIMIT 1`,
+          [tenantId, session.adminId, w.widgetId]
+        );
+        if (existing.rows.length > 0) {
+          await db.query(
+            `UPDATE ${db.table('dashboard_user_preferences')}
+                SET enabled = ?, display_order = ?, size = ?, refresh_interval = ?, updated_at = ?
+              WHERE tenant_id = ? AND admin_id = ? AND widget_id = ?`,
+            [enabled ? 1 : 0, displayOrder, size, refreshInterval, now, tenantId, session.adminId, w.widgetId]
+          );
+        } else {
+          await db.query(
+            `INSERT INTO ${db.table('dashboard_user_preferences')}
+              (tenant_id, admin_id, widget_id, enabled, display_order, size, refresh_interval, settings_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+            [tenantId, session.adminId, w.widgetId, enabled ? 1 : 0, displayOrder, size, refreshInterval, now]
+          );
+        }
+      }
+    }
+
+    globalDashboardWidgetRegistry.invalidateCache();
+    await ctx.audit.log({
+      eventType: 'dashboard.settings_updated',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Updated ${scope === 'org' ? 'organization default' : 'personal'} dashboard layout`,
+    });
+
+    return reply.redirect(`/admin/dashboard/settings?scope=${scope}&status=saved`);
+  });
+
+  app.post('/admin/dashboard/settings/reset', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const body = (req.body || {}) as Record<string, string>;
+    const canManageOrg = session.role === 'super_admin' || session.role === 'tenant_admin';
+    const scope = body.scope === 'org' && canManageOrg ? 'org' : 'user';
+    const db = ctx.dbManager.get();
+
+    if (scope === 'org') {
+      await db.query(`DELETE FROM ${db.table('dashboard_org_settings')} WHERE tenant_id = ?`, [tenantId]);
+    } else {
+      await db.query(`DELETE FROM ${db.table('dashboard_user_preferences')} WHERE tenant_id = ? AND admin_id = ?`, [tenantId, session.adminId]);
+    }
+    globalDashboardWidgetRegistry.invalidateCache();
+    await ctx.audit.log({
+      eventType: 'dashboard.settings_reset',
+      tenantId,
+      actorEmail: session.email,
+      ipAddress: getClientIp(req),
+      summary: `Reset ${scope === 'org' ? 'organization default' : 'personal'} dashboard layout to defaults`,
+    });
+    return reply.redirect(`/admin/dashboard/settings?scope=${scope}&status=reset`);
+  });
+
+  // Batched asynchronous dashboard widget data API (never blocks initial /admin HTML shell)
+  app.post('/api/v1/admin/dashboard/widgets/batch', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const hasTenantAccess =
+      session.role === 'super_admin'
+        ? await assertTenantAccess(ctx, session.adminId, session.role, tenantId)
+        : enterprise.authorizedTenants.some((t) => t.tenant_id === tenantId && t.status === 'active');
+    if (!hasTenantAccess) {
+      return reply.code(403).send({ ok: false, error: 'Forbidden' });
+    }
+
+    const body = (req.body || {}) as { widgetIds?: unknown; dateRange?: unknown; bypassCache?: unknown };
+    const reqIds = Array.isArray(body.widgetIds)
+      ? body.widgetIds.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 50)
+      : [];
+    const allowedRanges = new Set(['today', '7d', '30d', '90d']);
+    const dateRange = allowedRanges.has(String(body.dateRange || '')) ? String(body.dateRange) : '30d';
+    const bypassCache = body.bypassCache === true;
+
+    const effective = await resolveEffectiveWidgets(ctx, {
+      tenantId,
+      adminId: session.adminId,
+      role: session.role,
+      includeDisabled: false,
+    });
+    const effectiveMap = new Map(effective.map((w) => [w.widgetId, w]));
+    const targetIds = reqIds.length > 0 ? reqIds : effective.map((w) => w.widgetId);
+    const abortCtrl = new AbortController();
+    req.raw.on('close', () => abortCtrl.abort());
+
+    const results = await Promise.all(
+      targetIds.map(async (widgetId) => {
+        const eff = effectiveMap.get(widgetId);
+        const reg = globalDashboardWidgetRegistry.get(widgetId);
+        if (!eff || !reg) {
+          return {
+            widgetId,
+            ok: false,
+            durationMs: 0,
+            updatedAt: new Date().toISOString(),
+            error: 'Widget is unavailable or disabled.',
+            errorCode: 'FORBIDDEN',
+          };
+        }
+        const permitted = await canAccessWidget(ctx, session.adminId, session.role, tenantId, reg, eff.allowedRoles);
+        if (!permitted) {
+          return {
+            widgetId,
+            ok: false,
+            durationMs: 0,
+            updatedAt: new Date().toISOString(),
+            error: 'Forbidden.',
+            errorCode: 'FORBIDDEN',
+          };
+        }
+        return globalDashboardWidgetRegistry.execute(
+          widgetId,
+          {
+            tenantId,
+            organizationName: enterprise.activeTenant.name,
+            userId: session.adminId,
+            userEmail: session.email,
+            userRole: session.role,
+            permissions: new Set<string>(),
+            locale: 'en-IN',
+            timezone: 'Asia/Kolkata',
+            dateRange,
+            settings: eff.settings,
+            signal: abortCtrl.signal,
+          },
+          { bypassCache }
+        );
+      })
+    );
+
+    return reply.send({ ok: true, tenantId, dateRange, results });
+  });
+
+  app.post<{ Params: { widgetId: string } }>('/api/v1/admin/dashboard/widgets/:widgetId/refresh', async (req, reply) => {
+    if (!requireAuth(req, reply, ctx)) return;
+    const session = req.cmsSession!;
+    requireValidCsrf(req, session.csrfToken);
+    const enterprise = await buildEnterpriseViewData(req, ctx, 'tenant_admin');
+    const tenantId = enterprise.activeTenant.tenant_id;
+    const widgetId = String(req.params.widgetId || '').trim();
+    const reg = globalDashboardWidgetRegistry.get(widgetId);
+    if (!reg) return reply.code(404).send({ ok: false, error: 'Widget not found' });
+    const effective = await resolveEffectiveWidgets(ctx, { tenantId, adminId: session.adminId, role: session.role, includeDisabled: false });
+    const eff = effective.find((w) => w.widgetId === widgetId);
+    if (!eff) return reply.code(403).send({ ok: false, error: 'Forbidden' });
+    const abortCtrl = new AbortController();
+    req.raw.on('close', () => abortCtrl.abort());
+    const result = await globalDashboardWidgetRegistry.execute(
+      widgetId,
+      {
+        tenantId,
+        organizationName: enterprise.activeTenant.name,
+        userId: session.adminId,
+        userEmail: session.email,
+        userRole: session.role,
+        permissions: new Set<string>(),
+        locale: 'en-IN',
+        timezone: 'Asia/Kolkata',
+        dateRange: '30d',
+        settings: eff.settings,
+        signal: abortCtrl.signal,
+      },
+      { bypassCache: true }
+    );
+    return reply.send({ ok: result.ok, result });
+  });
   app.get('/admin/users', (req, reply) => renderTenantSection(req, reply, 'users', 'tenant-users', 'Users and Roles'));
   app.get('/admin/branding', (req, reply) => renderTenantSection(req, reply, 'branding', 'tenant-branding', 'Theme and Branding'));
   app.get('/admin/ip-security', (req, reply) => renderTenantSection(req, reply, 'ip', 'tenant-ip', 'IP & VPN Security'));

@@ -141,7 +141,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       return reply.redirect('/install');
     }
     if (req.cmsSession) {
-      return reply.redirect(req.cmsSession.role === 'super_admin' ? '/super-admin' : '/admin/users');
+      return reply.redirect(req.cmsSession.role === 'super_admin' ? '/super-admin' : '/admin');
     }
     const csrfToken = ensurePreAuthCsrfCookie(req, reply, ctx.configStore.getSessionSecret());
     const query = req.query as { message?: string; error?: string };
@@ -345,7 +345,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
     setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
     setSessionCookie(req, reply, newSession.rawToken);
-    return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
+    return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin');
   });
 
   // TOTP Step-Up Verification Challenge
@@ -480,7 +480,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     }
     setPanelCookie(req, reply, admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
     setSessionCookie(req, reply, newSession.rawToken);
-    return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
+    return reply.redirect(admin.role === 'super_admin' ? '/super-admin' : '/admin');
   });
 
   // OIDC Authorization Flow
@@ -565,7 +565,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       }
       setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
       setSessionCookie(req, reply, newSession.rawToken);
-      return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
+      return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OIDC authentication failed.';
       await ctx.audit.log({
@@ -666,7 +666,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       }
       setPanelCookie(req, reply, result.admin.role === 'super_admin' ? 'super_admin' : 'tenant_admin');
       setSessionCookie(req, reply, newSession.rawToken);
-      return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin/users');
+      return reply.redirect(result.admin.role === 'super_admin' ? '/super-admin' : '/admin');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SAML 2.0 verification failed.';
       await ctx.audit.log({
